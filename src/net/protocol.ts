@@ -27,7 +27,7 @@ export type DirectorAction =
   | { type: 'update_track_meta'; trackId: string; title?: string; artist?: string; startTime?: number }
   | { type: 'shuffle_tracks' }
   | { type: 'clear_tracks' }
-  | { type: 'reveal' }
+  | { type: 'reveal'; forceVideo?: boolean }
   | { type: 'judge_correct' }
   | { type: 'judge_wrong' }
   | { type: 'resume_after_wrong' }

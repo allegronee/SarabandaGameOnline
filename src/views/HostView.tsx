@@ -754,8 +754,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     engine.loadTrack(tr, true);
   }, [clearAutoTimer, engine]);
 
-  const handleReveal = useCallback(() => {
+  const handleReveal = useCallback((forceVideo = false) => {
     clearAutoTimer();
+    if (forceVideo) {
+      setShowVideoOnReveal(true);
+    }
     setBuzzedPlayerId(null);
     setQuizChoices(null);
     setWrongPopupInfo(null);
@@ -1389,7 +1392,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           break;
         }
         case 'reveal':
-          handleReveal();
+          handleReveal(Boolean(action.forceVideo));
           break;
         case 'judge_correct':
           handleJudgeCorrect();
@@ -1619,6 +1622,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       }
 
       if (p === 'all_wrong') {
+        if (lowerKey === 'r' && noCtrlAlt) {
+          e.preventDefault();
+          handleReveal(true);
+          return;
+        }
         if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || (lowerKey === 'n' && noCtrlAlt)) {
           e.preventDefault();
           loadClassicTrack(liveRef.current.trackIndex + 1, false);
@@ -2430,7 +2438,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     {phase !== 'revealed' && (
                       <button
                         type="button"
-                        onClick={handleReveal}
+                        onClick={() => handleReveal()}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3.5 py-2.5 text-xs font-bold text-cyan-200 cursor-pointer transition"
                       >
                         <Eye className="w-4 h-4" /> Rivela [R]
@@ -2872,7 +2880,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           revealedTrack={currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null}
           onResume={handleResumeAfterWrong}
           onNextTrack={() => loadClassicTrack(trackIndex + 1, false)}
-          onRevealVideo={handleReveal}
+          onRevealVideo={() => handleReveal(true)}
         />
       )}
     </div>

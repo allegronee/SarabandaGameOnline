@@ -547,13 +547,22 @@ export function DirectorView({
                     <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500">
                       NESSUNO HA INDOVINATO
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => sendAction({ type: 'next_track' })}
-                      className="w-full py-3.5 rounded-xl bg-white text-slate-950 font-extrabold text-base cursor-pointer"
-                    >
-                      Prossimo brano
-                    </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'reveal', forceVideo: true })}
+                        className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-fuchsia-600 hover:brightness-110 text-white font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer transition"
+                      >
+                        <Video className="w-5 h-5" /> Mostra canzone con video
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'next_track' })}
+                        className="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-white/90 text-slate-950 font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer transition"
+                      >
+                        <SkipForward className="w-5 h-5" /> Prossimo brano
+                      </button>
+                    </div>
                   </div>
                 ) : gameState.phase === 'buzzed' && buzzedPlayer ? (
                   <div className="rounded-2xl border-2 border-fuchsia-400 bg-fuchsia-950/50 p-4 space-y-3">
