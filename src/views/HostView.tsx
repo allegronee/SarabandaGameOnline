@@ -87,6 +87,7 @@ import {
 } from '../utils/accounts';
 import { AuthModal } from '../components/AuthModal';
 import { Equalizer } from '../components/Equalizer';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 import { PlaylistEditor } from '../components/PlaylistEditor';
 import { ProfileModal } from '../components/ProfileModal';
 import { QRBadge } from '../components/QRBadge';
@@ -1467,6 +1468,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         },
         onPlayerJoin: (playerId, name, avatar) => {
           touchActivity();
+          const safeAvatar = avatar && avatar.length <= 40000 ? avatar : undefined;
           const currentPlayers = liveRef.current.players;
           const normalizedName = name.trim().toLowerCase();
           // Match by persistent playerId first, or reclaim a currently disconnected player's seat by exact name
@@ -1475,14 +1477,14 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             currentPlayers.find((p) => !p.connected && p.name.trim().toLowerCase() === normalizedName);
           let joinedPlayer: Player;
           if (existing) {
-            joinedPlayer = { ...existing, name, avatar: avatar || existing.avatar, connected: true };
+            joinedPlayer = { ...existing, name, avatar: safeAvatar || existing.avatar, connected: true };
             setPlayers((prev) => prev.map((p) => (p.id === existing.id ? joinedPlayer : p)));
           } else {
             const idx = currentPlayers.length;
             joinedPlayer = {
               id: playerId,
               name,
-              avatar: avatar || PLAYER_AVATARS[idx % PLAYER_AVATARS.length],
+              avatar: safeAvatar || PLAYER_AVATARS[idx % PLAYER_AVATARS.length],
               color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
               score: 0,
               connected: true,
@@ -1940,7 +1942,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-2.5 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition"
                 title={`Profilo di ${account.displayName}`}
               >
-                <span>{account.avatar}</span>
+                <PlayerAvatar avatar={account.avatar} name={account.displayName} inline className="w-5 h-5" />
                 <span className="hidden md:inline max-w-[90px] truncate">{account.displayName}</span>
                 <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
                   <Crown className="w-3 h-3" />
@@ -2178,16 +2180,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           {phase === 'buzzed' && buzzedPlayer ? (
                             <div className="flex flex-col items-center gap-3">
                               <div
-                                className={`rounded-full flex items-center justify-center border-4 shadow-2xl ${
-                                  isGameFullscreen ? 'w-32 h-32 text-6xl' : 'w-24 h-24 text-5xl'
-                                }`}
-                                style={{
-                                  borderColor: buzzedPlayer.color,
-                                  backgroundColor: `${buzzedPlayer.color}30`,
-                                  boxShadow: `0 0 45px ${buzzedPlayer.color}88`,
-                                }}
+                                className="rounded-full shadow-2xl"
+                                style={{ boxShadow: `0 0 45px ${buzzedPlayer.color}88` }}
                               >
-                                {buzzedPlayer.avatar}
+                                <PlayerAvatar
+                                  avatar={buzzedPlayer.avatar}
+                                  name={buzzedPlayer.name}
+                                  color={buzzedPlayer.color}
+                                  className={`border-4 ${
+                                    isGameFullscreen ? 'w-32 h-32 text-6xl' : 'w-24 h-24 text-5xl'
+                                  }`}
+                                />
                               </div>
                               <div className="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-300">
                                 SI È PRENOTATO
@@ -2296,7 +2299,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           }`}
                         >
                           <span className="font-display font-bold text-white/60">#{idx + 1}</span>
-                          <span>{entry.playerAvatar}</span>
+                          <PlayerAvatar avatar={entry.playerAvatar} name={entry.playerName} inline className="w-4 h-4" />
                           <span>{entry.playerName}</span>
                           <span className="font-display font-bold tabular-nums text-cyan-200">
                             {entry.deltaFromFirstMs === 0
@@ -2784,7 +2787,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   className="w-full flex items-center justify-between rounded-xl border border-white/15 bg-white/5 hover:border-amber-400 hover:bg-amber-500/15 px-4 py-3 transition cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-2xl">{p.avatar}</span>
+                    <PlayerAvatar
+                      avatar={p.avatar}
+                      name={p.name}
+                      color={p.color}
+                      className="w-9 h-9 text-xl border-2"
+                    />
                     <span className="font-bold">{p.name}</span>
                   </div>
                   <span className="font-display text-amber-300 font-bold">{p.score} pt</span>

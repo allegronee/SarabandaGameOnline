@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { listAccountSummaries, subscribeAccountChanges } from '../utils/accounts';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 import {
   getTelemetrySnapshot,
   isAdminSessionUnlocked,
@@ -681,9 +682,11 @@ export function AdminView({ onExitHome }: AdminViewProps) {
                     className="rounded-2xl border border-white/10 bg-black/30 p-3.5 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-10 h-10 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/40 flex items-center justify-center text-xl shrink-0">
-                        {acc.avatar}
-                      </span>
+                      <PlayerAvatar
+                        avatar={acc.avatar}
+                        name={acc.displayName}
+                        className="w-10 h-10 text-xl border border-fuchsia-400/40 bg-fuchsia-500/20"
+                      />
                       <div className="min-w-0">
                         <div className="font-bold text-sm text-white break-words">{acc.displayName}</div>
                         <div className="text-[11px] text-white/55">@{acc.username}</div>

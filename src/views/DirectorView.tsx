@@ -34,6 +34,7 @@ import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPee
 import type { DirectorAction } from '../net/protocol';
 import { GAME_MODE_OPTIONS, SCORING_MODE_OPTIONS } from '../utils/gameModes';
 import { DirectorPlaylistTab } from '../components/DirectorPlaylistTab';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 import { Scoreboard } from '../components/Scoreboard';
 import { TrackWaveformCue } from '../components/TrackWaveformCue';
 import { clearDirectorSession, loadDirectorSession, saveDirectorSession } from '../utils/session';
@@ -552,8 +553,14 @@ export function DirectorView({
                       <div className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
                         SI È PRENOTATO
                       </div>
-                      <div className="font-display text-3xl font-extrabold text-white mt-0.5">
-                        {buzzedPlayer.avatar} {buzzedPlayer.name}
+                      <div className="font-display text-3xl font-extrabold text-white mt-0.5 flex items-center justify-center gap-2.5">
+                        <PlayerAvatar
+                          avatar={buzzedPlayer.avatar}
+                          name={buzzedPlayer.name}
+                          color={buzzedPlayer.color}
+                          className="w-10 h-10 text-2xl border-2"
+                        />
+                        <span>{buzzedPlayer.name}</span>
                       </div>
                       {secret.buzzedReactionMs !== null && (
                         <div className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 px-3.5 py-1 text-sm font-display font-extrabold text-cyan-200 tabular-nums mt-1">
@@ -573,8 +580,10 @@ export function DirectorView({
                         </div>
                         {secret.buzzTimings.map((entry, idx) => (
                           <div key={entry.playerId} className="flex items-center justify-between text-xs">
-                            <span className={entry.accepted ? 'font-bold text-amber-200' : 'text-white/75'}>
-                              #{idx + 1} {entry.playerAvatar} {entry.playerName}
+                            <span className={`inline-flex items-center gap-1.5 ${entry.accepted ? 'font-bold text-amber-200' : 'text-white/75'}`}>
+                              <span>#{idx + 1}</span>
+                              <PlayerAvatar avatar={entry.playerAvatar} name={entry.playerName} inline className="w-4 h-4" />
+                              <span>{entry.playerName}</span>
                             </span>
                             <span className="font-display font-bold tabular-nums text-cyan-300">
                               {entry.deltaFromFirstMs === 0
@@ -950,7 +959,7 @@ export function DirectorView({
                     }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-3 py-2 text-xs font-bold text-amber-100 cursor-pointer"
                   >
-                    <span>{p.avatar}</span>
+                    <PlayerAvatar avatar={p.avatar} name={p.name} inline className="w-5 h-5" />
                     <span>{p.name}</span>
                     <span className="text-[10px] text-amber-300">({p.score})</span>
                   </button>

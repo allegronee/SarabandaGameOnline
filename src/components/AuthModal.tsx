@@ -8,6 +8,7 @@ import {
   registerAccount,
   type UserProfile,
 } from '../utils/accounts';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface AuthModalProps {
   initialMode?: 'login' | 'register';
@@ -144,7 +145,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
                         : 'border-white/10 bg-white/5 text-white/75 hover:bg-white/10'
                     }`}
                   >
-                    <span>{acc.avatar}</span>
+                    <PlayerAvatar avatar={acc.avatar} name={acc.displayName} inline className="w-4 h-4" />
                     <span>{acc.displayName}</span>
                     <span className="text-[10px] text-amber-300">Lv.{acc.level}</span>
                   </button>

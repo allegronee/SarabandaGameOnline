@@ -14,6 +14,7 @@ import {
   type UserProfile,
 } from '../utils/accounts';
 import { AuthModal } from '../components/AuthModal';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 import { ProfileModal } from '../components/ProfileModal';
 
 interface HomeViewProps {
@@ -61,9 +62,11 @@ export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeVie
               onClick={() => setShowProfileModal(true)}
               className="inline-flex items-center gap-2.5 rounded-2xl border border-fuchsia-400/40 bg-white/[0.06] hover:bg-white/12 px-3.5 py-2 text-left transition cursor-pointer shadow-lg"
             >
-              <span className="w-9 h-9 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/50 flex items-center justify-center text-xl">
-                {account.avatar}
-              </span>
+              <PlayerAvatar
+                avatar={account.avatar}
+                name={account.displayName}
+                className="w-9 h-9 text-xl border border-fuchsia-400/50 bg-fuchsia-500/20"
+              />
               <div className="leading-tight">
                 <div className="text-sm font-extrabold text-white flex items-center gap-1.5">
                   {account.displayName}
@@ -120,9 +123,9 @@ export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeVie
                   className={`rounded-2xl border-2 p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xl ${accentClass}`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-xl">
+                    <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-xl overflow-hidden">
                       {isPlayer ? (
-                        session.avatar
+                        <PlayerAvatar avatar={session.avatar} name={session.name} className="w-11 h-11 text-xl rounded-xl" />
                       ) : isHost ? (
                         <Tv className="w-5 h-5 text-fuchsia-300" />
                       ) : (

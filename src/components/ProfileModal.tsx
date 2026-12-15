@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Award,
+  Camera,
   Check,
   Clock,
   Crown,
@@ -19,6 +20,8 @@ import {
 } from 'lucide-react';
 import type { Track } from '../types/game';
 import { PLAYER_AVATARS } from '../utils/room';
+import { processAvatarPhoto } from '../utils/avatarImage';
+import { PlayerAvatar } from './PlayerAvatar';
 import {
   computeLevelInfo,
   computeUserBadges,
@@ -41,6 +44,7 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(profile.displayName);
   const [editAvatar, setEditAvatar] = useState(profile.avatar);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const levelInfo = computeLevelInfo(profile.stats.xp);
   const badges = computeUserBadges(profile);
@@ -100,9 +104,11 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
         {/* Profile Header & XP Progress */}
         <div className="space-y-3 pr-8">
           <div className="flex items-center gap-3.5">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-fuchsia-500/30 to-amber-500/30 border-2 border-fuchsia-400/60 flex items-center justify-center text-3xl shrink-0">
-              {profile.avatar}
-            </div>
+            <PlayerAvatar
+              avatar={profile.avatar}
+              name={profile.displayName}
+              className="w-14 h-14 text-3xl border-2 border-fuchsia-400/60 bg-gradient-to-br from-fuchsia-500/30 to-amber-500/30"
+            />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <h2 className="font-display text-2xl font-extrabold text-white truncate">{profile.displayName}</h2>
@@ -142,6 +148,32 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
                   className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs px-3 py-1.5 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" /> Salva
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    try {
+                      const dataUrl = await processAvatarPhoto(f);
+                      setEditAvatar(dataUrl);
+                    } catch {
+                      // ignore invalid image
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600/30 hover:bg-fuchsia-600/45 border border-fuchsia-400/45 px-2.5 py-1 text-[11px] font-bold text-fuchsia-100 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" /> Carica Foto
                 </button>
               </div>
               <div className="grid grid-cols-6 gap-1.5">

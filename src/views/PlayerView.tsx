@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   Crown,
   Flame,
   Home,
+  ImagePlus,
   Loader2,
   Lock,
   LogIn,
@@ -17,11 +19,14 @@ import {
   Tv,
   Wifi,
   WifiOff,
+  X,
   Zap,
 } from 'lucide-react';
 import type { Player, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import { PLAYER_AVATARS } from '../utils/room';
+import { isImageAvatar, processAvatarPhoto } from '../utils/avatarImage';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 import {
   clearPlayerSession,
   getOrCreatePersistentPlayerId,
@@ -67,6 +72,29 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [xpToast, setXpToast] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePhotoFile = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      const dataUrl = await processAvatarPhoto(file);
+      setAvatar(dataUrl);
+      try {
+        sessionStorage.setItem('sarabanda_player_avatar', dataUrl);
+      } catch {
+        // ignore
+      }
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Errore caricamento foto.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
   const [viewMode, setViewMode] = useState<'buzzer' | 'view'>(() => {
     try {
       return localStorage.getItem('sarabanda_player_view_mode') === 'view' ? 'view' : 'buzzer';
@@ -362,7 +390,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
               {statusMsg || `Tentativo di rientro nella stanza ${roomCode}...`}
             </p>
             <div className="inline-flex items-center gap-2 rounded-xl bg-white/8 border border-white/10 px-3 py-1.5 text-xs font-bold text-cyan-200 mt-2">
-              <span>{avatar}</span>
+              <PlayerAvatar avatar={avatar} name={name} inline className="w-5 h-5" />
               <span>{name}</span>
               <span className="text-white/40">•</span>
               <span className="font-display tracking-widest">{roomCode}</span>
@@ -423,7 +451,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                   onClick={() => setShowProfileModal(true)}
                   className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
                 >
-                  <span className="text-lg">{account.avatar}</span>
+                  <PlayerAvatar avatar={account.avatar} name={account.displayName} className="w-8 h-8 text-base border border-white/20 bg-white/10" />
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-white truncate flex items-center gap-1">
                       {account.displayName}
@@ -486,9 +514,81 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1.5">
-                Scegli Avatar
+              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-2">
+                La tua Foto o Avatar
               </label>
+
+              {/* Live Photo / Avatar Preview + Camera & Gallery Buttons */}
+              <div className="rounded-2xl border border-white/15 bg-black/35 p-3 mb-2.5 flex items-center gap-3">
+                <div className="relative shrink-0">
+                  <PlayerAvatar
+                    avatar={avatar}
+                    name={name || 'Giocatore'}
+                    className="w-14 h-14 text-3xl border-2 border-fuchsia-400/70 bg-fuchsia-500/20 shadow-lg"
+                  />
+                  {isImageAvatar(avatar) && (
+                    <button
+                      type="button"
+                      onClick={() => setAvatar(PLAYER_AVATARS[0])}
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow cursor-pointer"
+                      title="Rimuovi foto"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-white/75">
+                    {isImageAvatar(avatar) ? 'Foto pronta! Apparirà accanto al tuo nome.' : 'Metti una tua foto o un selfie!'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handlePhotoFile(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      ref={galleryInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handlePhotoFile(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-extrabold text-white cursor-pointer transition"
+                    >
+                      {photoBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                      Selfie
+                    </button>
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => galleryInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-extrabold text-cyan-100 cursor-pointer transition"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" /> Galleria
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {photoError && (
+                <div className="mb-2 text-[11px] font-semibold text-rose-300">{photoError}</div>
+              )}
+
               <div className="grid grid-cols-6 gap-2">
                 {PLAYER_AVATARS.map((av) => (
                   <button
@@ -625,15 +725,12 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
       {/* Compact Top Bar */}
       <header className="px-4 py-3 border-b border-white/10 bg-black/35 backdrop-blur-md flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className="w-9 h-9 rounded-full flex items-center justify-center text-xl border-2 shrink-0"
-            style={{
-              borderColor: me?.color || '#ec4899',
-              backgroundColor: `${me?.color || '#ec4899'}26`,
-            }}
-          >
-            {me?.avatar || avatar}
-          </div>
+          <PlayerAvatar
+            avatar={me?.avatar || avatar}
+            name={me?.name || name}
+            color={me?.color || '#ec4899'}
+            className="w-9 h-9 text-xl border-2"
+          />
           <div className="min-w-0">
             <div className="font-bold text-sm leading-tight break-words">{me?.name || name}</div>
             <div className="flex items-center gap-1.5 text-[11px] text-white/55">

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { PublicGameState } from '../types/game';
 import { getGameModeMeta, getScoringModeMeta } from '../utils/gameModes';
+import { PlayerAvatar } from './PlayerAvatar';
 import { Scoreboard } from './Scoreboard';
 
 interface PlayerStageMirrorProps {
@@ -230,14 +231,15 @@ export function PlayerStageMirror({
                   ) : gameState.phase === 'buzzed' && buzzedPlayer ? (
                     <div className="flex flex-col items-center gap-2.5">
                       <div
-                        className="w-20 h-20 rounded-full flex items-center justify-center text-4xl border-4 shadow-2xl"
-                        style={{
-                          borderColor: buzzedPlayer.color,
-                          backgroundColor: `${buzzedPlayer.color}30`,
-                          boxShadow: `0 0 36px ${buzzedPlayer.color}88`,
-                        }}
+                        className="rounded-full shadow-2xl"
+                        style={{ boxShadow: `0 0 36px ${buzzedPlayer.color}88` }}
                       >
-                        {buzzedPlayer.avatar}
+                        <PlayerAvatar
+                          avatar={buzzedPlayer.avatar}
+                          name={buzzedPlayer.name}
+                          color={buzzedPlayer.color}
+                          className="w-20 h-20 text-4xl border-4"
+                        />
                       </div>
                       <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-amber-300">
                         {isBuzzedByMe ? 'TOCCA A TE!' : 'SI È PRENOTATO'}

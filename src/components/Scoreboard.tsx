@@ -1,5 +1,6 @@
 import { Crown, Minus, Plus, Trophy, UserX, Wifi, WifiOff } from 'lucide-react';
 import type { Player } from '../types/game';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface ScoreboardProps {
   players: Player[];
@@ -58,12 +59,12 @@ export function Scoreboard({
                 {isLeader ? <Crown className="w-4 h-4 text-amber-400 mx-auto" /> : `#${idx + 1}`}
               </div>
 
-              <div
-                className="w-9 h-9 rounded-full flex items-center justify-center text-lg shrink-0 border-2 shadow-md"
-                style={{ borderColor: p.color, backgroundColor: `${p.color}26` }}
-              >
-                {p.avatar}
-              </div>
+              <PlayerAvatar
+                avatar={p.avatar}
+                name={p.name}
+                color={p.color}
+                className="w-9 h-9 text-lg border-2 shadow-md"
+              />
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-start gap-1.5">
