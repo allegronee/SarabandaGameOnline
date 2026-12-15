@@ -1,0 +1,508 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  Flame,
+  Home,
+  KeyRound,
+  ListMusic,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
+  Unlock,
+  Users,
+  Wifi,
+  WifiOff,
+  XCircle,
+} from 'lucide-react';
+import type { DirectorSecretState, PublicGameState } from '../types/game';
+import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
+import type { DirectorAction } from '../net/protocol';
+import { Scoreboard } from '../components/Scoreboard';
+
+interface DirectorViewProps {
+  initialRoomCode?: string;
+  initialPin?: string;
+  onExitHome: () => void;
+}
+
+export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome }: DirectorViewProps) {
+  const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
+  const [pin, setPin] = useState(initialPin);
+  const [status, setStatus] = useState<ClientConnectionStatus>('idle');
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [gameState, setGameState] = useState<PublicGameState | null>(null);
+  const [secret, setSecret] = useState<DirectorSecretState | null>(null);
+  const [tab, setTab] = useState<'controls' | 'tracks' | 'players'>('controls');
+
+  const clientRef = useRef<ClientPeerManager | null>(null);
+
+  const connect = (code: string, pinVal: string) => {
+    const cleanCode = code.trim().toUpperCase();
+    const cleanPin = pinVal.trim();
+    if (!cleanCode || !cleanPin) return;
+
+    clientRef.current?.disconnect();
+    const client = new ClientPeerManager({
+      onStatusChange: (st, msg) => {
+        setStatus(st);
+        setStatusMsg(msg ?? null);
+      },
+      onWelcomeDirector: (st, sec) => {
+        setGameState(st);
+        setSecret(sec);
+      },
+      onDirectorUpdate: (st, sec) => {
+        setGameState(st);
+        setSecret(sec);
+      },
+    });
+    clientRef.current = client;
+    client.connectAsDirector(cleanCode, cleanPin);
+  };
+
+  // Auto-connect if both room and PIN came from the QR Code!
+  useEffect(() => {
+    if (initialRoomCode && initialPin) {
+      connect(initialRoomCode, initialPin);
+    }
+    return () => {
+      clientRef.current?.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const sendAction = (action: DirectorAction) => {
+    try {
+      navigator.vibrate?.(25);
+    } catch {
+      // ignore
+    }
+    clientRef.current?.sendDirectorAction(action);
+  };
+
+  if (status === 'idle' || status === 'error' || !gameState || !secret) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-4">
+        <div className="stage-card rounded-3xl p-6 max-w-sm w-full space-y-5 relative">
+          <button
+            type="button"
+            onClick={() => {
+              clientRef.current?.disconnect();
+              onExitHome();
+            }}
+            className="absolute top-4 left-4 p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+          >
+            <Home className="w-4 h-4" />
+          </button>
+
+          <div className="text-center pt-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-widest text-amber-300 mb-2">
+              <Mic className="w-3.5 h-3.5" /> Modalità Enrico Papi
+            </div>
+            <div className="font-display text-2xl font-extrabold text-white">REGIA MOBILE</div>
+            <p className="text-xs text-white/65 mt-1">
+              Comanda la partita dal telefono e leggi le soluzioni in segreto
+            </p>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              connect(roomCode, pin);
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
+                Codice Stanza
+              </label>
+              <input
+                type="text"
+                value={roomCode}
+                onChange={(e) => setRoomCode(e.target.value.toUpperCase().slice(0, 6))}
+                placeholder="ES. K7M2"
+                required
+                className="w-full rounded-2xl bg-black/45 border border-white/20 px-4 py-3 text-center font-display text-2xl font-bold tracking-[0.25em] text-cyan-200 focus:outline-none focus:border-amber-400"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
+                PIN Regia (4 cifre)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="0000"
+                required
+                className="w-full rounded-2xl bg-black/45 border border-white/20 px-4 py-3 text-center font-display text-2xl font-bold tracking-[0.35em] text-amber-300 focus:outline-none focus:border-amber-400"
+              />
+            </div>
+
+            {statusMsg && (
+              <div
+                className={`rounded-xl px-3 py-2 text-xs font-semibold text-center ${
+                  status === 'error'
+                    ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+                    : 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
+                }`}
+              >
+                {statusMsg}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={status === 'connecting' || !roomCode.trim() || pin.length < 4}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-fuchsia-600 hover:brightness-110 disabled:opacity-45 py-4 font-extrabold cursor-pointer transition"
+            >
+              {status === 'connecting' ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" /> Connessione...
+                </>
+              ) : (
+                <>
+                  <KeyRound className="w-5 h-5" /> CONNETTI REGIA
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const buzzedPlayer = gameState.players.find((p) => p.id === gameState.buzzedPlayerId) ?? null;
+  const is7x30 = gameState.phase.startsWith('7x30_');
+  const active7x30Secret =
+    is7x30 && secret.slots7x30Secret && gameState.state7x30
+      ? secret.slots7x30Secret[gameState.state7x30.currentSlotIndex]
+      : null;
+
+  return (
+    <div className="min-h-dvh flex flex-col max-w-lg mx-auto">
+      {/* Top Status Bar */}
+      <header className="sticky top-0 z-20 px-4 py-3 border-b border-white/10 bg-[#08051f]/90 backdrop-blur-md flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Mic className="w-5 h-5 text-amber-400" />
+          <div>
+            <div className="font-display text-sm font-extrabold text-amber-300 tracking-wider">
+              REGIA • {gameState.roomCode}
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-white/60">
+              {status === 'connected' ? (
+                <Wifi className="w-3 h-3 text-emerald-400" />
+              ) : (
+                <WifiOff className="w-3 h-3 text-rose-400" />
+              )}
+              <span>{gameState.players.filter((p) => p.connected).length} giocatori online</span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            clientRef.current?.disconnect();
+            onExitHome();
+          }}
+          className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+        >
+          <Home className="w-4 h-4" />
+        </button>
+      </header>
+
+      {/* Bottom/Top Tab Switcher */}
+      <div className="grid grid-cols-3 gap-1.5 p-3 pb-0">
+        {[
+          { id: 'controls', label: 'Regia Live', icon: Mic },
+          { id: 'tracks', label: `Brani (${secret.upcomingTracks.length})`, icon: ListMusic },
+          { id: 'players', label: `Classifica (${gameState.players.length})`, icon: Users },
+        ].map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id as typeof tab)}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition cursor-pointer ${
+              tab === id
+                ? 'bg-amber-500 text-slate-950 shadow'
+                : 'bg-white/8 text-white/70 hover:bg-white/15'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" /> {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <main className="flex-1 p-3 space-y-3.5">
+        {tab === 'controls' && (
+          <>
+            {/* SECRET SOLUTION CARD */}
+            <div className="rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-500/20 to-fuchsia-950/40 p-4 space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
+                <span>{is7x30 ? 'SOLUZIONE 7x30 IN ONDA' : `BRANO ${gameState.trackIndex + 1} / ${gameState.totalTracks} (SEGRETO)`}</span>
+                {secret.isAudioBuffering && <span className="text-cyan-300">Buffering...</span>}
+              </div>
+
+              {is7x30 && active7x30Secret ? (
+                <>
+                  <div className="font-display text-2xl font-extrabold text-white leading-tight">
+                    {active7x30Secret.title}
+                  </div>
+                  <div className="text-base font-semibold text-amber-200">{active7x30Secret.artist}</div>
+                </>
+              ) : secret.currentTrack ? (
+                <>
+                  <div className="font-display text-2xl font-extrabold text-white leading-tight">
+                    {secret.currentTrack.title}
+                  </div>
+                  <div className="text-base font-semibold text-amber-200">{secret.currentTrack.artist}</div>
+                  <div className="text-[11px] text-white/55 pt-1">
+                    Sorgente: {secret.currentTrack.source.toUpperCase()} • Inizio: {secret.currentTrack.startTime}s
+                  </div>
+                </>
+              ) : (
+                <div className="text-sm text-white/60">Nessun brano selezionato</div>
+              )}
+            </div>
+
+            {/* 7x30 CONTROLS */}
+            {is7x30 && gameState.state7x30 ? (
+              <div className="stage-card rounded-2xl p-4 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <Flame className="w-4 h-4" /> 7x30 — {gameState.state7x30.finalistName}
+                  </div>
+                  <div className="font-display text-2xl font-extrabold text-white tabular-nums">
+                    {(gameState.state7x30.timeRemainingMs / 1000).toFixed(1)}s
+                  </div>
+                </div>
+
+                {gameState.phase === '7x30_ready' && (
+                  <button
+                    type="button"
+                    onClick={() => sendAction({ type: 'start_7x30' })}
+                    className="w-full py-5 rounded-2xl bg-gradient-to-r from-amber-500 to-fuchsia-600 font-display text-xl font-extrabold cursor-pointer"
+                  >
+                    VIA AL 7x30!
+                  </button>
+                )}
+
+                {gameState.phase === '7x30_active' && (
+                  <div className="grid grid-cols-1 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: '7x30_correct' })}
+                      className="py-6 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-slate-950 font-display text-2xl font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-7 h-7" /> INDOVINATA!
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: '7x30_pass' })}
+                      className="py-5 rounded-2xl bg-fuchsia-600 active:bg-fuchsia-500 text-white font-display text-2xl font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      <SkipForward className="w-7 h-7" /> PASSO!
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: '7x30_abort' })}
+                  className="w-full py-2.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"
+                >
+                  Chiudi 7x30 e torna al palco
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* LOBBY START BUTTON */}
+                {gameState.phase === 'lobby' && (
+                  <button
+                    type="button"
+                    onClick={() => sendAction({ type: 'start_game' })}
+                    className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 font-display text-lg font-extrabold cursor-pointer shadow-lg"
+                  >
+                    AVVIA PARTITA SU TV
+                  </button>
+                )}
+
+                {/* BUZZED JUDGMENT */}
+                {gameState.phase === 'buzzed' && buzzedPlayer && (
+                  <div className="rounded-2xl border-2 border-fuchsia-400 bg-fuchsia-950/50 p-4 space-y-3">
+                    <div className="text-center">
+                      <div className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
+                        SI È PRENOTATO
+                      </div>
+                      <div className="font-display text-3xl font-extrabold text-white mt-0.5">
+                        {buzzedPlayer.avatar} {buzzedPlayer.name}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'judge_correct' })}
+                        className="py-5 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-slate-950 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-7 h-7" /> ESATTO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'judge_wrong' })}
+                        className="py-5 rounded-2xl bg-rose-600 active:bg-rose-500 text-white font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <XCircle className="w-7 h-7" /> ERRORE
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'unlock_buzzers' })}
+                      className="w-full py-2 rounded-xl bg-white/10 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Unlock className="w-3.5 h-3.5" /> Annulla prenotazione & sblocca
+                    </button>
+                  </div>
+                )}
+
+                {/* PLAYBACK TRANSPORT */}
+                <div className="stage-card rounded-2xl p-4 space-y-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {secret.isAudioPlaying ? (
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'pause' })}
+                        className="col-span-2 py-4 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-lg flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Pause className="w-6 h-6 fill-current" /> PAUSA MUSICA
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'play' })}
+                        className="col-span-2 py-4 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white font-extrabold text-lg flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                      >
+                        <Play className="w-6 h-6 fill-current" /> FAI PARTIRE IL BRANO
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'prev_track' })}
+                      className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <SkipBack className="w-4 h-4" /> Precedente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'next_track' })}
+                      className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      Prossimo <SkipForward className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'restart' })}
+                      className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" /> Riavvia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'reveal' })}
+                      className="py-3 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4" /> Rivela su TV
+                    </button>
+                  </div>
+
+                  {/* Quick 7x30 Launch */}
+                  <div className="pt-2 border-t border-white/10 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const leader = [...gameState.players].sort((a, b) => b.score - a.score)[0];
+                        sendAction({ type: 'setup_7x30', finalistId: leader?.id || 'studio_guest' });
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500/30 to-rose-500/30 border border-amber-400/40 text-amber-200 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Flame className="w-4 h-4" /> Prepara Finale 7x30 (Leader)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        sendAction({
+                          type: 'set_control_mode',
+                          mode: gameState.controlMode === 'host' ? 'auto' : 'host',
+                        })
+                      }
+                      className="px-3 py-2.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"
+                    >
+                      Modo: {gameState.controlMode === 'host' ? 'Conduttore' : 'Auto'}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {tab === 'tracks' && (
+          <div className="space-y-2">
+            {secret.upcomingTracks.map((tr) => {
+              const active = tr.index === gameState.trackIndex;
+              return (
+                <button
+                  key={tr.id}
+                  type="button"
+                  onClick={() => {
+                    sendAction({ type: 'select_track', index: tr.index });
+                    setTab('controls');
+                  }}
+                  className={`w-full text-left rounded-xl border p-3 flex items-center gap-3 cursor-pointer transition ${
+                    active
+                      ? 'border-amber-400 bg-amber-500/20'
+                      : 'border-white/10 bg-white/[0.04] hover:bg-white/10'
+                  }`}
+                >
+                  <span className="font-display text-sm font-bold text-white/60 w-6 text-center">
+                    {tr.index + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-sm truncate">{tr.title}</div>
+                    <div className="text-xs text-white/60 truncate">{tr.artist}</div>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/10">
+                    {tr.source === 'youtube' ? 'YT' : 'MP3'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === 'players' && (
+          <div className="stage-card rounded-2xl p-4 space-y-3">
+            <Scoreboard
+              players={gameState.players}
+              buzzedPlayerId={gameState.buzzedPlayerId}
+              lockedPlayerIds={gameState.lockedPlayerIds}
+              editable
+              compact
+              onAdjustScore={(pid, delta) => sendAction({ type: 'adjust_score', playerId: pid, delta })}
+            />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

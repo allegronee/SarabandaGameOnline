@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+    background-color: #07051a;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(124, 58, 237, 0.35), transparent),
+      radial-gradient(ellipse 60% 45% at 15% 100%, rgba(236, 72, 153, 0.2), transparent),
+      radial-gradient(ellipse 60% 45% at 85% 100%, rgba(34, 211, 238, 0.16), transparent);
+    background-attachment: fixed;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+}
+
+.font-display {
+  font-family: 'Chakra Petch', 'Outfit', sans-serif;
+}
+
+.neon-gold {
+  text-shadow: 0 0 18px rgba(251, 191, 36, 0.65), 0 0 42px rgba(245, 158, 11, 0.35);
+}
+
+.neon-pink {
+  text-shadow: 0 0 18px rgba(236, 72, 153, 0.7), 0 0 40px rgba(236, 72, 153, 0.35);
+}
+
+.neon-cyan {
+  text-shadow: 0 0 16px rgba(34, 211, 238, 0.7), 0 0 36px rgba(34, 211, 238, 0.3);
+}
+
+.stage-card {
+  background: linear-gradient(155deg, rgba(25, 18, 66, 0.88) 0%, rgba(12, 9, 36, 0.94) 100%);
+  border: 1px solid rgba(139, 92, 246, 0.28);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.buzzer-3d {
+  box-shadow:
+    0 14px 0 rgba(0, 0, 0, 0.45),
+    0 22px 45px rgba(0, 0, 0, 0.55),
+    inset 0 4px 14px rgba(255, 255, 255, 0.35),
+    inset 0 -8px 20px rgba(0, 0, 0, 0.35);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.15s ease;
+}
+
+.buzzer-3d:active:not(:disabled) {
+  transform: translateY(10px) scale(0.97);
+  box-shadow:
+    0 4px 0 rgba(0, 0, 0, 0.45),
+    0 10px 24px rgba(0, 0, 0, 0.45),
+    inset 0 2px 10px rgba(255, 255, 255, 0.25);
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulseRing 1.4s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+@keyframes eqBounce {
+  0%, 100% { transform: scaleY(0.2); }
+  50% { transform: scaleY(1); }
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 10, 40, 0.6);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.45);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 72, 153, 0.65);
+}

@@ -1,0 +1,51 @@
+import type { ControlMode, DirectorSecretState, Player, PublicGameState } from '../types/game';
+
+export type DirectorAction =
+  | { type: 'start_game' }
+  | { type: 'back_to_lobby' }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'restart' }
+  | { type: 'next_track' }
+  | { type: 'prev_track' }
+  | { type: 'select_track'; index: number }
+  | { type: 'reveal' }
+  | { type: 'judge_correct' }
+  | { type: 'judge_wrong' }
+  | { type: 'unlock_buzzers' }
+  | { type: 'set_control_mode'; mode: ControlMode }
+  | { type: 'toggle_video_reveal' }
+  | { type: 'adjust_score'; playerId: string; delta: number }
+  | { type: 'setup_7x30'; finalistId: string }
+  | { type: 'start_7x30' }
+  | { type: '7x30_correct' }
+  | { type: '7x30_pass' }
+  | { type: '7x30_abort' };
+
+export type ClientMessage =
+  | { type: 'join_player'; playerId: string; name: string; avatar?: string }
+  | { type: 'join_director'; pin: string }
+  | { type: 'buzz'; playerId: string; clientTime: number }
+  | { type: 'quiz_answer'; playerId: string; choiceId: string }
+  | { type: 'quiz_7x30_pass'; playerId: string }
+  | { type: 'director_action'; action: DirectorAction }
+  | { type: 'ping'; sentAt: number };
+
+export type HostMessage =
+  | { type: 'welcome_player'; player: Player; state: PublicGameState }
+  | { type: 'welcome_director'; state: PublicGameState; secret: DirectorSecretState }
+  | { type: 'auth_error'; reason: string }
+  | { type: 'state_update'; state: PublicGameState }
+  | { type: 'director_update'; state: PublicGameState; secret: DirectorSecretState }
+  | { type: 'buzz_ack'; accepted: boolean; winnerName?: string }
+  | { type: 'pong'; sentAt: number; hostTime: number }
+  | { type: 'kicked'; reason: string };
+
+export const PEER_ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
+};

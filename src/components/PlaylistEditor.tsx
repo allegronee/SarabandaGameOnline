@@ -1,0 +1,575 @@
+import { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Download,
+  FileAudio,
+  Loader2,
+  Music,
+  Play,
+  Plus,
+  ShieldCheck,
+  Shuffle,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+  Youtube,
+} from 'lucide-react';
+import type { Track } from '../types/game';
+import { fetchYouTubeMetadata, parseYouTubeUrl, testYouTubeEmbed } from '../audio/youtube';
+import {
+  createTrackId,
+  exportPlaylistJson,
+  getDemoPlaylist,
+  importPlaylistJson,
+  parseLocalFileName,
+} from '../utils/playlist';
+
+interface PlaylistEditorProps {
+  tracks: Track[];
+  currentTrackIndex: number;
+  onChange: (tracks: Track[]) => void;
+  onSelectTrack?: (index: number) => void;
+}
+
+export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTrack }: PlaylistEditorProps) {
+  const [ytInput, setYtInput] = useState('');
+  const [addingYt, setAddingYt] = useState(false);
+  const [verifyingAll, setVerifyingAll] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  const flash = (msg: string) => {
+    setFeedback(msg);
+    window.setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 4000);
+  };
+
+  const handleAddYouTube = async () => {
+    const lines = ytInput
+      .split(/[\n\r]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    setAddingYt(true);
+    const added: Track[] = [];
+    let invalid = 0;
+
+    for (const line of lines) {
+      const parsed = parseYouTubeUrl(line);
+      if (!parsed) {
+        invalid++;
+        continue;
+      }
+      const meta = await fetchYouTubeMetadata(parsed.videoId);
+      added.push({
+        id: createTrackId(),
+        title: meta?.title || `Brano YouTube (${parsed.videoId})`,
+        artist: meta?.artist || 'YouTube',
+        source: 'youtube',
+        youtubeId: parsed.videoId,
+        youtubeUrl: parsed.canonicalUrl,
+        startTime: parsed.startTime,
+        embedStatus: 'untested',
+      });
+    }
+
+    setAddingYt(false);
+    if (added.length > 0) {
+      onChange([...tracks, ...added]);
+      setYtInput('');
+      flash(
+        `Aggiunt${added.length === 1 ? 'o 1 brano' : `i ${added.length} brani`} YouTube${
+          invalid ? ` (${invalid} link non validi ignorati)` : ''
+        }.`
+      );
+    } else if (invalid > 0) {
+      flash('Nessun link YouTube valido trovato. Incolla un URL youtube.com/watch?v=... o youtu.be/...');
+    }
+  };
+
+  const handleLocalFiles = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).filter((f) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i.test(f.name));
+    if (files.length === 0) {
+      flash('Seleziona file audio validi (MP3, WAV, M4A, OGG, FLAC).');
+      return;
+    }
+
+    // Relink existing local tracks imported from JSON if filename matches, otherwise add new
+    let relinkedCount = 0;
+    const updated = [...tracks];
+    const newTracks: Track[] = [];
+
+    for (const file of files) {
+      const objectUrl = URL.createObjectURL(file);
+      const existingIdx = updated.findIndex(
+        (t) => t.source === 'local' && !t.localUrl && t.fileName?.toLowerCase() === file.name.toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        updated[existingIdx] = { ...updated[existingIdx], localUrl: objectUrl };
+        relinkedCount++;
+      } else {
+        const parsed = parseLocalFileName(file.name);
+        newTracks.push({
+          id: createTrackId(),
+          title: parsed.title,
+          artist: parsed.artist,
+          source: 'local',
+          localUrl: objectUrl,
+          fileName: file.name,
+          startTime: 0,
+        });
+      }
+    }
+
+    onChange([...updated, ...newTracks]);
+    const parts: string[] = [];
+    if (newTracks.length > 0) parts.push(`${newTracks.length} nuovi file audio aggiunti`);
+    if (relinkedCount > 0) parts.push(`${relinkedCount} file ricollegati`);
+    flash(parts.join(' • '));
+  };
+
+  const handleVerifySingle = async (trackId: string) => {
+    const target = tracks.find((t) => t.id === trackId);
+    if (!target || target.source !== 'youtube' || !target.youtubeId) return;
+
+    onChange(tracks.map((t) => (t.id === trackId ? { ...t, embedStatus: 'testing', embedError: undefined } : t)));
+    const result = await testYouTubeEmbed(target.youtubeId);
+    onChange(
+      tracks.map((t) =>
+        t.id === trackId
+          ? { ...t, embedStatus: result.ok ? 'ok' : 'error', embedError: result.error }
+          : t
+      )
+    );
+  };
+
+  const handleVerifyAllYouTube = async () => {
+    const ytTracks = tracks.filter((t) => t.source === 'youtube' && t.youtubeId);
+    if (ytTracks.length === 0) return;
+
+    setVerifyingAll(true);
+    let working = [...tracks];
+
+    for (const tr of ytTracks) {
+      working = working.map((t) => (t.id === tr.id ? { ...t, embedStatus: 'testing', embedError: undefined } : t));
+      onChange(working);
+      const res = await testYouTubeEmbed(tr.youtubeId!);
+      working = working.map((t) =>
+        t.id === tr.id ? { ...t, embedStatus: res.ok ? 'ok' : 'error', embedError: res.error } : t
+      );
+      onChange(working);
+    }
+
+    setVerifyingAll(false);
+    const failed = working.filter((t) => t.embedStatus === 'error').length;
+    flash(
+      failed === 0
+        ? 'Tutti i link YouTube sono riproducibili!'
+        : `Verifica completata: ${failed} link con embed bloccato (sostituiscili con un’altra versione).`
+    );
+  };
+
+  const updateTrack = (id: string, patch: Partial<Track>) => {
+    onChange(tracks.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  };
+
+  const removeTrack = (id: string) => {
+    if (previewId === id) {
+      previewAudioRef.current?.pause();
+      setPreviewId(null);
+    }
+    onChange(tracks.filter((t) => t.id !== id));
+  };
+
+  const moveTrack = (index: number, delta: -1 | 1) => {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= tracks.length) return;
+    const copy = [...tracks];
+    [copy[index], copy[nextIdx]] = [copy[nextIdx], copy[index]];
+    onChange(copy);
+  };
+
+  const shuffleTracks = () => {
+    const copy = [...tracks];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    onChange(copy);
+    flash('Ordine dei brani mescolato!');
+  };
+
+  const handleExportJson = () => {
+    const json = exportPlaylistJson(tracks);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sarabanda-scaletta-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJson = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = importPlaylistJson(text);
+      if (imported.length === 0) {
+        flash('Il file JSON non contiene brani validi.');
+        return;
+      }
+      onChange([...tracks, ...imported]);
+      flash(`Importati ${imported.length} brani dalla scaletta JSON!`);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Errore importazione JSON.');
+    }
+  };
+
+  const toggleLocalPreview = (track: Track) => {
+    if (!track.localUrl) return;
+    if (previewId === track.id) {
+      previewAudioRef.current?.pause();
+      setPreviewId(null);
+      return;
+    }
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio();
+    }
+    const audio = previewAudioRef.current;
+    audio.src = track.localUrl;
+    audio.currentTime = track.startTime || 0;
+    audio.play().catch(() => {});
+    audio.onended = () => setPreviewId(null);
+    setPreviewId(track.id);
+  };
+
+  const captureCurrentPreviewTime = (trackId: string) => {
+    if (previewId !== trackId || !previewAudioRef.current) return;
+    const sec = Math.floor(previewAudioRef.current.currentTime);
+    updateTrack(trackId, { startTime: sec });
+    flash(`Punto di partenza impostato a ${sec}s!`);
+  };
+
+  const ytCount = tracks.filter((t) => t.source === 'youtube').length;
+
+  return (
+    <div className="space-y-4">
+      {/* Dual Input Row: YouTube + Local Files */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        {/* YouTube Adder */}
+        <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-4 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-sm text-rose-200">
+              <Youtube className="w-4 h-4 text-rose-400" /> Aggiungi Link YouTube
+            </div>
+            <span className="text-[11px] text-white/50">1 o più link (uno per riga)</span>
+          </div>
+          <textarea
+            value={ytInput}
+            onChange={(e) => setYtInput(e.target.value)}
+            rows={2}
+            placeholder="Incolla link YouTube (es. https://youtu.be/...?t=30)"
+            className="w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-rose-400 resize-none"
+          />
+          <button
+            type="button"
+            disabled={addingYt || !ytInput.trim()}
+            onClick={handleAddYouTube}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-4 py-2 text-sm font-bold transition cursor-pointer"
+          >
+            {addingYt ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            {addingYt ? 'Recupero titoli...' : 'Aggiungi alla Scaletta'}
+          </button>
+        </div>
+
+        {/* Local Audio Dropzone */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            handleLocalFiles(e.dataTransfer.files);
+          }}
+          onClick={() => fileInputRef.current?.click()}
+          className={`rounded-2xl border-2 border-dashed p-4 flex flex-col items-center justify-center text-center cursor-pointer transition ${
+            dragOver
+              ? 'border-cyan-400 bg-cyan-500/20'
+              : 'border-cyan-400/35 bg-cyan-950/15 hover:border-cyan-400/70 hover:bg-cyan-950/25'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              handleLocalFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <FileAudio className="w-8 h-8 text-cyan-300 mb-1.5" />
+          <div className="font-bold text-sm text-cyan-100">Trascina qui i tuoi file audio MP3 / WAV / M4A</div>
+          <p className="text-xs text-white/55 mt-1">
+            Oppure clicca per selezionarli dal PC (riprodotti in locale, mai caricati online)
+          </p>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onChange([...tracks, ...getDemoPlaylist()]);
+              flash('Scaletta demo di 9 brani aggiunta!');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Carica Demo Sarabanda
+          </button>
+
+          {ytCount > 0 && (
+            <button
+              type="button"
+              disabled={verifyingAll}
+              onClick={handleVerifyAllYouTube}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 px-3 py-1.5 text-xs font-bold text-emerald-200 disabled:opacity-50 cursor-pointer transition"
+            >
+              {verifyingAll ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+              Verifica {ytCount} link YouTube
+            </button>
+          )}
+
+          {tracks.length > 1 && (
+            <button
+              type="button"
+              onClick={shuffleTracks}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-1.5 text-xs font-semibold cursor-pointer transition"
+            >
+              <Shuffle className="w-3.5 h-3.5" /> Mescola
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            ref={jsonInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              handleImportJson(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => jsonInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-1.5 text-xs font-semibold cursor-pointer transition"
+          >
+            <Upload className="w-3.5 h-3.5" /> Importa JSON
+          </button>
+          {tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-1.5 text-xs font-semibold cursor-pointer transition"
+            >
+              <Download className="w-3.5 h-3.5" /> Esporta JSON
+            </button>
+          )}
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-200">
+          {feedback}
+        </div>
+      )}
+
+      {/* Track List */}
+      {tracks.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center">
+          <Music className="w-10 h-10 text-white/25 mx-auto mb-2" />
+          <p className="text-sm font-semibold text-white/75">La scaletta è vuota</p>
+          <p className="text-xs text-white/45 mt-1">
+            Carica MP3 dal PC, incolla link YouTube oppure clicca <strong>Carica Demo Sarabanda</strong> per iniziare subito!
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+          {tracks.map((track, idx) => {
+            const isActive = idx === currentTrackIndex;
+            const missingLocal = track.source === 'local' && !track.localUrl;
+
+            return (
+              <div
+                key={track.id}
+                className={`rounded-xl border p-2.5 sm:p-3 transition ${
+                  isActive
+                    ? 'border-fuchsia-400/70 bg-fuchsia-500/15'
+                    : track.embedStatus === 'error' || missingLocal
+                    ? 'border-rose-500/45 bg-rose-950/25'
+                    : 'border-white/10 bg-white/[0.03] hover:border-white/20'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Index & Source Badge */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTrack?.(idx)}
+                    title="Seleziona questo brano"
+                    className={`w-7 h-7 rounded-lg font-display text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer ${
+                      isActive ? 'bg-fuchsia-500 text-white' : 'bg-white/10 text-white/70 hover:bg-white/20'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+
+                  {track.source === 'youtube' ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/20 text-rose-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                      <Youtube className="w-3 h-3" /> YT
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                      <FileAudio className="w-3 h-3" /> LOCALE
+                    </span>
+                  )}
+
+                  {/* Editable Title & Artist */}
+                  <input
+                    type="text"
+                    value={track.title}
+                    onChange={(e) => updateTrack(track.id, { title: e.target.value })}
+                    placeholder="Titolo canzone"
+                    className="flex-1 min-w-[140px] rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-fuchsia-400"
+                  />
+                  <input
+                    type="text"
+                    value={track.artist}
+                    onChange={(e) => updateTrack(track.id, { artist: e.target.value })}
+                    placeholder="Artista"
+                    className="w-36 sm:w-44 rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm text-white/85 focus:outline-none focus:border-fuchsia-400"
+                  />
+
+                  {/* Start Time */}
+                  <label className="inline-flex items-center gap-1 text-[11px] text-white/60 shrink-0" title="Secondo di partenza del brano">
+                    <span>Inizio</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={600}
+                      value={track.startTime}
+                      onChange={(e) => updateTrack(track.id, { startTime: Math.max(0, Number(e.target.value) || 0) })}
+                      className="w-14 rounded-lg bg-black/40 border border-white/10 px-2 py-1 text-xs font-mono text-amber-300 text-center focus:outline-none focus:border-amber-400"
+                    />
+                    <span>s</span>
+                  </label>
+
+                  {/* Local Audio Preview & Cue */}
+                  {track.source === 'local' && track.localUrl && (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleLocalPreview(track)}
+                        className="p-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 cursor-pointer"
+                        title={previewId === track.id ? 'Ferma anteprima' : 'Ascolta anteprima locale'}
+                      >
+                        {previewId === track.id ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      </button>
+                      {previewId === track.id && (
+                        <button
+                          type="button"
+                          onClick={() => captureCurrentPreviewTime(track.id)}
+                          className="px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 text-[10px] font-bold text-amber-200 cursor-pointer"
+                          title="Imposta il secondo attuale come inizio"
+                        >
+                          Imposta qui
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* YouTube Embed Status */}
+                  {track.source === 'youtube' && (
+                    <button
+                      type="button"
+                      onClick={() => handleVerifySingle(track.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 px-2 py-1 text-[11px] cursor-pointer"
+                      title={track.embedError || 'Clicca per verificare che il video sia incorporabile'}
+                    >
+                      {track.embedStatus === 'testing' && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />}
+                      {track.embedStatus === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                      {track.embedStatus === 'error' && <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />}
+                      {(!track.embedStatus || track.embedStatus === 'untested') && (
+                        <span className="text-white/55">Test</span>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Reorder & Remove */}
+                  <div className="flex items-center gap-1 ml-auto">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveTrack(idx, -1)}
+                      className="p-1 rounded hover:bg-white/15 disabled:opacity-25 cursor-pointer"
+                      title="Sposta su"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === tracks.length - 1}
+                      onClick={() => moveTrack(idx, 1)}
+                      className="p-1 rounded hover:bg-white/15 disabled:opacity-25 cursor-pointer"
+                      title="Sposta giù"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeTrack(track.id)}
+                      className="p-1 rounded hover:bg-rose-500/30 text-white/50 hover:text-rose-200 cursor-pointer"
+                      title="Elimina brano"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {track.embedStatus === 'error' && track.embedError && (
+                  <div className="mt-1.5 text-[11px] text-rose-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {track.embedError}
+                  </div>
+                )}
+
+                {missingLocal && (
+                  <div className="mt-1.5 text-[11px] text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> File locale "{track.fileName}" da ricollegare: trascinalo di nuovo sopra.
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

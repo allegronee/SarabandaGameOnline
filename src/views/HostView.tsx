@@ -1,0 +1,1638 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import confetti from 'canvas-confetti';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Flame,
+  Home,
+  ListMusic,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  QrCode,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
+  Smartphone,
+  Sparkles,
+  Tv,
+  Unlock,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+  VolumeX,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type {
+  ControlMode,
+  DirectorSecretState,
+  GamePhase,
+  Player,
+  PublicGameState,
+  QuizChoice,
+  Slot7x30,
+  Track,
+} from '../types/game';
+import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
+import { sfx } from '../audio/sfx';
+import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
+import type { DirectorAction } from '../net/protocol';
+import {
+  buildQuizChoices,
+  getDemoPlaylist,
+  loadPlaylistFromStorage,
+  savePlaylistToStorage,
+} from '../utils/playlist';
+import { buildJoinUrl, generatePin, generateRoomCode, PLAYER_AVATARS, PLAYER_COLORS } from '../utils/room';
+import { Equalizer } from '../components/Equalizer';
+import { PlaylistEditor } from '../components/PlaylistEditor';
+import { QRBadge } from '../components/QRBadge';
+import { Scoreboard } from '../components/Scoreboard';
+import { Stage7x30 } from '../components/Stage7x30';
+
+interface HostViewProps {
+  onExitHome: () => void;
+}
+
+const AUTO_ANSWER_MS = 9000;
+const POINTS_CORRECT = 100;
+const POINTS_7X30_WIN = 500;
+const POINTS_7X30_PER_SONG = 50;
+
+export function HostView({ onExitHome }: HostViewProps) {
+  const [roomCode, setRoomCode] = useState(() => generateRoomCode());
+  const [directorPin] = useState(() => generatePin());
+  const [peerStatus, setPeerStatus] = useState<HostPeerStatus>('connecting');
+  const [peerError, setPeerError] = useState<string | null>(null);
+  const [directorCount, setDirectorCount] = useState(0);
+
+  const [tracks, setTracks] = useState<Track[]>(() => {
+    const saved = loadPlaylistFromStorage();
+    return saved.length > 0 ? saved : getDemoPlaylist();
+  });
+  const [trackIndex, setTrackIndex] = useState(0);
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [controlMode, setControlMode] = useState<ControlMode>('host');
+  const [phase, setPhase] = useState<GamePhase>('lobby');
+  const [buzzedPlayerId, setBuzzedPlayerId] = useState<string | null>(null);
+  const [lockedPlayerIds, setLockedPlayerIds] = useState<string[]>([]);
+  const [answerDeadlineMs, setAnswerDeadlineMs] = useState<number | null>(null);
+  const [quizChoices, setQuizChoices] = useState<QuizChoice[] | null>(null);
+  const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
+
+  // Stage preferences
+  const [showTitlesOnHost, setShowTitlesOnHost] = useState(false); // Anti-spoiler default!
+  const [showVideoOnReveal, setShowVideoOnReveal] = useState(true);
+  const [volume, setVolume] = useState(85);
+  const [sfxMuted, setSfxMuted] = useState(false);
+
+  // Modals / Drawers
+  const [qrModal, setQrModal] = useState<'none' | 'players' | 'director'>('none');
+  const [showPlaylistDrawer, setShowPlaylistDrawer] = useState(false);
+  const [show7x30Modal, setShow7x30Modal] = useState(false);
+
+  // 7x30 State
+  const [finalistId, setFinalistId] = useState<string | null>(null);
+  const [finalistName, setFinalistName] = useState<string>('Finalista');
+  const [slots7x30, setSlots7x30] = useState<Slot7x30[]>([]);
+  const [currentSlot7x30, setCurrentSlot7x30] = useState(0);
+  const [time7x30Ms, setTime7x30Ms] = useState(30000);
+
+  // Audio Engine
+  const engineRef = useRef<AudioEngine | null>(null);
+  if (!engineRef.current) {
+    engineRef.current = new AudioEngine();
+  }
+  const engine = engineRef.current;
+  const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
+  const ytContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const peerRef = useRef<HostPeerManager | null>(null);
+  const lastTickSecRef = useRef<number>(30);
+  const autoTimeoutRef = useRef<number | null>(null);
+
+  // Persist YouTube tracks automatically
+  useEffect(() => {
+    savePlaylistToStorage(tracks);
+  }, [tracks]);
+
+  // Clamp trackIndex when tracks list shrinks
+  useEffect(() => {
+    if (tracks.length > 0 && trackIndex >= tracks.length) {
+      setTrackIndex(tracks.length - 1);
+    }
+  }, [tracks.length, trackIndex]);
+
+  // Subscribe to AudioEngine state
+  useEffect(() => {
+    const unsub = engine.subscribe(setAudioState);
+    return () => {
+      unsub();
+    };
+  }, [engine]);
+
+  // Mount YouTube container once it's rendered
+  const bindYtContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      ytContainerRef.current = node;
+      if (node) {
+        engine.mountYouTubeContainer(node);
+      }
+    },
+    [engine]
+  );
+
+  // Cleanup AudioEngine on unmount
+  useEffect(() => {
+    return () => {
+      engine.destroy();
+    };
+  }, [engine]);
+
+  const currentTrack: Track | null = tracks[trackIndex] ?? null;
+
+  // Compute public & secret states
+  const publicState: PublicGameState = useMemo(() => {
+    const is7x30 = phase.startsWith('7x30_');
+    return {
+      roomCode,
+      controlMode,
+      roundType: is7x30 ? '7x30' : 'classic',
+      phase,
+      players,
+      trackIndex,
+      totalTracks: tracks.length,
+      buzzedPlayerId,
+      lockedPlayerIds,
+      answerDeadlineMs,
+      lastOutcome,
+      revealedTrack:
+        phase === 'revealed' && currentTrack
+          ? { title: currentTrack.title, artist: currentTrack.artist, source: currentTrack.source }
+          : null,
+      quizChoices,
+      state7x30: is7x30
+        ? {
+            finalistId,
+            finalistName,
+            timeRemainingMs: time7x30Ms,
+            isBuffering: audioState.isBuffering,
+            currentSlotIndex: currentSlot7x30,
+            guessedCount: slots7x30.filter((s) => s.status === 'guessed').length,
+            slots: slots7x30.map((s) => ({
+              status: s.status,
+              revealedTitle:
+                s.status === 'guessed' || phase === '7x30_won' || phase === '7x30_lost' ? s.title : undefined,
+              revealedArtist:
+                s.status === 'guessed' || phase === '7x30_won' || phase === '7x30_lost' ? s.artist : undefined,
+            })),
+          }
+        : null,
+    };
+  }, [
+    roomCode,
+    controlMode,
+    phase,
+    players,
+    trackIndex,
+    tracks.length,
+    buzzedPlayerId,
+    lockedPlayerIds,
+    answerDeadlineMs,
+    lastOutcome,
+    currentTrack,
+    quizChoices,
+    finalistId,
+    finalistName,
+    time7x30Ms,
+    audioState.isBuffering,
+    currentSlot7x30,
+    slots7x30,
+  ]);
+
+  const directorSecret: DirectorSecretState = useMemo(() => {
+    const is7x30 = phase.startsWith('7x30_');
+    return {
+      currentTrack: currentTrack
+        ? {
+            id: currentTrack.id,
+            title: currentTrack.title,
+            artist: currentTrack.artist,
+            source: currentTrack.source,
+            startTime: currentTrack.startTime,
+          }
+        : null,
+      upcomingTracks: tracks.map((t, index) => ({
+        index,
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        source: t.source,
+      })),
+      slots7x30Secret: is7x30 ? slots7x30 : null,
+      isAudioPlaying: audioState.isPlaying,
+      isAudioBuffering: audioState.isBuffering,
+      showVideoOnReveal,
+    };
+  }, [currentTrack, tracks, phase, slots7x30, audioState.isPlaying, audioState.isBuffering, showVideoOnReveal]);
+
+  // Keep latest values in refs so PeerJS callbacks and timers never see stale state
+  const liveRef = useRef({
+    tracks,
+    trackIndex,
+    players,
+    controlMode,
+    phase,
+    buzzedPlayerId,
+    lockedPlayerIds,
+    slots7x30,
+    currentSlot7x30,
+    finalistId,
+    finalistName,
+    time7x30Ms,
+    audioState,
+    publicState,
+    directorSecret,
+  });
+  liveRef.current = {
+    tracks,
+    trackIndex,
+    players,
+    controlMode,
+    phase,
+    buzzedPlayerId,
+    lockedPlayerIds,
+    slots7x30,
+    currentSlot7x30,
+    finalistId,
+    finalistName,
+    time7x30Ms,
+    audioState,
+    publicState,
+    directorSecret,
+  };
+
+  // Broadcast state whenever it changes
+  useEffect(() => {
+    peerRef.current?.broadcastState(publicState, directorSecret);
+  }, [publicState, directorSecret]);
+
+  // Clear auto-answer timer helper
+  const clearAutoTimer = useCallback(() => {
+    if (autoTimeoutRef.current !== null) {
+      window.clearTimeout(autoTimeoutRef.current);
+      autoTimeoutRef.current = null;
+    }
+    setAnswerDeadlineMs(null);
+  }, []);
+
+  // === GAME ACTIONS ===
+
+  const loadClassicTrack = useCallback(
+    (index: number, autoPlay: boolean) => {
+      clearAutoTimer();
+      const list = liveRef.current.tracks;
+      if (list.length === 0) return;
+      const safeIdx = ((index % list.length) + list.length) % list.length;
+      const tr = list[safeIdx];
+
+      setTrackIndex(safeIdx);
+      setBuzzedPlayerId(null);
+      setLockedPlayerIds([]);
+      setQuizChoices(null);
+      setLastOutcome(null);
+      setPhase(autoPlay ? 'playing' : 'ready');
+      engine.loadTrack(tr, autoPlay);
+    },
+    [clearAutoTimer, engine]
+  );
+
+  const handleStartGame = useCallback(() => {
+    sfx.unlock();
+    if (liveRef.current.tracks.length === 0) return;
+    loadClassicTrack(liveRef.current.trackIndex, false);
+  }, [loadClassicTrack]);
+
+  const handlePlay = useCallback(() => {
+    sfx.unlock();
+    const { phase: p, tracks: list, trackIndex: idx } = liveRef.current;
+    if (list.length === 0) return;
+    if (p === 'lobby') {
+      loadClassicTrack(idx, true);
+      return;
+    }
+    if (p === 'ready' || p === 'revealed') {
+      const tr = list[idx];
+      if (!tr) return;
+      setBuzzedPlayerId(null);
+      setQuizChoices(null);
+      setLastOutcome(null);
+      setPhase('playing');
+      engine.loadTrack(tr, true);
+      return;
+    }
+    if (p === 'playing') {
+      engine.play();
+    }
+  }, [engine, loadClassicTrack]);
+
+  const handlePause = useCallback(() => {
+    engine.pause();
+  }, [engine]);
+
+  const handleRestartTrack = useCallback(() => {
+    sfx.unlock();
+    const { tracks: list, trackIndex: idx } = liveRef.current;
+    const tr = list[idx];
+    if (!tr) return;
+    clearAutoTimer();
+    setBuzzedPlayerId(null);
+    setQuizChoices(null);
+    setLastOutcome(null);
+    setPhase('playing');
+    engine.loadTrack(tr, true);
+  }, [clearAutoTimer, engine]);
+
+  const handleReveal = useCallback(() => {
+    clearAutoTimer();
+    setBuzzedPlayerId(null);
+    setQuizChoices(null);
+    setPhase('revealed');
+    setLastOutcome((prev) => prev ?? { type: 'reveal', message: 'Soluzione rivelata!' });
+    // Keep playing softly/continuously so players enjoy the revealed YouTube video or song!
+    engine.play();
+  }, [clearAutoTimer, engine]);
+
+  const handleJudgeCorrect = useCallback(() => {
+    clearAutoTimer();
+    const { buzzedPlayerId: pid, players: plist } = liveRef.current;
+    const winner = plist.find((p) => p.id === pid);
+    sfx.playCorrect();
+    confetti({ particleCount: 70, spread: 65, origin: { y: 0.65 } });
+
+    if (winner) {
+      setPlayers((prev) =>
+        prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + POINTS_CORRECT } : p))
+      );
+      setLastOutcome({
+        type: 'correct',
+        playerName: winner.name,
+        pointsDelta: POINTS_CORRECT,
+        message: `${winner.name} INDOVINA! +${POINTS_CORRECT} pt`,
+      });
+    } else {
+      setLastOutcome({ type: 'correct', message: 'Risposta esatta!' });
+    }
+    setBuzzedPlayerId(null);
+    setQuizChoices(null);
+    setPhase('revealed');
+    engine.play();
+  }, [clearAutoTimer, engine]);
+
+  const handleJudgeWrong = useCallback(
+    (isTimeout = false) => {
+      clearAutoTimer();
+      const { buzzedPlayerId: pid, players: plist } = liveRef.current;
+      const culprit = plist.find((p) => p.id === pid);
+      sfx.playWrong();
+
+      if (culprit) {
+        setLockedPlayerIds((prev) => (prev.includes(culprit.id) ? prev : [...prev, culprit.id]));
+        setLastOutcome({
+          type: isTimeout ? 'timeout' : 'wrong',
+          playerName: culprit.name,
+          message: isTimeout
+            ? `${culprit.name}: tempo scaduto! La musica riparte!`
+            : `${culprit.name} ha sbagliato! La musica riparte per gli altri!`,
+        });
+      }
+
+      setBuzzedPlayerId(null);
+      setQuizChoices(null);
+      setPhase('playing');
+      engine.play();
+    },
+    [clearAutoTimer, engine]
+  );
+
+  const handleUnlockBuzzers = useCallback(() => {
+    clearAutoTimer();
+    setLockedPlayerIds([]);
+    setBuzzedPlayerId(null);
+    setQuizChoices(null);
+    setLastOutcome(null);
+    if (liveRef.current.phase === 'buzzed') {
+      setPhase('playing');
+      engine.play();
+    }
+  }, [clearAutoTimer, engine]);
+
+  const handleBuzz = useCallback(
+    (playerId: string): { accepted: boolean; winnerName?: string } => {
+      const {
+        phase: p,
+        buzzedPlayerId: currentBuzzed,
+        lockedPlayerIds: locked,
+        players: plist,
+        controlMode: mode,
+        tracks: list,
+        trackIndex: idx,
+      } = liveRef.current;
+
+      if (p !== 'playing') {
+        const winner = plist.find((pl) => pl.id === currentBuzzed);
+        return { accepted: false, winnerName: winner?.name };
+      }
+      if (currentBuzzed || locked.includes(playerId)) {
+        const winner = plist.find((pl) => pl.id === currentBuzzed);
+        return { accepted: false, winnerName: winner?.name };
+      }
+
+      const player = plist.find((pl) => pl.id === playerId);
+      if (!player) return { accepted: false };
+
+      // Lock immediately!
+      engine.pause();
+      sfx.playBuzzer();
+      setBuzzedPlayerId(playerId);
+      setPhase('buzzed');
+      setLastOutcome(null);
+
+      if (mode === 'auto') {
+        const tr = list[idx];
+        if (tr) {
+          const choices = buildQuizChoices(tr, list);
+          setQuizChoices(choices);
+          const deadline = Date.now() + AUTO_ANSWER_MS;
+          setAnswerDeadlineMs(deadline);
+          autoTimeoutRef.current = window.setTimeout(() => {
+            if (liveRef.current.phase === 'buzzed' && liveRef.current.buzzedPlayerId === playerId) {
+              handleJudgeWrong(true);
+            }
+          }, AUTO_ANSWER_MS);
+        }
+      }
+
+      return { accepted: true, winnerName: player.name };
+    },
+    [engine, handleJudgeWrong]
+  );
+
+  // === 7x30 ACTIONS ===
+
+  const loadSlot7x30Audio = useCallback(
+    (slotIdx: number, slotsArr: Slot7x30[], autoPlay: boolean) => {
+      const slot = slotsArr[slotIdx];
+      if (!slot) return;
+      const tr = liveRef.current.tracks.find((t) => t.id === slot.trackId);
+      if (!tr) return;
+      setCurrentSlot7x30(slotIdx);
+      engine.loadTrack(tr, autoPlay);
+
+      if (liveRef.current.controlMode === 'auto') {
+        setQuizChoices(buildQuizChoices(tr, liveRef.current.tracks));
+      } else {
+        setQuizChoices(null);
+      }
+    },
+    [engine]
+  );
+
+  const handleSetup7x30 = useCallback(
+    (chosenFinalistId: string) => {
+      clearAutoTimer();
+      engine.stopAll();
+      const { tracks: list, players: plist, trackIndex: curIdx } = liveRef.current;
+      if (list.length === 0) return;
+
+      const chosenPlayer = plist.find((p) => p.id === chosenFinalistId);
+      setFinalistId(chosenPlayer ? chosenPlayer.id : null);
+      setFinalistName(chosenPlayer ? chosenPlayer.name : 'Finalista in Studio');
+
+      // Pick 7 distinct tracks starting after currentTrackIndex (wrapping around if needed)
+      const ordered: Track[] = [];
+      for (let i = 0; i < Math.min(7, list.length); i++) {
+        ordered.push(list[(curIdx + i) % list.length]);
+      }
+      // If playlist has < 7 tracks, repeat from start so we still have 7 slots
+      while (ordered.length < 7 && list.length > 0) {
+        ordered.push(list[ordered.length % list.length]);
+      }
+
+      const slots: Slot7x30[] = ordered.map((t) => ({
+        trackId: t.id,
+        title: t.title,
+        artist: t.artist,
+        status: 'pending',
+      }));
+
+      setSlots7x30(slots);
+      setCurrentSlot7x30(0);
+      setTime7x30Ms(30000);
+      lastTickSecRef.current = 30;
+      setBuzzedPlayerId(null);
+      setLockedPlayerIds([]);
+      setQuizChoices(null);
+      setLastOutcome(null);
+      setPhase('7x30_ready');
+      setShow7x30Modal(false);
+
+      // Cue first track without playing yet
+      const firstTrack = list.find((t) => t.id === slots[0].trackId);
+      if (firstTrack) engine.loadTrack(firstTrack, false);
+    },
+    [clearAutoTimer, engine]
+  );
+
+  const handleStart7x30 = useCallback(() => {
+    sfx.unlock();
+    const { slots7x30: slots } = liveRef.current;
+    if (slots.length === 0) return;
+    const updated = slots.map((s, i) => ({ ...s, status: i === 0 ? ('active' as const) : ('pending' as const) }));
+    setSlots7x30(updated);
+    setTime7x30Ms(30000);
+    lastTickSecRef.current = 30;
+    setPhase('7x30_active');
+    loadSlot7x30Audio(0, updated, true);
+  }, [loadSlot7x30Audio]);
+
+  const findNextUnguessedSlot = (slots: Slot7x30[], afterIdx: number): number => {
+    for (let offset = 1; offset <= slots.length; offset++) {
+      const idx = (afterIdx + offset) % slots.length;
+      if (slots[idx].status !== 'guessed') return idx;
+    }
+    return -1;
+  };
+
+  const handle7x30Correct = useCallback(() => {
+    const { phase: p, slots7x30: slots, currentSlot7x30: idx, finalistId: fid } = liveRef.current;
+    if (p !== '7x30_active') return;
+
+    sfx.playCorrect();
+    const nextSlots = slots.map((s, i) => (i === idx ? { ...s, status: 'guessed' as const } : s));
+    const nextIdx = findNextUnguessedSlot(nextSlots, idx);
+
+    if (nextIdx === -1) {
+      // ALL 7 GUESSED — VICTORY!
+      engine.pause();
+      sfx.playFanfare();
+      confetti({ particleCount: 160, spread: 100, origin: { y: 0.55 } });
+      setSlots7x30(nextSlots);
+      setQuizChoices(null);
+      setPhase('7x30_won');
+      if (fid) {
+        setPlayers((prev) => prev.map((pl) => (pl.id === fid ? { ...pl, score: pl.score + POINTS_7X30_WIN } : pl)));
+      }
+      return;
+    }
+
+    const activated = nextSlots.map((s, i) => (i === nextIdx ? { ...s, status: 'active' as const } : s));
+    setSlots7x30(activated);
+    loadSlot7x30Audio(nextIdx, activated, true);
+  }, [engine, loadSlot7x30Audio]);
+
+  const handle7x30Pass = useCallback(() => {
+    const { phase: p, slots7x30: slots, currentSlot7x30: idx } = liveRef.current;
+    if (p !== '7x30_active') return;
+
+    sfx.playPass();
+    const nextSlots = slots.map((s, i) => (i === idx ? { ...s, status: 'passed' as const } : s));
+    const nextIdx = findNextUnguessedSlot(nextSlots, idx);
+
+    if (nextIdx === -1) return;
+    const activated = nextSlots.map((s, i) => (i === nextIdx ? { ...s, status: 'active' as const } : s));
+    setSlots7x30(activated);
+    if (nextIdx === idx) {
+      // Only 1 track left: restart it
+      engine.restart();
+    } else {
+      loadSlot7x30Audio(nextIdx, activated, true);
+    }
+  }, [engine, loadSlot7x30Audio]);
+
+  const handle7x30Abort = useCallback(() => {
+    engine.stopAll();
+    setQuizChoices(null);
+    setPhase('ready');
+  }, [engine]);
+
+  // 7x30 Countdown Loop (auto-pauses while audio is buffering!)
+  useEffect(() => {
+    if (phase !== '7x30_active') return;
+
+    let lastTime = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = now - lastTime;
+      lastTime = now;
+
+      // Fair play: pause clock if YouTube is buffering!
+      if (liveRef.current.audioState.isBuffering) return;
+
+      setTime7x30Ms((prev) => {
+        const next = Math.max(0, prev - dt);
+        const secCeil = Math.ceil(next / 1000);
+        if (secCeil < lastTickSecRef.current && secCeil > 0 && secCeil <= 10) {
+          lastTickSecRef.current = secCeil;
+          sfx.playTick(secCeil <= 5);
+        }
+
+        if (next <= 0) {
+          window.clearInterval(timer);
+          engine.pause();
+          sfx.playTimeUp();
+          setQuizChoices(null);
+          setPhase('7x30_lost');
+
+          const { finalistId: fid, slots7x30: slots } = liveRef.current;
+          const guessed = slots.filter((s) => s.status === 'guessed').length;
+          if (fid && guessed > 0) {
+            setPlayers((pl) =>
+              pl.map((p) => (p.id === fid ? { ...p, score: p.score + guessed * POINTS_7X30_PER_SONG } : p))
+            );
+          }
+          return 0;
+        }
+        return next;
+      });
+    }, 80);
+
+    return () => window.clearInterval(timer);
+  }, [phase, engine]);
+
+  // Quiz Answer Handler (Auto Mode for both Classic & 7x30)
+  const handleQuizAnswer = useCallback(
+    (playerId: string, choiceId: string) => {
+      const { phase: p, buzzedPlayerId: buzzed, tracks: list, trackIndex: idx, finalistId: fid, slots7x30: slots, currentSlot7x30: slotIdx } =
+        liveRef.current;
+
+      if (p === 'buzzed' && buzzed === playerId) {
+        const tr = list[idx];
+        if (!tr) return;
+        if (choiceId === tr.id) {
+          handleJudgeCorrect();
+        } else {
+          handleJudgeWrong(false);
+        }
+        return;
+      }
+
+      if (p === '7x30_active' && (!fid || fid === playerId)) {
+        const activeSlot = slots[slotIdx];
+        if (!activeSlot) return;
+        if (choiceId === activeSlot.trackId) {
+          handle7x30Correct();
+        } else {
+          // Wrong answer in 7x30 auto mode acts like an automatic Pass with wrong buzzer feedback
+          sfx.playWrong();
+          handle7x30Pass();
+        }
+      }
+    },
+    [handleJudgeCorrect, handleJudgeWrong, handle7x30Correct, handle7x30Pass]
+  );
+
+  // Director Remote Action Dispatcher
+  const handleDirectorAction = useCallback(
+    (action: DirectorAction) => {
+      switch (action.type) {
+        case 'start_game':
+          handleStartGame();
+          break;
+        case 'back_to_lobby':
+          engine.stopAll();
+          clearAutoTimer();
+          setPhase('lobby');
+          break;
+        case 'play':
+          handlePlay();
+          break;
+        case 'pause':
+          handlePause();
+          break;
+        case 'restart':
+          handleRestartTrack();
+          break;
+        case 'next_track':
+          loadClassicTrack(liveRef.current.trackIndex + 1, false);
+          break;
+        case 'prev_track':
+          loadClassicTrack(liveRef.current.trackIndex - 1, false);
+          break;
+        case 'select_track':
+          loadClassicTrack(action.index, false);
+          break;
+        case 'reveal':
+          handleReveal();
+          break;
+        case 'judge_correct':
+          handleJudgeCorrect();
+          break;
+        case 'judge_wrong':
+          handleJudgeWrong(false);
+          break;
+        case 'unlock_buzzers':
+          handleUnlockBuzzers();
+          break;
+        case 'set_control_mode':
+          setControlMode(action.mode);
+          break;
+        case 'toggle_video_reveal':
+          setShowVideoOnReveal((v) => !v);
+          break;
+        case 'adjust_score':
+          setPlayers((prev) =>
+            prev.map((p) => (p.id === action.playerId ? { ...p, score: Math.max(0, p.score + action.delta) } : p))
+          );
+          break;
+        case 'setup_7x30':
+          handleSetup7x30(action.finalistId);
+          break;
+        case 'start_7x30':
+          handleStart7x30();
+          break;
+        case '7x30_correct':
+          handle7x30Correct();
+          break;
+        case '7x30_pass':
+          handle7x30Pass();
+          break;
+        case '7x30_abort':
+          handle7x30Abort();
+          break;
+      }
+    },
+    [
+      clearAutoTimer,
+      engine,
+      handle7x30Abort,
+      handle7x30Correct,
+      handle7x30Pass,
+      handleJudgeCorrect,
+      handleJudgeWrong,
+      handlePause,
+      handlePlay,
+      handleRestartTrack,
+      handleReveal,
+      handleSetup7x30,
+      handleStart7x30,
+      handleStartGame,
+      handleUnlockBuzzers,
+      loadClassicTrack,
+    ]
+  );
+
+  // Initialize HostPeerManager
+  useEffect(() => {
+    const manager = new HostPeerManager(roomCode, directorPin, {
+      onStatusChange: (status, err) => {
+        setPeerStatus(status);
+        setPeerError(err ?? null);
+      },
+      onPlayerJoin: (playerId, name, avatar) => {
+        const currentPlayers = liveRef.current.players;
+        const existing = currentPlayers.find((p) => p.id === playerId);
+        let joinedPlayer: Player;
+        if (existing) {
+          joinedPlayer = { ...existing, name, avatar: avatar || existing.avatar, connected: true };
+          setPlayers((prev) => prev.map((p) => (p.id === playerId ? joinedPlayer : p)));
+        } else {
+          const idx = currentPlayers.length;
+          joinedPlayer = {
+            id: playerId,
+            name,
+            avatar: avatar || PLAYER_AVATARS[idx % PLAYER_AVATARS.length],
+            color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+            score: 0,
+            connected: true,
+          };
+          sfx.playJoin();
+          setPlayers((prev) => {
+            if (prev.some((p) => p.id === playerId)) {
+              return prev.map((p) => (p.id === playerId ? { ...p, name, avatar: joinedPlayer.avatar, connected: true } : p));
+            }
+            return [...prev, joinedPlayer];
+          });
+        }
+        return joinedPlayer;
+      },
+      onPlayerDisconnect: (playerId) => {
+        setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, connected: false } : p)));
+      },
+      onPlayerPing: (playerId, pingMs) => {
+        setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, pingMs } : p)));
+      },
+      onBuzz: (playerId) => handleBuzz(playerId),
+      onQuizAnswer: (playerId, choiceId) => handleQuizAnswer(playerId, choiceId),
+      onQuiz7x30Pass: (playerId) => {
+        const { finalistId: fid } = liveRef.current;
+        if (!fid || fid === playerId) handle7x30Pass();
+      },
+      onDirectorAction: (action) => handleDirectorAction(action),
+      onDirectorCountChange: (count) => setDirectorCount(count),
+      getPublicState: () => liveRef.current.publicState,
+      getDirectorSecret: () => liveRef.current.directorSecret,
+    });
+
+    peerRef.current = manager;
+    manager.start();
+
+    return () => {
+      manager.destroy();
+      peerRef.current = null;
+    };
+  }, [roomCode, directorPin, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction]);
+
+  // Keyboard shortcuts for fast TV hosting
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+
+      const { phase: p, audioState: a } = liveRef.current;
+      if (p === '7x30_active') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handle7x30Correct();
+        } else if (e.key === ' ' || e.key.toLowerCase() === 'p') {
+          e.preventDefault();
+          handle7x30Pass();
+        }
+        return;
+      }
+
+      if (p === 'buzzed' && liveRef.current.controlMode === 'host') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleJudgeCorrect();
+        } else if (e.key.toLowerCase() === 'x' || e.key === 'Backspace') {
+          e.preventDefault();
+          handleJudgeWrong(false);
+        }
+        return;
+      }
+
+      if (p === 'ready' || p === 'playing' || p === 'revealed') {
+        if (e.key === ' ') {
+          e.preventDefault();
+          if (a.isPlaying) handlePause();
+          else handlePlay();
+        } else if (e.key.toLowerCase() === 'r') {
+          e.preventDefault();
+          handleReveal();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          loadClassicTrack(liveRef.current.trackIndex + 1, false);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          loadClassicTrack(liveRef.current.trackIndex - 1, false);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handle7x30Correct, handle7x30Pass, handleJudgeCorrect, handleJudgeWrong, handlePause, handlePlay, handleReveal, loadClassicTrack]);
+
+  const playerJoinUrl = buildJoinUrl('play', roomCode);
+  const directorJoinUrl = buildJoinUrl('director', roomCode, directorPin);
+  const buzzedPlayer = players.find((p) => p.id === buzzedPlayerId) ?? null;
+  const is7x30Phase = phase.startsWith('7x30_');
+  const shouldShowYouTubeVideo =
+    phase === 'revealed' && currentTrack?.source === 'youtube' && showVideoOnReveal;
+
+  return (
+    <div className="min-h-dvh flex flex-col">
+      {/* Top Studio Control Header */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                engine.stopAll();
+                onExitHome();
+              }}
+              className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
+              title="Torna alla Home"
+            >
+              <Home className="w-4 h-4" />
+            </button>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-display text-lg sm:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
+                  SARABANDA
+                </span>
+                <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-display text-sm font-bold tracking-widest text-cyan-200">
+                  {roomCode}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-white/60">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      peerStatus === 'open'
+                        ? 'bg-emerald-400'
+                        : peerStatus === 'connecting'
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-rose-500'
+                    }`}
+                  />
+                  {peerStatus === 'open'
+                    ? 'Stanza attiva'
+                    : peerStatus === 'connecting'
+                    ? 'Apertura stanza...'
+                    : peerError || 'Errore rete'}
+                </span>
+                {peerStatus === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => setRoomCode(generateRoomCode())}
+                    className="underline text-amber-300 cursor-pointer"
+                  >
+                    Nuovo codice
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Center Mode Toggle */}
+          <div className="flex items-center rounded-xl bg-white/5 border border-white/10 p-1">
+            <button
+              type="button"
+              onClick={() => setControlMode('host')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                controlMode === 'host'
+                  ? 'bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white shadow'
+                  : 'text-white/65 hover:text-white'
+              }`}
+            >
+              Con Conduttore
+            </button>
+            <button
+              type="button"
+              onClick={() => setControlMode('auto')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                controlMode === 'auto'
+                  ? 'bg-gradient-to-r from-cyan-500 to-indigo-500 text-white shadow'
+                  : 'text-white/65 hover:text-white'
+              }`}
+            >
+              Automatica (Quiz)
+            </button>
+          </div>
+
+          {/* Right Quick Actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Volume & SFX */}
+            <div className="hidden md:flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !sfxMuted;
+                  setSfxMuted(next);
+                  sfx.muted = next;
+                }}
+                className="text-white/75 hover:text-white cursor-pointer"
+                title={sfxMuted ? 'Attiva effetti sonori' : 'Silenzia effetti sonori'}
+              >
+                {sfxMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={volume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setVolume(v);
+                  engine.setVolume(v);
+                }}
+                className="w-20 accent-fuchsia-500 cursor-pointer"
+                title={`Volume musica: ${volume}%`}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setQrModal('players')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-3 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition"
+            >
+              <QrCode className="w-4 h-4" />
+              <span className="hidden sm:inline">QR Giocatori</span> ({players.filter((p) => p.connected).length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQrModal('director')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition"
+            >
+              <Smartphone className="w-4 h-4" />
+              <span className="hidden sm:inline">Regia Mobile</span>
+              {directorCount > 0 && (
+                <span className="rounded-full bg-emerald-400 text-slate-950 px-1.5 text-[10px] font-extrabold">
+                  {directorCount}
+                </span>
+              )}
+            </button>
+
+            {phase !== 'lobby' && (
+              <button
+                type="button"
+                onClick={() => setShowPlaylistDrawer((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-bold cursor-pointer transition"
+              >
+                <ListMusic className="w-4 h-4" />
+                <span className="hidden sm:inline">Scaletta</span> ({tracks.length})
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Layout */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left / Center Stage Column */}
+        <div className="lg:col-span-8 xl:col-span-9 space-y-5">
+          {/* Persistent YouTube Player Container — NEVER unmounts across Lobby / Classic / 7x30! */}
+          <div
+            className={
+              shouldShowYouTubeVideo
+                ? 'relative w-full aspect-[16/9] max-h-[440px] rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black'
+                : 'fixed bottom-0 right-0 w-[320px] h-[180px] opacity-0 pointer-events-none -z-10'
+            }
+          >
+            <div ref={bindYtContainer} className="w-full h-full" />
+            {shouldShowYouTubeVideo && currentTrack && (
+              <div className="absolute bottom-3 left-3 right-3 z-30 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">Soluzione</div>
+                  <div className="font-display text-lg sm:text-xl font-bold truncate">
+                    {currentTrack.title} <span className="text-amber-300 font-normal">— {currentTrack.artist}</span>
+                  </div>
+                </div>
+                {lastOutcome?.playerName && lastOutcome.type === 'correct' && (
+                  <span className="shrink-0 rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-xs font-extrabold text-emerald-200">
+                    {lastOutcome.playerName} +{POINTS_CORRECT}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {phase !== 'lobby' && (
+            <div>
+              {is7x30Phase ? (
+                <Stage7x30
+                  phase={phase}
+                  controlMode={controlMode}
+                  finalistName={finalistName}
+                  timeRemainingMs={time7x30Ms}
+                  isBuffering={audioState.isBuffering}
+                  isAudioPlaying={audioState.isPlaying}
+                  slots={slots7x30}
+                  currentSlotIndex={currentSlot7x30}
+                  engine={engine}
+                  showSecretTitles={showTitlesOnHost}
+                  onStart={handleStart7x30}
+                  onCorrect={handle7x30Correct}
+                  onPass={handle7x30Pass}
+                  onExit={handle7x30Abort}
+                />
+              ) : (
+                /* CLASSIC / AUTO STAGE */
+                <div className="stage-card rounded-3xl p-5 sm:p-7 space-y-5 relative overflow-hidden">
+                  {/* Stage Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-xs font-bold text-fuchsia-200">
+                        <Tv className="w-3.5 h-3.5" />
+                        Brano {tracks.length > 0 ? trackIndex + 1 : 0} / {tracks.length}
+                      </span>
+                      <span className="text-xs text-white/55">
+                        {controlMode === 'host' ? 'Modalità Conduttore' : 'Modalità Automatica (4 opzioni)'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowTitlesOnHost((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer transition ${
+                          showTitlesOnHost
+                            ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                            : 'border-white/10 bg-white/5 text-white/65 hover:text-white'
+                        }`}
+                        title="Nascondi i titoli sullo schermo TV per evitare spoiler ai concorrenti"
+                      >
+                        {showTitlesOnHost ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        {showTitlesOnHost ? 'Titoli visibili (PC)' : 'Anti-Spoiler TV'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowVideoOnReveal((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer transition ${
+                          showVideoOnReveal
+                            ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                            : 'border-white/10 bg-white/5 text-white/55'
+                        }`}
+                        title="Mostra il videoclip YouTube quando il brano viene indovinato"
+                      >
+                        {showVideoOnReveal ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
+                        Video al reveal
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Central TV Viewport (Equalizer + Buzzed Spotlight — hidden while YouTube video is revealed above) */}
+                  {!shouldShowYouTubeVideo && (
+                    <div className="relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden aspect-[16/9] max-h-[420px] w-full flex items-center justify-center">
+                      <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-5 sm:p-7">
+                        {/* Top Status Pill */}
+                        <div className="flex items-center gap-2">
+                          {audioState.isBuffering && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/25 border border-amber-400/50 px-3 py-1 text-xs font-bold text-amber-200">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Caricamento audio...
+                            </span>
+                          )}
+                          {audioState.error && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/25 border border-rose-400/50 px-3 py-1 text-xs font-bold text-rose-200">
+                              {audioState.error}
+                            </span>
+                          )}
+                          {!audioState.isBuffering && !audioState.error && phase === 'playing' && (
+                            <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-emerald-300">
+                              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" /> BUZZER APERTI!
+                            </span>
+                          )}
+                          {phase === 'ready' && (
+                            <span className="rounded-full bg-white/10 px-3.5 py-1 text-xs font-bold uppercase tracking-widest text-white/70">
+                              Pronto — Premi Play per iniziare il brano
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Center Focal Area */}
+                        <div className="flex-1 w-full flex flex-col items-center justify-center text-center px-2">
+                          {phase === 'buzzed' && buzzedPlayer ? (
+                            <div className="flex flex-col items-center gap-3">
+                              <div
+                                className="w-24 h-24 rounded-full flex items-center justify-center text-5xl border-4 shadow-2xl"
+                                style={{
+                                  borderColor: buzzedPlayer.color,
+                                  backgroundColor: `${buzzedPlayer.color}30`,
+                                  boxShadow: `0 0 45px ${buzzedPlayer.color}88`,
+                                }}
+                              >
+                                {buzzedPlayer.avatar}
+                              </div>
+                              <div className="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-300">
+                                SI È PRENOTATO
+                              </div>
+                              <div className="font-display text-4xl sm:text-5xl font-extrabold text-white neon-gold">
+                                {buzzedPlayer.name}
+                              </div>
+                              {controlMode === 'auto' && (
+                                <div className="text-sm text-cyan-200 font-semibold">
+                                  Sta scegliendo la risposta dallo smartphone...
+                                </div>
+                              )}
+                            </div>
+                          ) : phase === 'revealed' && currentTrack ? (
+                            <div className="space-y-2">
+                              <div className="text-xs font-bold uppercase tracking-[0.25em] text-emerald-300">
+                                LA CANZONE ERA
+                              </div>
+                              <div className="font-display text-3xl sm:text-5xl font-extrabold text-white neon-pink">
+                                {currentTrack.title}
+                              </div>
+                              <div className="text-xl sm:text-2xl font-semibold text-amber-300">
+                                {currentTrack.artist}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="w-full h-36 sm:h-48 max-w-2xl">
+                              <Equalizer
+                                engine={engine}
+                                isPlaying={audioState.isPlaying}
+                                isBuffering={audioState.isBuffering}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Bottom Secret Hint (only if Host enabled titles on PC) */}
+                        <div className="min-h-[24px] text-center">
+                          {showTitlesOnHost && currentTrack && phase !== 'revealed' && (
+                            <div className="inline-flex items-center gap-2 rounded-lg bg-amber-500/15 border border-amber-400/30 px-3 py-1 text-xs text-amber-200">
+                              <span className="opacity-70">Soluzione (solo conduttore):</span>
+                              <strong>{currentTrack.title}</strong> — {currentTrack.artist}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                {/* Outcome Notification Banner */}
+                {lastOutcome?.message && (
+                  <div
+                    className={`rounded-2xl border px-4 py-3 text-center font-bold text-sm sm:text-base ${
+                      lastOutcome.type === 'correct'
+                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                        : lastOutcome.type === 'wrong' || lastOutcome.type === 'timeout'
+                        ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                        : 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                    }`}
+                  >
+                    {lastOutcome.message}
+                  </div>
+                )}
+
+                {/* Host Judgment Bar when someone buzzed */}
+                {phase === 'buzzed' && controlMode === 'host' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      onClick={handleJudgeCorrect}
+                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
+                    >
+                      <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{POINTS_CORRECT}) [Invio]
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleJudgeWrong(false)}
+                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white px-5 py-3.5 font-extrabold text-base shadow-lg shadow-rose-500/30 cursor-pointer transition"
+                    >
+                      <XCircle className="w-5 h-5" /> ERRORE (Continua) [X]
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleUnlockBuzzers}
+                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 px-4 py-3.5 font-bold text-sm cursor-pointer transition"
+                    >
+                      <Unlock className="w-4 h-4" /> Annulla & Sblocca
+                    </button>
+                  </div>
+                )}
+
+                {/* Playback & Round Transport Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/10">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadClassicTrack(trackIndex - 1, false)}
+                      className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
+                      title="Brano precedente [←]"
+                    >
+                      <SkipBack className="w-5 h-5" />
+                    </button>
+
+                    {audioState.isPlaying ? (
+                      <button
+                        type="button"
+                        onClick={handlePause}
+                        className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 px-5 py-2.5 font-extrabold text-sm cursor-pointer transition"
+                      >
+                        <Pause className="w-5 h-5 fill-current" /> PAUSA [Spazio]
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handlePlay}
+                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-amber-500 hover:brightness-110 text-white px-5 py-2.5 font-extrabold text-sm shadow-lg shadow-fuchsia-500/30 cursor-pointer transition"
+                      >
+                        <Play className="w-5 h-5 fill-current" /> PLAY [Spazio]
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleRestartTrack}
+                      className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
+                      title="Riavvia dal punto iniziale"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => loadClassicTrack(trackIndex + 1, false)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2.5 text-sm font-bold cursor-pointer transition"
+                      title="Prossimo brano [→]"
+                    >
+                      Prossimo <SkipForward className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {phase !== 'revealed' && (
+                      <button
+                        type="button"
+                        onClick={handleReveal}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3.5 py-2.5 text-xs font-bold text-cyan-200 cursor-pointer transition"
+                      >
+                        <Eye className="w-4 h-4" /> Rivela [R]
+                      </button>
+                    )}
+
+                    {lockedPlayerIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleUnlockBuzzers}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 px-3 py-2.5 text-xs font-semibold cursor-pointer transition"
+                      >
+                        <Unlock className="w-4 h-4" /> Sblocca tutti
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShow7x30Modal(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 hover:brightness-110 px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider shadow-lg shadow-amber-500/25 cursor-pointer transition"
+                    >
+                      <Flame className="w-4 h-4" /> Finale 7x30
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          )}
+
+          {/* LOBBY VIEW */}
+          {phase === 'lobby' && (
+            <div className="space-y-5">
+              {/* Hero Join Panel */}
+              <div className="stage-card rounded-3xl p-5 sm:p-7">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                  <div className="md:col-span-7 space-y-4">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-xs font-bold uppercase tracking-widest text-fuchsia-200">
+                      <Sparkles className="w-3.5 h-3.5" /> Studio Pronto
+                    </div>
+                    <h1 className="font-display text-3xl sm:text-4xl font-extrabold leading-tight">
+                      Collega gli smartphone e{' '}
+                      <span className="text-amber-300 neon-gold">inizia la sfida!</span>
+                    </h1>
+                    <p className="text-sm text-white/75 leading-relaxed">
+                      I concorrenti inquadrano il QR Code con la fotocamera del telefono (nessuna app da installare) e
+                      lo usano come <strong>Buzzer in tempo reale</strong>. Vuoi condurre dallo smartphone? Apri{' '}
+                      <button
+                        type="button"
+                        onClick={() => setQrModal('director')}
+                        className="underline font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                      >
+                        Regia Mobile (PIN {directorPin})
+                      </button>
+                      .
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        disabled={tracks.length === 0}
+                        onClick={handleStartGame}
+                        className="inline-flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 hover:brightness-110 disabled:opacity-40 px-7 py-4 text-base sm:text-lg font-extrabold shadow-xl shadow-fuchsia-500/30 cursor-pointer transition"
+                      >
+                        <Play className="w-5 h-5 fill-current" /> INIZIA LA PARTITA!
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={tracks.length === 0}
+                        onClick={() => setShow7x30Modal(true)}
+                        className="inline-flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-5 py-4 text-sm font-extrabold text-amber-200 cursor-pointer transition"
+                      >
+                        <Flame className="w-5 h-5" /> Vai dritto al 7x30
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-5 flex justify-center">
+                    <QRBadge
+                      url={playerJoinUrl}
+                      label={`CODICE STANZA: ${roomCode}`}
+                      sublabel="Scansiona con lo smartphone per entrare come Buzzer"
+                      size={176}
+                      accent="cyan"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Playlist Editor Card */}
+              <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-display text-xl font-bold flex items-center gap-2">
+                      <ListMusic className="w-5 h-5 text-fuchsia-400" /> Scaletta Brani ({tracks.length})
+                    </h2>
+                    <p className="text-xs text-white/55 mt-0.5">
+                      Mescola file audio locali (MP3/WAV) e link YouTube. I link YouTube vengono salvati automaticamente.
+                    </p>
+                  </div>
+                </div>
+
+                <PlaylistEditor
+                  tracks={tracks}
+                  currentTrackIndex={trackIndex}
+                  onChange={setTracks}
+                  onSelectTrack={(i) => setTrackIndex(i)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Expandable Playlist Drawer during live game */}
+          {phase !== 'lobby' && showPlaylistDrawer && (
+            <div className="stage-card rounded-3xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-lg font-bold flex items-center gap-2">
+                  <ListMusic className="w-5 h-5 text-fuchsia-400" /> Gestione Scaletta Live
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPlaylistDrawer(false)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <PlaylistEditor
+                tracks={tracks}
+                currentTrackIndex={trackIndex}
+                onChange={setTracks}
+                onSelectTrack={(i) => {
+                  loadClassicTrack(i, false);
+                  setShowPlaylistDrawer(false);
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Right Sidebar: Scoreboard & Live Players */}
+        <aside className="lg:col-span-4 xl:col-span-3 space-y-4">
+          <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-base font-bold uppercase tracking-wider flex items-center gap-2 text-amber-300">
+                <Users className="w-4 h-4" /> Classifica ({players.length})
+              </h2>
+              {phase !== 'lobby' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    engine.stopAll();
+                    clearAutoTimer();
+                    setPhase('lobby');
+                  }}
+                  className="text-[11px] font-semibold text-white/55 hover:text-white underline cursor-pointer"
+                >
+                  Lobby
+                </button>
+              )}
+            </div>
+
+            <Scoreboard
+              players={players}
+              buzzedPlayerId={buzzedPlayerId}
+              lockedPlayerIds={lockedPlayerIds}
+              editable
+              onAdjustScore={(pid, delta) =>
+                setPlayers((prev) =>
+                  prev.map((p) => (p.id === pid ? { ...p, score: Math.max(0, p.score + delta) } : p))
+                )
+              }
+              onKick={(pid) => {
+                peerRef.current?.kickPlayer(pid);
+                setPlayers((prev) => prev.filter((p) => p.id !== pid));
+              }}
+            />
+          </div>
+
+          {/* Mini Director Hint Card */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs text-white/65 space-y-2">
+            <div className="font-bold text-white/90 flex items-center gap-1.5">
+              <Mic className="w-3.5 h-3.5 text-amber-400" /> Scorciatoie Tastiera PC
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Spazio</kbd> Play / Pausa</div>
+              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / 7x30 OK</div>
+              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">X</kbd> Errore</div>
+              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
+              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">R</kbd> Rivela brano</div>
+              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">← / →</kbd> Cambia brano</div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      {/* QR Code Modal (Players or Director) */}
+      {qrModal !== 'none' && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setQrModal('none')}
+        >
+          <div
+            className="stage-card rounded-3xl p-6 max-w-md w-full space-y-4 text-center relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setQrModal('none')}
+              className="absolute top-4 right-4 p-2 rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {qrModal === 'players' ? (
+              <>
+                <h3 className="font-display text-2xl font-bold text-cyan-300">Entra come Giocatore</h3>
+                <p className="text-xs text-white/70">
+                  Inquadra il QR Code dal telefono oppure inserisci il codice stanza <strong className="text-white">{roomCode}</strong>.
+                </p>
+                <div className="flex justify-center">
+                  <QRBadge url={playerJoinUrl} label={`STANZA ${roomCode}`} size={220} accent="cyan" />
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="font-display text-2xl font-bold text-amber-300">Regia Mobile (Conduttore)</h3>
+                <p className="text-xs text-white/70">
+                  Apri questo QR <strong>solo sul telefono/tablet del conduttore</strong>: mostra in segreto i titoli delle
+                  canzoni e ti permette di comandare Play, Esatto, Errore e 7x30!
+                </p>
+                <div className="inline-flex items-center gap-3 rounded-xl bg-amber-500/15 border border-amber-400/40 px-4 py-2 text-sm">
+                  <span>Stanza: <strong>{roomCode}</strong></span>
+                  <span>•</span>
+                  <span>PIN Regia: <strong className="font-display text-amber-300 tracking-widest">{directorPin}</strong></span>
+                </div>
+                <div className="flex justify-center">
+                  <QRBadge url={directorJoinUrl} label="ACCESSO RISERVATO REGIA" size={210} accent="amber" />
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 7x30 Setup Modal (Choose Finalist) */}
+      {show7x30Modal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShow7x30Modal(false)}
+        >
+          <div
+            className="stage-card rounded-3xl p-6 max-w-md w-full space-y-4 relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setShow7x30Modal(false)}
+              className="absolute top-4 right-4 p-2 rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2 text-amber-300 font-display text-2xl font-bold">
+              <Flame className="w-6 h-6" /> Avvia il Mitico 7x30
+            </div>
+            <p className="text-xs text-white/75">
+              Verranno caricati 7 brani dalla scaletta (partendo dal brano corrente). Seleziona il finalista che affronterà i 30 secondi:
+            </p>
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {players.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleSetup7x30(p.id)}
+                  className="w-full flex items-center justify-between rounded-xl border border-white/15 bg-white/5 hover:border-amber-400 hover:bg-amber-500/15 px-4 py-3 transition cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="text-2xl">{p.avatar}</span>
+                    <span className="font-bold">{p.name}</span>
+                  </div>
+                  <span className="font-display text-amber-300 font-bold">{p.score} pt</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => handleSetup7x30('studio_guest')}
+                className="w-full rounded-xl border border-dashed border-white/25 bg-white/[0.03] hover:bg-white/10 px-4 py-3 text-sm font-semibold text-white/80 cursor-pointer transition"
+              >
+                Gioca con Finalista in Studio (senza smartphone)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

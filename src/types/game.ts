@@ -1,0 +1,124 @@
+export type TrackSource = 'youtube' | 'local';
+
+export type EmbedStatus = 'untested' | 'testing' | 'ok' | 'error';
+
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  source: TrackSource;
+  /** For YouTube tracks */
+  youtubeId?: string;
+  youtubeUrl?: string;
+  /** For local audio tracks (ObjectURL, valid for current browser session) */
+  localUrl?: string;
+  fileName?: string;
+  /** Start offset in seconds */
+  startTime: number;
+  /** Optional embed verification state for YouTube */
+  embedStatus?: EmbedStatus;
+  embedError?: string;
+  /** Optional custom year or hint */
+  year?: string;
+}
+
+export type ControlMode = 'host' | 'auto';
+export type RoundType = 'classic' | '7x30';
+
+export type GamePhase =
+  | 'lobby'
+  | 'ready'       // Track loaded, waiting for Play
+  | 'playing'     // Audio playing, buzzers open
+  | 'buzzed'      // A player buzzed, waiting for answer (or auto-mode choice)
+  | 'revealed'    // Answer revealed (show title/artist/YouTube video)
+  | '7x30_ready'  // Finalist selected, 7 tracks queued, waiting to start 30s
+  | '7x30_active' // 30s timer running
+  | '7x30_won'    // All 7 guessed within 30s!
+  | '7x30_lost';  // Time expired before all 7 were guessed
+
+export interface Player {
+  id: string;
+  name: string;
+  color: string;
+  avatar: string;
+  score: number;
+  connected: boolean;
+  pingMs?: number;
+}
+
+export interface QuizChoice {
+  id: string;
+  label: string;
+  sublabel?: string;
+}
+
+export interface Slot7x30 {
+  trackId: string;
+  title: string;
+  artist: string;
+  status: 'pending' | 'active' | 'guessed' | 'passed';
+}
+
+/** Public state broadcasted to smartphones (NO SPOILERS while playing!) */
+export interface PublicGameState {
+  roomCode: string;
+  controlMode: ControlMode;
+  roundType: RoundType;
+  phase: GamePhase;
+  players: Player[];
+  trackIndex: number;
+  totalTracks: number;
+  buzzedPlayerId: string | null;
+  lockedPlayerIds: string[];
+  answerDeadlineMs: number | null;
+  lastOutcome: {
+    type: 'correct' | 'wrong' | 'timeout' | 'reveal';
+    playerName?: string;
+    pointsDelta?: number;
+    message?: string;
+  } | null;
+  /** Only populated in phase === 'revealed' */
+  revealedTrack: {
+    title: string;
+    artist: string;
+    source: TrackSource;
+  } | null;
+  /** Auto mode multiple-choice options sent when buzzed or active in 7x30 */
+  quizChoices: QuizChoice[] | null;
+  /** 7x30 public progress (titles hidden until guessed or finished) */
+  state7x30: {
+    finalistId: string | null;
+    finalistName: string | null;
+    timeRemainingMs: number;
+    isBuffering: boolean;
+    currentSlotIndex: number;
+    guessedCount: number;
+    slots: Array<{
+      status: Slot7x30['status'];
+      revealedTitle?: string;
+      revealedArtist?: string;
+    }>;
+  } | null;
+}
+
+/** Secret extra info sent ONLY to authenticated Director/Regia devices */
+export interface DirectorSecretState {
+  currentTrack: {
+    id: string;
+    title: string;
+    artist: string;
+    source: TrackSource;
+    startTime: number;
+  } | null;
+  upcomingTracks: Array<{
+    index: number;
+    id: string;
+    title: string;
+    artist: string;
+    source: TrackSource;
+  }>;
+  slots7x30Secret: Slot7x30[] | null;
+  isAudioPlaying: boolean;
+  isAudioBuffering: boolean;
+  showVideoOnReveal: boolean;
+}
