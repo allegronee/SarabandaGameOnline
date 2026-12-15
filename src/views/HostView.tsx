@@ -57,6 +57,15 @@ import {
 } from '../utils/playlist';
 import { buildJoinUrl, generatePin, generateRoomCode, PLAYER_AVATARS, PLAYER_COLORS } from '../utils/room';
 import { clearHostSession, loadHostSession, saveHostSession } from '../utils/session';
+import {
+  telemetryCloseRoom,
+  telemetryHeartbeatRoom,
+  telemetryRecord7x30,
+  telemetryRecordBuzz,
+  telemetryRecordOutcome,
+  telemetryRecordPlayerJoin,
+  telemetryRegisterRoom,
+} from '../utils/telemetry';
 import { useFullscreen } from '../utils/useFullscreen';
 import {
   computeLevelInfo,
@@ -131,6 +140,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [roomAutoClosed, setRoomAutoClosed] = useState(false);
   const [idleWarningSec, setIdleWarningSec] = useState<number | null>(null);
   const lastActivityAtRef = useRef<number>(Date.now());
+  const telemetrySessionIdRef = useRef<string>(
+    `rm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+  );
 
   const touchActivity = useCallback(() => {
     lastActivityAtRef.current = Date.now();
@@ -426,6 +438,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         clearAutoTimer();
         clearHostSession();
         void exitFullscreen();
+        telemetryCloseRoom(telemetrySessionIdRef.current, 'inactivity');
         peerRef.current?.closeRoom('La stanza è stata chiusa automaticamente per inattività.');
         peerRef.current = null;
         setIdleWarningSec(null);
@@ -451,6 +464,60 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   useEffect(() => {
     touchActivity();
   }, [phase, trackIndex, touchActivity]);
+
+  // Register room & send periodic live heartbeat to Admin Telemetry
+  useEffect(() => {
+    if (roomAutoClosed) return;
+    const sessionId = telemetrySessionIdRef.current;
+    telemetryRegisterRoom({
+      sessionId,
+      roomCode,
+      controlMode: liveRef.current.controlMode,
+      tracksCount: liveRef.current.tracks.length,
+      hostUsername: account?.username,
+    });
+
+    const sendHeartbeat = () => {
+      const cur = liveRef.current;
+      telemetryHeartbeatRoom({
+        sessionId,
+        roomCode,
+        phase: cur.phase,
+        controlMode: cur.controlMode,
+        connectedPlayers: cur.players.filter((p) => p.connected).length,
+        totalPlayers: cur.players.length,
+        tracksCount: cur.tracks.length,
+      });
+    };
+
+    sendHeartbeat();
+    const hb = window.setInterval(sendHeartbeat, 10000);
+    return () => {
+      window.clearInterval(hb);
+    };
+  }, [roomCode, roomAutoClosed, account?.username]);
+
+  // Update Admin Telemetry immediately on key room state changes
+  useEffect(() => {
+    if (roomAutoClosed) return;
+    telemetryHeartbeatRoom({
+      sessionId: telemetrySessionIdRef.current,
+      roomCode,
+      phase,
+      controlMode,
+      connectedPlayers: players.filter((p) => p.connected).length,
+      totalPlayers: players.length,
+      tracksCount: tracks.length,
+    });
+  }, [roomAutoClosed, roomCode, phase, controlMode, players, tracks.length]);
+
+  // Mark room closed in telemetry if HostView unmounts cleanly
+  useEffect(() => {
+    const sid = telemetrySessionIdRef.current;
+    return () => {
+      telemetryCloseRoom(sid, 'manual');
+    };
+  }, []);
 
   // === GAME ACTIONS ===
 
@@ -568,7 +635,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       });
       const topScore = Math.max(winner.score + POINTS_CORRECT, ...plist.map((p) => p.score));
       recordHostSessionActivity({ roomCode: liveRef.current.publicState.roomCode, totalPlayers: plist.length, topScore });
+      telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true, winner.name);
     } else {
+      telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true);
       setLastOutcome({
         eventId: `ev_${Date.now().toString(36)}`,
         type: 'correct',
@@ -599,6 +668,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             ? `${culprit.name}: tempo scaduto! La musica riparte!`
             : `${culprit.name} ha sbagliato! La musica riparte per gli altri!`,
         });
+        telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, false, culprit.name);
       }
 
       setBuzzedPlayerId(null);
@@ -702,6 +772,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       ]);
       setPhase('buzzed');
       setLastOutcome(null);
+      telemetryRecordBuzz(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, player.name, reactionMs);
 
       if (mode === 'auto') {
         const tr = list[idx];
@@ -798,6 +869,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setTime7x30Ms(30000);
     lastTickSecRef.current = 30;
     setPhase('7x30_active');
+    telemetryRecord7x30(
+      telemetrySessionIdRef.current,
+      liveRef.current.publicState.roomCode,
+      'started',
+      liveRef.current.finalistName
+    );
     loadSlot7x30Audio(0, updated, true);
   }, [loadSlot7x30Audio]);
 
@@ -825,6 +902,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setSlots7x30(nextSlots);
       setQuizChoices(null);
       setPhase('7x30_won');
+      telemetryRecord7x30(
+        telemetrySessionIdRef.current,
+        liveRef.current.publicState.roomCode,
+        'won',
+        liveRef.current.finalistName,
+        7
+      );
       if (fid) {
         setPlayers((prev) => prev.map((pl) => (pl.id === fid ? { ...pl, score: pl.score + POINTS_7X30_WIN } : pl)));
       }
@@ -891,6 +975,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
           const { finalistId: fid, slots7x30: slots } = liveRef.current;
           const guessed = slots.filter((s) => s.status === 'guessed').length;
+          telemetryRecord7x30(
+            telemetrySessionIdRef.current,
+            liveRef.current.publicState.roomCode,
+            'lost',
+            liveRef.current.finalistName,
+            guessed
+          );
           if (fid && guessed > 0) {
             setPlayers((pl) =>
               pl.map((p) => (p.id === fid ? { ...p, score: p.score + guessed * POINTS_7X30_PER_SONG } : p))
@@ -1061,6 +1152,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               connected: true,
             };
             sfx.playJoin();
+            telemetryRecordPlayerJoin(telemetrySessionIdRef.current, roomCode, name);
             setPlayers((prev) => {
               if (prev.some((p) => p.id === playerId)) {
                 return prev.map((p) =>
@@ -1214,6 +1306,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             <button
               type="button"
               onClick={() => {
+                telemetrySessionIdRef.current = `rm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
                 setIsResumingRoom(false);
                 setShowRestoredBanner(false);
                 setPlayers([]);

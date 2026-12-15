@@ -6,9 +6,11 @@ import {
   Bookmark,
   Check,
   CheckCircle2,
+  Dices,
   Download,
   FileAudio,
   FolderHeart,
+  GripVertical,
   KeyRound,
   ListVideo,
   Loader2,
@@ -22,10 +24,14 @@ import {
   Square,
   Trash2,
   Upload,
+  Wand2,
   X,
   Youtube,
+  Zap,
 } from 'lucide-react';
 import type { Track } from '../types/game';
+import { computeAutoStartTime, type AutoStartStrategy } from '../audio/autoCue';
+import { telemetryRecordYouTubeSearch } from '../utils/telemetry';
 import {
   fetchYouTubeMetadata,
   fetchYouTubePlaylistVideoIds,
@@ -94,13 +100,61 @@ export function PlaylistEditor({
   const [showSaveProfileBox, setShowSaveProfileBox] = useState(false);
   const [profilePlaylistName, setProfilePlaylistName] = useState('');
   const [showSavedPlaylistsDrawer, setShowSavedPlaylistsDrawer] = useState(false);
+  const [showAutoStartMenu, setShowAutoStartMenu] = useState(false);
+  const [autoCueBusyId, setAutoCueBusyId] = useState<string | null>(null);
+  const [autoCueAllBusy, setAutoCueAllBusy] = useState(false);
+
+  // Drag & Drop Reorder state
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+
   const searchAbortRef = useRef<AbortController | null>(null);
+  const liveDebounceRef = useRef<number | null>(null);
+  const lastTelemetryQueryRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
       searchAbortRef.current?.abort();
+      if (liveDebounceRef.current !== null) {
+        window.clearTimeout(liveDebounceRef.current);
+      }
     };
   }, []);
+
+  // Dynamic live YouTube search while typing (450ms debounce, cancels stale in-flight requests)
+  useEffect(() => {
+    if (liveDebounceRef.current !== null) {
+      window.clearTimeout(liveDebounceRef.current);
+      liveDebounceRef.current = null;
+    }
+
+    const q = searchQuery.trim();
+    if (!q) {
+      searchAbortRef.current?.abort();
+      setSearchingYt(false);
+      setSearchError(null);
+      setSearchResults([]);
+      setLastSearchedQuery(null);
+      setPreviewSearchResult(null);
+      return;
+    }
+
+    if (q.length < 2) return;
+    // Do not auto-search if user is pasting a raw URL or playlist link
+    if (parseYouTubeUrl(q) || parseYouTubePlaylistId(q)) return;
+
+    liveDebounceRef.current = window.setTimeout(() => {
+      void runYouTubeSearch(q, searchMusicOnly, true);
+    }, 450);
+
+    return () => {
+      if (liveDebounceRef.current !== null) {
+        window.clearTimeout(liveDebounceRef.current);
+        liveDebounceRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, searchMusicOnly]);
 
   const flash = (msg: string) => {
     setFeedback(msg);
@@ -114,15 +168,17 @@ export function PlaylistEditor({
     return `${views} views`;
   };
 
-  const runYouTubeSearch = async (queryOverride?: string, musicOnlyOverride?: boolean) => {
+  const runYouTubeSearch = async (queryOverride?: string, musicOnlyOverride?: boolean, isLiveTyping = false) => {
     const q = (queryOverride ?? searchQuery).trim();
     if (!q) return;
 
     // Smart convenience: if user pasted a YouTube video or playlist URL right into the search box, import it!
     if (parseYouTubeUrl(q) || parseYouTubePlaylistId(q)) {
-      setYtInput(q);
-      setSearchQuery('');
-      flash('Link YouTube rilevato: clicca "Aggiungi alla Scaletta" qui sotto per importarlo.');
+      if (!isLiveTyping) {
+        setYtInput(q);
+        setSearchQuery('');
+        flash('Link YouTube rilevato: clicca "Aggiungi alla Scaletta" qui sotto per importarlo.');
+      }
       return;
     }
 
@@ -132,7 +188,9 @@ export function PlaylistEditor({
 
     setSearchingYt(true);
     setSearchError(null);
-    setPreviewSearchResult(null);
+    if (!isLiveTyping) {
+      setPreviewSearchResult(null);
+    }
 
     try {
       const results = await searchYouTubeVideos(q, {
@@ -143,6 +201,10 @@ export function PlaylistEditor({
       if (controller.signal.aborted) return;
       setSearchResults(results);
       setLastSearchedQuery(q);
+      if (q.toLowerCase() !== lastTelemetryQueryRef.current) {
+        lastTelemetryQueryRef.current = q.toLowerCase();
+        telemetryRecordYouTubeSearch(q);
+      }
       if (results.length === 0) {
         setSearchError(`Nessun video trovato per "${q}". Prova con altre parole chiave.`);
       }
@@ -169,10 +231,64 @@ export function PlaylistEditor({
       youtubeId: item.videoId,
       youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
       startTime: 0,
+      durationSec: item.durationSec > 0 ? item.durationSec : undefined,
       embedStatus: previewSearchResult?.videoId === item.videoId ? 'ok' : 'untested',
     };
     onChange([...tracks, newTrack]);
     flash(`Aggiunto "${item.title}" — ${item.artist} alla scaletta!`);
+  };
+
+  const handleAutoStartSingle = async (track: Track, strategy: AutoStartStrategy) => {
+    setAutoCueBusyId(track.id);
+    try {
+      const sec = await computeAutoStartTime(track, strategy);
+      updateTrack(track.id, { startTime: sec });
+      const label =
+        strategy === 'chorus'
+          ? 'ritornello/picco'
+          : strategy === 'skip_intro'
+          ? 'salta intro'
+          : strategy === 'random'
+          ? 'punto casuale'
+          : 'inizio';
+      flash(`"${track.title}": inizio automatico (${label}) impostato a ${sec}s!`);
+    } finally {
+      setAutoCueBusyId((cur) => (cur === track.id ? null : cur));
+    }
+  };
+
+  const handleAutoStartAll = async (strategy: AutoStartStrategy) => {
+    if (tracks.length === 0) return;
+    setShowAutoStartMenu(false);
+    setAutoCueAllBusy(true);
+    try {
+      const updated = await Promise.all(
+        tracks.map(async (tr) => {
+          const sec = await computeAutoStartTime(tr, strategy);
+          return { ...tr, startTime: sec };
+        })
+      );
+      onChange(updated);
+      const labels: Record<AutoStartStrategy, string> = {
+        skip_intro: 'Salta Intro applicato a tutti i brani!',
+        chorus: 'Auto-Ritornello / Picco applicato a tutti i brani!',
+        random: 'Punto di partenza casuale impostato su tutti i brani!',
+        reset: 'Tutti i brani riportati a 0s!',
+      };
+      flash(labels[strategy]);
+    } finally {
+      setAutoCueAllBusy(false);
+    }
+  };
+
+  const reorderTracks = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= tracks.length || toIdx >= tracks.length) {
+      return;
+    }
+    const copy = [...tracks];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    onChange(copy);
   };
 
   const handleSaveApiKey = () => {
@@ -502,17 +618,14 @@ export function PlaylistEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-bold text-sm text-fuchsia-100">
             <Search className="w-4 h-4 text-fuchsia-400" /> Cerca canzoni su YouTube
+            <span className="text-[10px] font-semibold text-fuchsia-200/70 bg-fuchsia-500/15 border border-fuchsia-400/30 rounded-full px-2 py-0.5">
+              Live mentre scrivi
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                const next = !searchMusicOnly;
-                setSearchMusicOnly(next);
-                if (lastSearchedQuery) {
-                  void runYouTubeSearch(lastSearchedQuery, next);
-                }
-              }}
+              onClick={() => setSearchMusicOnly((v) => !v)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition ${
                 searchMusicOnly
                   ? 'border-fuchsia-400/60 bg-fuchsia-500/25 text-fuchsia-100'
@@ -909,6 +1022,69 @@ export function PlaylistEditor({
             </button>
           )}
 
+          {tracks.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                disabled={autoCueAllBusy}
+                onClick={() => setShowAutoStartMenu((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 px-3 py-1.5 text-xs font-bold text-fuchsia-100 disabled:opacity-50 cursor-pointer transition"
+                title="Imposta automaticamente il secondo d'inizio su tutti i brani"
+              >
+                {autoCueAllBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                Auto-Inizio Tutti
+              </button>
+
+              {showAutoStartMenu && (
+                <div className="absolute left-0 top-full mt-1.5 z-30 w-64 rounded-2xl border border-white/15 bg-[#100b2e] shadow-2xl p-2 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoStartAll('skip_intro')}
+                    className="w-full text-left rounded-xl px-3 py-2 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-cyan-200 flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5" /> Salta Intro / Silenzio
+                    </div>
+                    <div className="text-[10px] text-white/55">
+                      Salta silenzi reali (MP3) e intro/loghi (~15s su YouTube)
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoStartAll('chorus')}
+                    className="w-full text-left rounded-xl px-3 py-2 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" /> Auto Ritornello / Picco
+                    </div>
+                    <div className="text-[10px] text-white/55">
+                      Analisi picco audio (MP3) o ~32% del brano (YouTube)
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoStartAll('random')}
+                    className="w-full text-left rounded-xl px-3 py-2 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-fuchsia-200 flex items-center gap-1.5">
+                      <Dices className="w-3.5 h-3.5" /> Punto Casuale (Sorpresa!)
+                    </div>
+                    <div className="text-[10px] text-white/55">
+                      Sceglie un secondo casuale diverso per ogni brano
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoStartAll('reset')}
+                    className="w-full text-left rounded-xl px-3 py-1.5 hover:bg-white/10 text-[11px] font-semibold text-white/65 border-t border-white/10 mt-1 pt-2 cursor-pointer"
+                  >
+                    ↺ Riporta tutti a 0s
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {tracks.length > 1 && (
             <button
               type="button"
@@ -1080,12 +1256,47 @@ export function PlaylistEditor({
           {tracks.map((track, idx) => {
             const isActive = idx === currentTrackIndex;
             const missingLocal = track.source === 'local' && !track.localUrl;
+            const isDragged = draggedIdx === idx;
+            const isDropTarget = dropTargetIdx === idx && draggedIdx !== null && draggedIdx !== idx;
 
             return (
               <div
                 key={track.id}
+                draggable
+                onDragStart={(e) => {
+                  const activeTag = document.activeElement?.tagName;
+                  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+                    e.preventDefault();
+                    return;
+                  }
+                  setDraggedIdx(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(idx));
+                }}
+                onDragOver={(e) => {
+                  if (draggedIdx === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropTargetIdx !== idx) setDropTargetIdx(idx);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (draggedIdx !== null && draggedIdx !== idx) {
+                    reorderTracks(draggedIdx, idx);
+                  }
+                  setDraggedIdx(null);
+                  setDropTargetIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedIdx(null);
+                  setDropTargetIdx(null);
+                }}
                 className={`rounded-xl border p-2.5 sm:p-3 transition ${
-                  isActive
+                  isDragged
+                    ? 'opacity-45 border-fuchsia-400 ring-2 ring-fuchsia-400/50 bg-fuchsia-500/10'
+                    : isDropTarget
+                    ? 'border-cyan-400 bg-cyan-500/15 ring-2 ring-cyan-400/50'
+                    : isActive
                     ? 'border-fuchsia-400/70 bg-fuchsia-500/15'
                     : track.embedStatus === 'error' || missingLocal
                     ? 'border-rose-500/45 bg-rose-950/25'
@@ -1093,6 +1304,14 @@ export function PlaylistEditor({
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-2">
+                  {/* Drag Handle for Manual Reordering */}
+                  <span
+                    className="p-1 -ml-1 rounded text-white/40 hover:text-white/85 cursor-grab active:cursor-grabbing shrink-0"
+                    title="Trascina per riordinare il brano"
+                  >
+                    <GripVertical className="w-4 h-4" />
+                  </span>
+
                   {/* Index & Source Badge */}
                   <button
                     type="button"
@@ -1131,19 +1350,51 @@ export function PlaylistEditor({
                     className="w-36 sm:w-44 rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm text-white/85 focus:outline-none focus:border-fuchsia-400"
                   />
 
-                  {/* Start Time */}
-                  <label className="inline-flex items-center gap-1 text-[11px] text-white/60 shrink-0" title="Secondo di partenza del brano">
-                    <span>Inizio</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={600}
-                      value={track.startTime}
-                      onChange={(e) => updateTrack(track.id, { startTime: Math.max(0, Number(e.target.value) || 0) })}
-                      className="w-14 rounded-lg bg-black/40 border border-white/10 px-2 py-1 text-xs font-mono text-amber-300 text-center focus:outline-none focus:border-amber-400"
-                    />
-                    <span>s</span>
-                  </label>
+                  {/* Start Time + Smart Auto-Cue Buttons */}
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <label
+                      className="inline-flex items-center gap-1 text-[11px] text-white/60"
+                      title="Secondo di partenza del brano"
+                    >
+                      <span>Inizio</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={600}
+                        value={track.startTime}
+                        onChange={(e) => updateTrack(track.id, { startTime: Math.max(0, Number(e.target.value) || 0) })}
+                        className="w-14 rounded-lg bg-black/40 border border-white/10 px-2 py-1 text-xs font-mono text-amber-300 text-center focus:outline-none focus:border-amber-400"
+                      />
+                      <span>s</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={autoCueBusyId === track.id}
+                      onClick={() => void handleAutoStartSingle(track, 'chorus')}
+                      className="inline-flex items-center gap-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 px-1.5 py-1 text-[10px] font-extrabold text-amber-200 cursor-pointer transition"
+                      title={
+                        track.source === 'local'
+                          ? 'Auto-Inizio intelligente: analizza il picco/ritornello reale del file audio'
+                          : 'Auto-Inizio intelligente: imposta il probabile ritornello (~32% del brano)'
+                      }
+                    >
+                      {autoCueBusyId === track.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Wand2 className="w-3 h-3" />
+                      )}
+                      Auto
+                    </button>
+                    <button
+                      type="button"
+                      disabled={autoCueBusyId === track.id}
+                      onClick={() => void handleAutoStartSingle(track, 'random')}
+                      className="p-1 rounded-lg bg-white/8 hover:bg-fuchsia-500/30 text-white/70 hover:text-fuchsia-200 cursor-pointer transition"
+                      title="Imposta un secondo d'inizio casuale"
+                    >
+                      <Dices className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
                   {/* Local Audio Preview & Cue */}
                   {track.source === 'local' && track.localUrl && (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Crown, Flame, LogIn, Mic, Music2, RotateCcw, Smartphone, Tv, X, Youtube, Zap } from 'lucide-react';
+import { Crown, Flame, LogIn, Mic, Music2, RotateCcw, Shield, Smartphone, Tv, X, Youtube, Zap } from 'lucide-react';
 import {
   clearDirectorSession,
   clearHostSession,
@@ -19,6 +19,7 @@ import { ProfileModal } from '../components/ProfileModal';
 interface HomeViewProps {
   onSelectMode: (mode: 'host' | 'play' | 'director') => void;
   onResumeSession: (session: AnySavedSession) => void;
+  onOpenAdmin: () => void;
 }
 
 function formatTimeAgo(ts: number): string {
@@ -30,7 +31,7 @@ function formatTimeAgo(ts: number): string {
   return hours === 1 ? '1 ora fa' : `${hours} ore fa`;
 }
 
-export function HomeView({ onSelectMode, onResumeSession }: HomeViewProps) {
+export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeViewProps) {
   const [resumable, setResumable] = useState<AnySavedSession[]>(() => getResumableSessions());
   const [account, setAccount] = useState<UserProfile | null>(() => getActiveAccount());
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -260,6 +261,14 @@ export function HomeView({ onSelectMode, onResumeSession }: HomeViewProps) {
           <span className="inline-flex items-center gap-1.5">
             <Flame className="w-3.5 h-3.5 text-amber-400" /> Classica + Quiz Auto + Finale 7x30
           </span>
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="inline-flex items-center gap-1 text-white/35 hover:text-fuchsia-300 transition cursor-pointer"
+            title="Area riservata Admin"
+          >
+            <Shield className="w-3 h-3" /> Admin
+          </button>
         </div>
       </div>
 

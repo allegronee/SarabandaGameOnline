@@ -15,6 +15,8 @@ export interface Track {
   fileName?: string;
   /** Start offset in seconds */
   startTime: number;
+  /** Optional known duration in seconds (used for smart auto start-time) */
+  durationSec?: number;
   /** Optional embed verification state for YouTube */
   embedStatus?: EmbedStatus;
   embedError?: string;

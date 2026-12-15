@@ -1,0 +1,535 @@
+import type { ControlMode, GamePhase } from '../types/game';
+
+const TELEMETRY_KEY = 'sarabanda_admin_telemetry_v1';
+const ADMIN_HASH_KEY = 'sarabanda_admin_pass_hash_v1';
+const ADMIN_AUTH_SESSION_KEY = 'sarabanda_admin_unlocked_v1';
+const STALE_ROOM_MS = 45 * 1000;
+const MAX_ROOMS_LOG = 150;
+const MAX_EVENTS_LOG = 80;
+
+/**
+ * Default admin password hash (SHA-256 of "sarabanda-admin::sarabanda2026").
+ * Can be changed anytime inside the Admin panel.
+ */
+const DEFAULT_ADMIN_PASSWORD = 'sarabanda2026';
+
+export type RoomLifecycleStatus = 'waiting' | 'playing' | 'closed';
+
+export interface TelemetryRoomRecord {
+  id: string;
+  roomCode: string;
+  status: RoomLifecycleStatus;
+  phase: GamePhase;
+  controlMode: ControlMode;
+  createdAt: number;
+  lastHeartbeatAt: number;
+  closedAt?: number;
+  closedReason?: 'manual' | 'inactivity' | 'stale';
+  connectedPlayers: number;
+  totalPlayersJoined: number;
+  tracksCount: number;
+  roundsPlayed: number;
+  correctAnswers: number;
+  wrongAnswers: number;
+  played7x30: number;
+  won7x30: number;
+  hostUsername?: string;
+}
+
+export interface TelemetryEvent {
+  id: string;
+  at: number;
+  type:
+    | 'room_created'
+    | 'game_started'
+    | 'player_joined'
+    | 'buzz'
+    | 'correct'
+    | 'wrong'
+    | '7x30_started'
+    | '7x30_won'
+    | '7x30_lost'
+    | 'room_closed_manual'
+    | 'room_closed_inactivity'
+    | 'youtube_search';
+  roomCode?: string;
+  detail: string;
+}
+
+export interface DailyActivityBucket {
+  day: string; // YYYY-MM-DD
+  rooms: number;
+  rounds: number;
+  buzzes: number;
+}
+
+export interface TelemetryStore {
+  totals: {
+    roomsCreated: number;
+    roomsClosedInactivity: number;
+    totalPlayerJoins: number;
+    totalBuzzes: number;
+    totalCorrect: number;
+    totalWrong: number;
+    total7x30Played: number;
+    total7x30Won: number;
+    totalYouTubeSearches: number;
+    reactionSumMs: number;
+    reactionSamples: number;
+    fastestReactionMs: number | null;
+    fastestReactionPlayer: string | null;
+    hostModeRooms: number;
+    autoModeRooms: number;
+  };
+  rooms: TelemetryRoomRecord[];
+  events: TelemetryEvent[];
+  daily: DailyActivityBucket[];
+  updatedAt: number;
+}
+
+const DEFAULT_STORE: TelemetryStore = {
+  totals: {
+    roomsCreated: 0,
+    roomsClosedInactivity: 0,
+    totalPlayerJoins: 0,
+    totalBuzzes: 0,
+    totalCorrect: 0,
+    totalWrong: 0,
+    total7x30Played: 0,
+    total7x30Won: 0,
+    totalYouTubeSearches: 0,
+    reactionSumMs: 0,
+    reactionSamples: 0,
+    fastestReactionMs: null,
+    fastestReactionPlayer: null,
+    hostModeRooms: 0,
+    autoModeRooms: 0,
+  },
+  rooms: [],
+  events: [],
+  daily: [],
+  updatedAt: Date.now(),
+};
+
+const listeners = new Set<() => void>();
+let broadcastChannel: BroadcastChannel | null = null;
+
+try {
+  if (typeof BroadcastChannel !== 'undefined') {
+    broadcastChannel = new BroadcastChannel('sarabanda_telemetry_v1');
+    broadcastChannel.onmessage = () => {
+      listeners.forEach((fn) => fn());
+    };
+  }
+} catch {
+  // ignore unsupported BroadcastChannel
+}
+
+function notify() {
+  listeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  });
+  try {
+    broadcastChannel?.postMessage({ type: 'updated', at: Date.now() });
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeTelemetry(listener: () => void): () => void {
+  listeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === TELEMETRY_KEY) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+function todayKey(ts = Date.now()): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function readStore(): TelemetryStore {
+  try {
+    const raw = localStorage.getItem(TELEMETRY_KEY);
+    if (!raw) return structuredClone(DEFAULT_STORE);
+    const parsed = JSON.parse(raw) as Partial<TelemetryStore>;
+    return {
+      totals: { ...DEFAULT_STORE.totals, ...(parsed.totals || {}) },
+      rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
+      events: Array.isArray(parsed.events) ? parsed.events : [],
+      daily: Array.isArray(parsed.daily) ? parsed.daily : [],
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return structuredClone(DEFAULT_STORE);
+  }
+}
+
+function writeStore(store: TelemetryStore): void {
+  store.updatedAt = Date.now();
+  try {
+    localStorage.setItem(TELEMETRY_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage quota errors
+  }
+  notify();
+}
+
+function getOrCreateDailyBucket(store: TelemetryStore, day = todayKey()): DailyActivityBucket {
+  let bucket = store.daily.find((d) => d.day === day);
+  if (!bucket) {
+    bucket = { day, rooms: 0, rounds: 0, buzzes: 0 };
+    store.daily.push(bucket);
+    store.daily = store.daily.slice(-30);
+  }
+  return bucket;
+}
+
+function pushEvent(store: TelemetryStore, ev: Omit<TelemetryEvent, 'id' | 'at'>) {
+  store.events.unshift({
+    id: `te_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    at: Date.now(),
+    ...ev,
+  });
+  if (store.events.length > MAX_EVENTS_LOG) {
+    store.events = store.events.slice(0, MAX_EVENTS_LOG);
+  }
+}
+
+/** Returns store with stale rooms (heartbeat > 45s old) cleanly normalized to closed */
+export function getTelemetrySnapshot(): TelemetryStore {
+  const store = readStore();
+  const now = Date.now();
+  let changed = false;
+  for (const r of store.rooms) {
+    if (r.status !== 'closed' && now - r.lastHeartbeatAt > STALE_ROOM_MS) {
+      r.status = 'closed';
+      r.closedAt = r.lastHeartbeatAt;
+      r.closedReason = r.closedReason ?? 'stale';
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeStore(store);
+  }
+  return store;
+}
+
+export function telemetryRegisterRoom(params: {
+  sessionId: string;
+  roomCode: string;
+  controlMode: ControlMode;
+  tracksCount: number;
+  hostUsername?: string;
+}): void {
+  const store = readStore();
+  const existing = store.rooms.find((r) => r.id === params.sessionId);
+  const now = Date.now();
+
+  if (existing) {
+    existing.roomCode = params.roomCode;
+    existing.lastHeartbeatAt = now;
+    existing.tracksCount = params.tracksCount;
+    existing.controlMode = params.controlMode;
+    if (existing.status === 'closed') existing.status = 'waiting';
+  } else {
+    store.totals.roomsCreated += 1;
+    if (params.controlMode === 'auto') store.totals.autoModeRooms += 1;
+    else store.totals.hostModeRooms += 1;
+
+    const bucket = getOrCreateDailyBucket(store);
+    bucket.rooms += 1;
+
+    store.rooms.unshift({
+      id: params.sessionId,
+      roomCode: params.roomCode,
+      status: 'waiting',
+      phase: 'lobby',
+      controlMode: params.controlMode,
+      createdAt: now,
+      lastHeartbeatAt: now,
+      connectedPlayers: 0,
+      totalPlayersJoined: 0,
+      tracksCount: params.tracksCount,
+      roundsPlayed: 0,
+      correctAnswers: 0,
+      wrongAnswers: 0,
+      played7x30: 0,
+      won7x30: 0,
+      hostUsername: params.hostUsername,
+    });
+    if (store.rooms.length > MAX_ROOMS_LOG) {
+      store.rooms = store.rooms.slice(0, MAX_ROOMS_LOG);
+    }
+
+    pushEvent(store, {
+      type: 'room_created',
+      roomCode: params.roomCode,
+      detail: `Stanza ${params.roomCode} aperta (${params.tracksCount} brani${params.hostUsername ? ` • @${params.hostUsername}` : ''})`,
+    });
+  }
+
+  writeStore(store);
+}
+
+export function telemetryHeartbeatRoom(params: {
+  sessionId: string;
+  roomCode: string;
+  phase: GamePhase;
+  controlMode: ControlMode;
+  connectedPlayers: number;
+  totalPlayers: number;
+  tracksCount: number;
+}): void {
+  const store = readStore();
+  const room = store.rooms.find((r) => r.id === params.sessionId);
+  if (!room) return;
+  const prevStatus = room.status;
+  const nextStatus: RoomLifecycleStatus = params.phase === 'lobby' ? 'waiting' : 'playing';
+  room.roomCode = params.roomCode;
+  room.status = nextStatus;
+  room.phase = params.phase;
+  room.controlMode = params.controlMode;
+  room.connectedPlayers = params.connectedPlayers;
+  room.totalPlayersJoined = Math.max(room.totalPlayersJoined, params.totalPlayers);
+  room.tracksCount = params.tracksCount;
+  room.lastHeartbeatAt = Date.now();
+  room.closedAt = undefined;
+  room.closedReason = undefined;
+
+  if (prevStatus === 'waiting' && nextStatus === 'playing') {
+    pushEvent(store, {
+      type: 'game_started',
+      roomCode: params.roomCode,
+      detail: `Partita avviata in stanza ${params.roomCode} (${params.connectedPlayers} giocatori)`,
+    });
+  }
+  writeStore(store);
+}
+
+export function telemetryCloseRoom(sessionId: string, reason: 'manual' | 'inactivity'): void {
+  const store = readStore();
+  const room = store.rooms.find((r) => r.id === sessionId);
+  if (!room || room.status === 'closed') return;
+  room.status = 'closed';
+  room.connectedPlayers = 0;
+  room.closedAt = Date.now();
+  room.closedReason = reason;
+  if (reason === 'inactivity') {
+    store.totals.roomsClosedInactivity += 1;
+  }
+  pushEvent(store, {
+    type: reason === 'inactivity' ? 'room_closed_inactivity' : 'room_closed_manual',
+    roomCode: room.roomCode,
+    detail:
+      reason === 'inactivity'
+        ? `Stanza ${room.roomCode} chiusa automaticamente per inattività`
+        : `Stanza ${room.roomCode} chiusa dall'Host`,
+  });
+  writeStore(store);
+}
+
+export function telemetryRecordPlayerJoin(sessionId: string, roomCode: string, playerName: string): void {
+  const store = readStore();
+  store.totals.totalPlayerJoins += 1;
+  const room = store.rooms.find((r) => r.id === sessionId);
+  if (room) {
+    room.totalPlayersJoined += 1;
+    room.lastHeartbeatAt = Date.now();
+  }
+  pushEvent(store, {
+    type: 'player_joined',
+    roomCode,
+    detail: `${playerName} è entrato in stanza ${roomCode}`,
+  });
+  writeStore(store);
+}
+
+export function telemetryRecordBuzz(sessionId: string, roomCode: string, playerName: string, reactionMs: number): void {
+  const store = readStore();
+  store.totals.totalBuzzes += 1;
+  if (Number.isFinite(reactionMs) && reactionMs >= 0 && reactionMs < 120000) {
+    store.totals.reactionSumMs += reactionMs;
+    store.totals.reactionSamples += 1;
+    if (store.totals.fastestReactionMs === null || reactionMs < store.totals.fastestReactionMs) {
+      store.totals.fastestReactionMs = reactionMs;
+      store.totals.fastestReactionPlayer = playerName;
+    }
+  }
+  const bucket = getOrCreateDailyBucket(store);
+  bucket.buzzes += 1;
+
+  const room = store.rooms.find((r) => r.id === sessionId);
+  if (room) room.lastHeartbeatAt = Date.now();
+
+  pushEvent(store, {
+    type: 'buzz',
+    roomCode,
+    detail: `${playerName} si è prenotato in ${reactionMs.toLocaleString('it-IT')} ms`,
+  });
+  writeStore(store);
+}
+
+export function telemetryRecordOutcome(
+  sessionId: string,
+  roomCode: string,
+  correct: boolean,
+  playerName?: string
+): void {
+  const store = readStore();
+  if (correct) store.totals.totalCorrect += 1;
+  else store.totals.totalWrong += 1;
+
+  const bucket = getOrCreateDailyBucket(store);
+  bucket.rounds += 1;
+
+  const room = store.rooms.find((r) => r.id === sessionId);
+  if (room) {
+    room.roundsPlayed += 1;
+    if (correct) room.correctAnswers += 1;
+    else room.wrongAnswers += 1;
+    room.lastHeartbeatAt = Date.now();
+  }
+
+  pushEvent(store, {
+    type: correct ? 'correct' : 'wrong',
+    roomCode,
+    detail: correct
+      ? `${playerName || 'Concorrente'} ha indovinato il brano`
+      : `${playerName || 'Concorrente'} ha sbagliato`,
+  });
+  writeStore(store);
+}
+
+export function telemetryRecord7x30(
+  sessionId: string,
+  roomCode: string,
+  stage: 'started' | 'won' | 'lost',
+  finalistName: string,
+  guessedCount?: number
+): void {
+  const store = readStore();
+  const room = store.rooms.find((r) => r.id === sessionId);
+  if (stage === 'started') {
+    store.totals.total7x30Played += 1;
+    if (room) room.played7x30 += 1;
+    pushEvent(store, {
+      type: '7x30_started',
+      roomCode,
+      detail: `Finale 7x30 avviata per ${finalistName}`,
+    });
+  } else if (stage === 'won') {
+    store.totals.total7x30Won += 1;
+    if (room) room.won7x30 += 1;
+    pushEvent(store, {
+      type: '7x30_won',
+      roomCode,
+      detail: `${finalistName} ha VINTO il 7x30 (7/7)!`,
+    });
+  } else {
+    pushEvent(store, {
+      type: '7x30_lost',
+      roomCode,
+      detail: `7x30 terminato per ${finalistName} (${guessedCount ?? 0}/7)`,
+    });
+  }
+  writeStore(store);
+}
+
+export function telemetryRecordYouTubeSearch(query: string): void {
+  const store = readStore();
+  store.totals.totalYouTubeSearches += 1;
+  pushEvent(store, {
+    type: 'youtube_search',
+    detail: `Ricerca YouTube: "${query.slice(0, 48)}"`,
+  });
+  writeStore(store);
+}
+
+export function resetTelemetryStore(): void {
+  writeStore(structuredClone(DEFAULT_STORE));
+}
+
+// === ADMIN AUTH HELPERS ===
+
+async function hashAdminPassword(password: string): Promise<string> {
+  const text = `sarabanda-admin::${password.trim()}`;
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // fallback below
+  }
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `adm_${(h >>> 0).toString(16)}`;
+}
+
+export function isAdminSessionUnlocked(): boolean {
+  try {
+    return sessionStorage.getItem(ADMIN_AUTH_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function lockAdminSession(): void {
+  try {
+    sessionStorage.removeItem(ADMIN_AUTH_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function verifyAdminPassword(inputPassword: string): Promise<boolean> {
+  const candidateHash = await hashAdminPassword(inputPassword);
+  let expectedHash = '';
+  try {
+    expectedHash = localStorage.getItem(ADMIN_HASH_KEY) || '';
+  } catch {
+    // ignore
+  }
+  if (!expectedHash) {
+    expectedHash = await hashAdminPassword(DEFAULT_ADMIN_PASSWORD);
+  }
+  const ok = candidateHash === expectedHash;
+  if (ok) {
+    try {
+      sessionStorage.setItem(ADMIN_AUTH_SESSION_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }
+  return ok;
+}
+
+export async function updateAdminPassword(newPassword: string): Promise<void> {
+  if (newPassword.trim().length < 4) {
+    throw new Error('La nuova password Admin deve avere almeno 4 caratteri.');
+  }
+  const hash = await hashAdminPassword(newPassword);
+  try {
+    localStorage.setItem(ADMIN_HASH_KEY, hash);
+  } catch {
+    // ignore
+  }
+}
