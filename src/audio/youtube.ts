@@ -10,6 +10,29 @@ export interface ParsedYouTubeLink {
   playlistId?: string;
 }
 
+export interface YouTubeSearchResult {
+  videoId: string;
+  rawTitle: string;
+  title: string;
+  artist: string;
+  channel: string;
+  thumbnailUrl: string;
+  durationSec: number;
+  viewCount?: number;
+}
+
+export function formatVideoDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 /** Extracts a YouTube playlist ID (e.g. PL..., OLAK5uy_..., UU...) from a playlist or watch URL, or bare ID */
 export function parseYouTubePlaylistId(input: string): string | null {
   const trimmed = input.trim();
@@ -161,6 +184,317 @@ export async function fetchYouTubeMetadata(videoId: string): Promise<{ artist: s
   } catch {
     return null;
   }
+}
+
+// === CLIENT-SIDE YOUTUBE SEARCH (NO BACKEND REQUIRED) ===
+
+const YT_API_KEY_STORAGE = 'sarabanda_yt_api_key_v1';
+
+export function getSavedYouTubeApiKey(): string {
+  try {
+    return (localStorage.getItem(YT_API_KEY_STORAGE) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveYouTubeApiKey(key: string): void {
+  try {
+    const clean = key.trim();
+    if (clean) localStorage.setItem(YT_API_KEY_STORAGE, clean);
+    else localStorage.removeItem(YT_API_KEY_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+type SearchProvider =
+  | { kind: 'invidious'; baseUrl: string }
+  | { kind: 'piped'; baseUrl: string };
+
+const DEFAULT_SEARCH_PROVIDERS: SearchProvider[] = [
+  { kind: 'invidious', baseUrl: 'https://invidious.f5.si' },
+  { kind: 'invidious', baseUrl: 'https://yt.chocolatemoo53.com' },
+  { kind: 'invidious', baseUrl: 'https://invidious.nikkosphere.com' },
+  { kind: 'piped', baseUrl: 'https://api.piped.private.coffee' },
+];
+
+let lastWorkingProvider: SearchProvider | null = null;
+let cachedRegistryProviders: SearchProvider[] | null = null;
+
+function decodeHtmlEntities(input: string): string {
+  if (!input.includes('&')) return input;
+  const el = document.createElement('textarea');
+  el.innerHTML = input;
+  return el.value;
+}
+
+function buildSearchResult(
+  videoId: string,
+  rawTitle: string,
+  channel: string,
+  durationSec: number,
+  viewCount?: number
+): YouTubeSearchResult {
+  const decodedTitle = decodeHtmlEntities(rawTitle).trim();
+  const decodedChannel = decodeHtmlEntities(channel).trim();
+  const guessed = guessArtistAndTitle(decodedTitle, decodedChannel);
+  return {
+    videoId,
+    rawTitle: decodedTitle,
+    title: guessed.title,
+    artist: guessed.artist,
+    channel: decodedChannel || 'YouTube',
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+    durationSec: Number.isFinite(durationSec) && durationSec > 0 ? Math.floor(durationSec) : 0,
+    viewCount: typeof viewCount === 'number' && Number.isFinite(viewCount) ? viewCount : undefined,
+  };
+}
+
+async function fetchWithTimeout(url: string, timeoutMs: number, externalSignal?: AbortSignal): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function searchViaYouTubeDataApi(
+  query: string,
+  apiKey: string,
+  maxResults: number,
+  signal?: AbortSignal
+): Promise<YouTubeSearchResult[]> {
+  const params = new URLSearchParams({
+    part: 'snippet',
+    type: 'video',
+    videoEmbeddable: 'true',
+    maxResults: String(Math.min(20, Math.max(5, maxResults))),
+    q: query,
+    key: apiKey,
+  });
+  const res = await fetchWithTimeout(
+    `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
+    7000,
+    signal
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    if (res.status === 400 || res.status === 403) {
+      throw new Error(`API Key YouTube non valida o quota esaurita (${res.status}). ${errText.slice(0, 80)}`);
+    }
+    throw new Error(`Errore YouTube Data API (${res.status})`);
+  }
+  const data = (await res.json()) as {
+    items?: Array<{
+      id?: { videoId?: string };
+      snippet?: { title?: string; channelTitle?: string };
+    }>;
+  };
+  const items = Array.isArray(data.items) ? data.items : [];
+  const results: YouTubeSearchResult[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const videoId = item.id?.videoId;
+    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId) || seen.has(videoId)) continue;
+    seen.add(videoId);
+    results.push(buildSearchResult(videoId, item.snippet?.title || videoId, item.snippet?.channelTitle || '', 0));
+  }
+  return results;
+}
+
+async function queryPublicProvider(
+  provider: SearchProvider,
+  query: string,
+  musicOnly: boolean,
+  maxResults: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<YouTubeSearchResult[]> {
+  if (provider.kind === 'invidious') {
+    const searchQuery = musicOnly && !/\b(audio|lyrics|official|song|canzone|music)\b/i.test(query)
+      ? `${query} audio`
+      : query;
+    const url = `${provider.baseUrl}/api/v1/search?q=${encodeURIComponent(searchQuery)}&type=video`;
+    const res = await fetchWithTimeout(url, timeoutMs, signal);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as unknown;
+    if (!Array.isArray(data)) throw new Error('Invalid Invidious JSON');
+
+    const results: YouTubeSearchResult[] = [];
+    const seen = new Set<string>();
+    for (const raw of data) {
+      const item = raw as {
+        type?: string;
+        videoId?: string;
+        title?: string;
+        author?: string;
+        lengthSeconds?: number;
+        viewCount?: number;
+        liveNow?: boolean;
+      };
+      if (item.type && item.type !== 'video') continue;
+      if (item.liveNow) continue;
+      const vid = item.videoId;
+      if (!vid || !/^[a-zA-Z0-9_-]{11}$/.test(vid) || seen.has(vid)) continue;
+      seen.add(vid);
+      results.push(
+        buildSearchResult(vid, item.title || vid, item.author || '', item.lengthSeconds ?? 0, item.viewCount)
+      );
+      if (results.length >= maxResults) break;
+    }
+    if (results.length === 0) throw new Error('Empty results');
+    return results;
+  }
+
+  // Piped API
+  const filter = musicOnly ? 'music_songs' : 'videos';
+  const url = `${provider.baseUrl}/search?q=${encodeURIComponent(query)}&filter=${filter}`;
+  const res = await fetchWithTimeout(url, timeoutMs, signal);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    items?: Array<{
+      url?: string;
+      type?: string;
+      title?: string;
+      uploaderName?: string;
+      duration?: number;
+      views?: number;
+    }>;
+  };
+  if (!data || !Array.isArray(data.items)) throw new Error('Invalid Piped JSON');
+
+  const results: YouTubeSearchResult[] = [];
+  const seen = new Set<string>();
+  for (const item of data.items) {
+    if (!item.url) continue;
+    const match = item.url.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+    const vid = match?.[1];
+    if (!vid || seen.has(vid)) continue;
+    if (typeof item.duration === 'number' && item.duration <= 0) continue; // skip live streams
+    seen.add(vid);
+    results.push(
+      buildSearchResult(vid, item.title || vid, item.uploaderName || '', item.duration ?? 0, item.views)
+    );
+    if (results.length >= maxResults) break;
+  }
+  if (results.length === 0) throw new Error('Empty results');
+  return results;
+}
+
+async function discoverDynamicInvidiousProviders(signal?: AbortSignal): Promise<SearchProvider[]> {
+  if (cachedRegistryProviders) return cachedRegistryProviders;
+  try {
+    const res = await fetchWithTimeout(
+      'https://api.invidious.io/instances.json?sort_by=type,health',
+      5000,
+      signal
+    );
+    if (!res.ok) return [];
+    const list = (await res.json()) as Array<[string, { type?: string; api?: boolean; cors?: boolean; uri?: string }]>;
+    if (!Array.isArray(list)) return [];
+    const existingUrls = new Set(DEFAULT_SEARCH_PROVIDERS.map((p) => p.baseUrl));
+    const discovered: SearchProvider[] = [];
+    for (const entry of list) {
+      const info = entry?.[1];
+      if (info?.type === 'https' && info.api && info.cors && info.uri && !existingUrls.has(info.uri)) {
+        discovered.push({ kind: 'invidious', baseUrl: info.uri.replace(/\/$/, '') });
+      }
+    }
+    cachedRegistryProviders = discovered;
+    return discovered;
+  } catch {
+    return [];
+  }
+}
+
+async function raceProviders(
+  providers: SearchProvider[],
+  query: string,
+  musicOnly: boolean,
+  maxResults: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<YouTubeSearchResult[]> {
+  return new Promise<YouTubeSearchResult[]>((resolve, reject) => {
+    if (providers.length === 0) {
+      reject(new Error('Nessun server di ricerca disponibile.'));
+      return;
+    }
+    let settled = false;
+    let failures = 0;
+
+    providers.forEach((provider) => {
+      queryPublicProvider(provider, query, musicOnly, maxResults, timeoutMs, signal)
+        .then((results) => {
+          if (settled) return;
+          settled = true;
+          lastWorkingProvider = provider;
+          resolve(results);
+        })
+        .catch(() => {
+          failures += 1;
+          if (!settled && failures >= providers.length) {
+            settled = true;
+            reject(new Error('I server di ricerca YouTube non rispondono al momento. Riprova tra qualche secondo.'));
+          }
+        });
+    });
+  });
+}
+
+/**
+ * Searches YouTube songs directly from the browser without any backend.
+ * Uses an optional saved YouTube Data API v3 key if provided, otherwise races fast
+ * CORS-enabled public Invidious/Piped search instances with dynamic fallback discovery.
+ */
+export async function searchYouTubeVideos(
+  query: string,
+  options?: { signal?: AbortSignal; maxResults?: number; musicOnly?: boolean }
+): Promise<YouTubeSearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+
+  const maxResults = options?.maxResults ?? 12;
+  const musicOnly = Boolean(options?.musicOnly);
+  const signal = options?.signal;
+
+  const apiKey = getSavedYouTubeApiKey();
+  if (apiKey) {
+    return searchViaYouTubeDataApi(cleanQuery, apiKey, maxResults, signal);
+  }
+
+  // Fast path: reuse last working provider first
+  if (lastWorkingProvider) {
+    try {
+      return await queryPublicProvider(lastWorkingProvider, cleanQuery, musicOnly, maxResults, 4500, signal);
+    } catch {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      lastWorkingProvider = null;
+    }
+  }
+
+  // Race curated CORS-enabled public endpoints so the fastest responds in <1s
+  try {
+    return await raceProviders(DEFAULT_SEARCH_PROVIDERS, cleanQuery, musicOnly, maxResults, 6500, signal);
+  } catch {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  }
+
+  // Dynamic fallback: discover fresh CORS+API instances from api.invidious.io
+  const extraProviders = await discoverDynamicInvidiousProviders(signal);
+  if (extraProviders.length > 0) {
+    return await raceProviders(extraProviders.slice(0, 4), cleanQuery, musicOnly, maxResults, 7000, signal);
+  }
+
+  throw new Error(
+    'Ricerca YouTube temporaneamente non raggiungibile. Puoi riprovare, incollare un link diretto oppure inserire una YouTube API Key gratuita nelle opzioni.'
+  );
 }
 
 // Global YouTube IFrame API types

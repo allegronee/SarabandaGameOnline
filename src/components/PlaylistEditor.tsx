@@ -1,32 +1,43 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bookmark,
+  Check,
   CheckCircle2,
   Download,
   FileAudio,
+  FolderHeart,
+  KeyRound,
   ListVideo,
   Loader2,
   Music,
   Play,
   Plus,
+  Search,
   ShieldCheck,
   Shuffle,
   Sparkles,
   Square,
   Trash2,
   Upload,
+  X,
   Youtube,
 } from 'lucide-react';
 import type { Track } from '../types/game';
 import {
   fetchYouTubeMetadata,
   fetchYouTubePlaylistVideoIds,
+  formatVideoDuration,
+  getSavedYouTubeApiKey,
   isExplicitPlaylistUrl,
   parseYouTubePlaylistId,
   parseYouTubeUrl,
+  saveYouTubeApiKey,
+  searchYouTubeVideos,
   testYouTubeEmbed,
+  type YouTubeSearchResult,
 } from '../audio/youtube';
 import {
   createTrackId,
@@ -35,15 +46,29 @@ import {
   importPlaylistJson,
   parseLocalFileName,
 } from '../utils/playlist';
+import {
+  deletePlaylistFromActiveAccount,
+  savePlaylistToActiveAccount,
+  type UserProfile,
+} from '../utils/accounts';
 
 interface PlaylistEditorProps {
   tracks: Track[];
   currentTrackIndex: number;
   onChange: (tracks: Track[]) => void;
   onSelectTrack?: (index: number) => void;
+  account?: UserProfile | null;
+  onRequestLogin?: () => void;
 }
 
-export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTrack }: PlaylistEditorProps) {
+export function PlaylistEditor({
+  tracks,
+  currentTrackIndex,
+  onChange,
+  onSelectTrack,
+  account,
+  onRequestLogin,
+}: PlaylistEditorProps) {
   const [ytInput, setYtInput] = useState('');
   const [addingYt, setAddingYt] = useState(false);
   const [ytProgress, setYtProgress] = useState<string | null>(null);
@@ -55,9 +80,125 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
+  // YouTube Direct Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchingYt, setSearchingYt] = useState(false);
+  const [searchMusicOnly, setSearchMusicOnly] = useState(false);
+  const [searchResults, setSearchResults] = useState<YouTubeSearchResult[]>([]);
+  const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [previewSearchResult, setPreviewSearchResult] = useState<YouTubeSearchResult | null>(null);
+  const [showApiKeyBox, setShowApiKeyBox] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState(() => getSavedYouTubeApiKey());
+  const [hasCustomApiKey, setHasCustomApiKey] = useState(() => Boolean(getSavedYouTubeApiKey()));
+  const [showSaveProfileBox, setShowSaveProfileBox] = useState(false);
+  const [profilePlaylistName, setProfilePlaylistName] = useState('');
+  const [showSavedPlaylistsDrawer, setShowSavedPlaylistsDrawer] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
   const flash = (msg: string) => {
     setFeedback(msg);
     window.setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 4000);
+  };
+
+  const formatViews = (views?: number): string | null => {
+    if (!views || !Number.isFinite(views) || views <= 0) return null;
+    if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(views >= 10_000_000 ? 0 : 1).replace('.', ',')}M views`;
+    if (views >= 1_000) return `${Math.round(views / 1_000)}K views`;
+    return `${views} views`;
+  };
+
+  const runYouTubeSearch = async (queryOverride?: string, musicOnlyOverride?: boolean) => {
+    const q = (queryOverride ?? searchQuery).trim();
+    if (!q) return;
+
+    // Smart convenience: if user pasted a YouTube video or playlist URL right into the search box, import it!
+    if (parseYouTubeUrl(q) || parseYouTubePlaylistId(q)) {
+      setYtInput(q);
+      setSearchQuery('');
+      flash('Link YouTube rilevato: clicca "Aggiungi alla Scaletta" qui sotto per importarlo.');
+      return;
+    }
+
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    setSearchingYt(true);
+    setSearchError(null);
+    setPreviewSearchResult(null);
+
+    try {
+      const results = await searchYouTubeVideos(q, {
+        signal: controller.signal,
+        maxResults: 12,
+        musicOnly: musicOnlyOverride ?? searchMusicOnly,
+      });
+      if (controller.signal.aborted) return;
+      setSearchResults(results);
+      setLastSearchedQuery(q);
+      if (results.length === 0) {
+        setSearchError(`Nessun video trovato per "${q}". Prova con altre parole chiave.`);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setSearchError(err instanceof Error ? err.message : 'Errore durante la ricerca su YouTube.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setSearchingYt(false);
+      }
+    }
+  };
+
+  const handleAddSearchResult = (item: YouTubeSearchResult) => {
+    if (tracks.some((t) => t.youtubeId === item.videoId)) {
+      flash(`"${item.title}" è già presente nella scaletta!`);
+      return;
+    }
+    const newTrack: Track = {
+      id: createTrackId(),
+      title: item.title,
+      artist: item.artist,
+      source: 'youtube',
+      youtubeId: item.videoId,
+      youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
+      startTime: 0,
+      embedStatus: previewSearchResult?.videoId === item.videoId ? 'ok' : 'untested',
+    };
+    onChange([...tracks, newTrack]);
+    flash(`Aggiunto "${item.title}" — ${item.artist} alla scaletta!`);
+  };
+
+  const handleSaveApiKey = () => {
+    const clean = apiKeyInput.trim();
+    saveYouTubeApiKey(clean);
+    setHasCustomApiKey(Boolean(clean));
+    setShowApiKeyBox(false);
+    flash(clean ? 'YouTube API Key salvata nel browser!' : 'YouTube API Key rimossa (ricerca pubblica attiva).');
+  };
+
+  const handleSaveToProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!account) {
+      onRequestLogin?.();
+      return;
+    }
+    try {
+      const saved = savePlaylistToActiveAccount(profilePlaylistName, tracks);
+      if (saved) {
+        setProfilePlaylistName('');
+        setShowSaveProfileBox(false);
+        flash(`Scaletta "${saved.name}" (${saved.tracks.length} brani) salvata nel tuo profilo!`);
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Impossibile salvare la scaletta.');
+    }
   };
 
   const importPlaylistById = async (playlistId: string, existingIds: Set<string>): Promise<Track[]> => {
@@ -352,10 +493,302 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
   };
 
   const ytCount = tracks.filter((t) => t.source === 'youtube').length;
+  const existingYoutubeIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
 
   return (
     <div className="space-y-4">
-      {/* Dual Input Row: YouTube + Local Files */}
+      {/* Direct YouTube Song Search Card */}
+      <div className="rounded-2xl border border-fuchsia-400/35 bg-gradient-to-br from-fuchsia-950/35 via-indigo-950/30 to-rose-950/25 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-sm text-fuchsia-100">
+            <Search className="w-4 h-4 text-fuchsia-400" /> Cerca canzoni su YouTube
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !searchMusicOnly;
+                setSearchMusicOnly(next);
+                if (lastSearchedQuery) {
+                  void runYouTubeSearch(lastSearchedQuery, next);
+                }
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition ${
+                searchMusicOnly
+                  ? 'border-fuchsia-400/60 bg-fuchsia-500/25 text-fuchsia-100'
+                  : 'border-white/10 bg-white/5 text-white/60 hover:text-white'
+              }`}
+              title="Filtra privilegiando tracce audio/musica"
+            >
+              <Music className="w-3 h-3" /> Solo Musica
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowApiKeyBox((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition ${
+                hasCustomApiKey
+                  ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/10 bg-white/5 text-white/55 hover:text-white'
+              }`}
+              title="Opzionale: inserisci una tua YouTube Data API v3 Key"
+            >
+              <KeyRound className="w-3 h-3" /> {hasCustomApiKey ? 'API Key attiva' : 'API Key'}
+            </button>
+          </div>
+        </div>
+
+        {showApiKeyBox && (
+          <div className="rounded-xl border border-white/15 bg-black/40 p-3 space-y-2 text-xs">
+            <div className="text-white/70">
+              <strong>Opzionale:</strong> la ricerca funziona già gratis senza chiave. Se preferisci usare la tua
+              YouTube Data API v3 Key (salvata solo in questo browser), incollala qui:
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder="AIzaSy..."
+                className="flex-1 min-w-[180px] rounded-lg bg-black/50 border border-white/15 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-fuchsia-400"
+              />
+              <button
+                type="button"
+                onClick={handleSaveApiKey}
+                className="rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 px-3 py-1.5 font-bold text-white cursor-pointer"
+              >
+                Salva
+              </button>
+              {hasCustomApiKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApiKeyInput('');
+                    saveYouTubeApiKey('');
+                    setHasCustomApiKey(false);
+                    setShowApiKeyBox(false);
+                    flash('API Key rimossa.');
+                  }}
+                  className="rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 font-semibold text-white/80 cursor-pointer"
+                >
+                  Rimuovi
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runYouTubeSearch();
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cerca titolo o artista (es. Vasco Rossi Albachiara, Queen, Sanremo...)"
+              className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-9 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-fuchsia-400"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchError(null);
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-white/50 hover:text-white cursor-pointer"
+                title="Pulisci ricerca"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={searchingYt || !searchQuery.trim()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-rose-600 hover:brightness-110 disabled:opacity-45 px-5 py-2.5 text-sm font-extrabold shadow-lg shadow-fuchsia-500/20 cursor-pointer transition shrink-0"
+          >
+            {searchingYt ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+            {searchingYt ? 'Cerco...' : 'Cerca'}
+          </button>
+        </form>
+
+        {searchError && (
+          <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-medium text-rose-200 flex flex-wrap items-center justify-between gap-2">
+            <span>{searchError}</span>
+            <button
+              type="button"
+              onClick={() => void runYouTubeSearch()}
+              className="rounded-lg bg-rose-500/30 hover:bg-rose-500/45 px-2.5 py-1 font-bold text-white cursor-pointer shrink-0"
+            >
+              Riprova
+            </button>
+          </div>
+        )}
+
+        {/* Inline Mini Preview Player for a Selected Search Result */}
+        {previewSearchResult && (
+          <div className="rounded-xl border border-cyan-400/40 bg-black/55 p-3 flex flex-col sm:flex-row items-center gap-3">
+            <div className="w-full sm:w-56 aspect-video rounded-lg overflow-hidden bg-black shrink-0 border border-white/15">
+              <iframe
+                key={previewSearchResult.videoId}
+                src={`https://www.youtube.com/embed/${encodeURIComponent(previewSearchResult.videoId)}?autoplay=1&rel=0`}
+                title={previewSearchResult.rawTitle}
+                allow="autoplay; encrypted-media"
+                className="w-full h-full border-0"
+              />
+            </div>
+            <div className="flex-1 min-w-0 space-y-2 w-full">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-widest text-cyan-300">
+                  Anteprima YouTube
+                </div>
+                <div className="font-bold text-sm text-white truncate">{previewSearchResult.title}</div>
+                <div className="text-xs text-amber-200 truncate">{previewSearchResult.artist}</div>
+                <div className="text-[11px] text-white/50 truncate mt-0.5">
+                  Canale: {previewSearchResult.channel}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {existingYoutubeIds.has(previewSearchResult.videoId) ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1.5 text-xs font-bold text-emerald-200">
+                    <Check className="w-3.5 h-3.5" /> Già in scaletta
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleAddSearchResult(previewSearchResult)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 px-3 py-1.5 text-xs font-extrabold text-white cursor-pointer transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Aggiungi alla scaletta
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewSearchResult(null)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-xs font-semibold text-white/80 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" /> Chiudi anteprima
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Search Results Grid */}
+        {searchResults.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-white/60">
+              <span>
+                {searchResults.length} risultati per <strong className="text-white">“{lastSearchedQuery}”</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchResults([]);
+                  setLastSearchedQuery(null);
+                  setPreviewSearchResult(null);
+                }}
+                className="text-white/55 hover:text-white underline cursor-pointer"
+              >
+                Chiudi risultati
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[320px] overflow-y-auto pr-1">
+              {searchResults.map((item) => {
+                const alreadyAdded = existingYoutubeIds.has(item.videoId);
+                const isPreviewing = previewSearchResult?.videoId === item.videoId;
+                const dur = formatVideoDuration(item.durationSec);
+                const views = formatViews(item.viewCount);
+
+                return (
+                  <div
+                    key={item.videoId}
+                    className={`rounded-xl border p-2 flex items-center gap-2.5 transition ${
+                      alreadyAdded
+                        ? 'border-emerald-400/35 bg-emerald-950/20'
+                        : isPreviewing
+                        ? 'border-cyan-400/50 bg-cyan-950/25'
+                        : 'border-white/10 bg-black/35 hover:border-white/25'
+                    }`}
+                  >
+                    {/* Thumbnail with Quick Preview Trigger */}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewSearchResult(isPreviewing ? null : item)}
+                      className="relative w-24 aspect-video rounded-lg overflow-hidden bg-black shrink-0 group cursor-pointer"
+                      title={isPreviewing ? 'Ferma anteprima' : 'Ascolta anteprima YouTube'}
+                    >
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={item.rawTitle}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-105 transition"
+                      />
+                      <div className="absolute inset-0 bg-black/35 group-hover:bg-black/50 flex items-center justify-center transition">
+                        <div className="w-7 h-7 rounded-full bg-black/70 border border-white/40 flex items-center justify-center text-white">
+                          {isPreviewing ? (
+                            <Square className="w-3 h-3 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          )}
+                        </div>
+                      </div>
+                      {dur && (
+                        <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.5 text-[10px] font-mono font-bold text-white leading-none">
+                          {dur}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Song Info */}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-xs sm:text-sm text-white truncate" title={item.rawTitle}>
+                        {item.title}
+                      </div>
+                      <div className="text-[11px] text-amber-200/90 font-medium truncate">{item.artist}</div>
+                      <div className="text-[10px] text-white/45 truncate mt-0.5">
+                        {item.channel}
+                        {views ? ` • ${views}` : ''}
+                      </div>
+                    </div>
+
+                    {/* 1-Click Add Button */}
+                    <button
+                      type="button"
+                      disabled={alreadyAdded}
+                      onClick={() => handleAddSearchResult(item)}
+                      className={`shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-extrabold transition ${
+                        alreadyAdded
+                          ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 cursor-default'
+                          : 'bg-fuchsia-600 hover:bg-fuchsia-500 text-white shadow cursor-pointer'
+                      }`}
+                      title={alreadyAdded ? 'Già presente in scaletta' : 'Aggiungi alla scaletta'}
+                    >
+                      {alreadyAdded ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" /> Aggiunto
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" /> Aggiungi
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Dual Input Row: YouTube Links/Playlists + Local Files */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         {/* YouTube Adder (Single Links & Full Playlists) */}
         <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-4 flex flex-col gap-2.5">
@@ -487,7 +920,36 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {account && account.savedPlaylists.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowSavedPlaylistsDrawer((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-3 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition"
+            >
+              <FolderHeart className="w-3.5 h-3.5" /> Le Mie Scalette ({account.savedPlaylists.length})
+            </button>
+          )}
+          {ytCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!account) {
+                  onRequestLogin?.();
+                } else {
+                  setShowSaveProfileBox((v) => !v);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 px-3 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition"
+              title={
+                account
+                  ? 'Salva questa scaletta nel tuo profilo utente'
+                  : 'Accedi per salvare le tue scalette nel profilo'
+              }
+            >
+              <Bookmark className="w-3.5 h-3.5" /> Salva nel Profilo
+            </button>
+          )}
           <input
             ref={jsonInputRef}
             type="file"
@@ -516,6 +978,87 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
           )}
         </div>
       </div>
+
+      {/* Save Current Playlist to User Profile Inline Box */}
+      {showSaveProfileBox && account && (
+        <form
+          onSubmit={handleSaveToProfile}
+          className="rounded-xl border border-cyan-400/35 bg-cyan-950/25 p-3 flex flex-wrap items-center gap-2"
+        >
+          <input
+            type="text"
+            value={profilePlaylistName}
+            onChange={(e) => setProfilePlaylistName(e.target.value.slice(0, 40))}
+            placeholder="Nome scaletta (es. Anni 80, Sanremo, Rock...)"
+            required
+            className="flex-1 min-w-[200px] rounded-lg bg-black/45 border border-white/15 px-3 py-1.5 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-cyan-400"
+          />
+          <button
+            type="submit"
+            disabled={!profilePlaylistName.trim()}
+            className="rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs px-3.5 py-1.5 cursor-pointer"
+          >
+            Salva ({ytCount} brani YT)
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSaveProfileBox(false)}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white/70 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      )}
+
+      {/* User Saved Playlists Shelf */}
+      {showSavedPlaylistsDrawer && account && account.savedPlaylists.length > 0 && (
+        <div className="rounded-xl border border-fuchsia-400/35 bg-fuchsia-950/25 p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs font-bold text-fuchsia-200">
+            <span>Scalette salvate di {account.displayName}</span>
+            <button
+              type="button"
+              onClick={() => setShowSavedPlaylistsDrawer(false)}
+              className="text-white/60 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {account.savedPlaylists.map((pl) => (
+              <div
+                key={pl.id}
+                className="rounded-lg border border-white/10 bg-black/35 px-3 py-2 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">{pl.name}</div>
+                  <div className="text-[10px] text-white/50">{pl.tracks.length} brani</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChange(pl.tracks.map((t) => ({ ...t, id: createTrackId() })));
+                      setShowSavedPlaylistsDrawer(false);
+                      flash(`Scaletta "${pl.name}" caricata!`);
+                    }}
+                    className="rounded-md bg-fuchsia-600 hover:bg-fuchsia-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    Carica
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deletePlaylistFromActiveAccount(pl.id)}
+                    className="p-1 rounded-md bg-white/8 hover:bg-rose-500/30 text-white/55 hover:text-rose-200 cursor-pointer"
+                    title="Elimina"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-200">

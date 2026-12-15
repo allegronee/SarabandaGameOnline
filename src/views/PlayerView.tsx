@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Crown,
   Flame,
   Home,
   Loader2,
   Lock,
+  LogIn,
   Radio,
+  RefreshCw,
   SkipForward,
+  Sparkles,
   Trophy,
   Wifi,
   WifiOff,
@@ -15,20 +19,28 @@ import {
 import type { Player, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import { PLAYER_AVATARS } from '../utils/room';
+import {
+  clearPlayerSession,
+  getOrCreatePersistentPlayerId,
+  loadPlayerSession,
+  savePlayerSession,
+  setPersistentPlayerId,
+} from '../utils/session';
+import {
+  computeLevelInfo,
+  getActiveAccount,
+  recordPlayer7x30Result,
+  recordPlayerRoundOutcome,
+  subscribeAccountChanges,
+  type UserProfile,
+} from '../utils/accounts';
+import { AuthModal } from '../components/AuthModal';
+import { ProfileModal } from '../components/ProfileModal';
 
 interface PlayerViewProps {
   initialRoomCode?: string;
+  autoResume?: boolean;
   onExitHome: () => void;
-}
-
-function getOrCreatePlayerId(): string {
-  const key = 'sarabanda_player_id';
-  let id = sessionStorage.getItem(key);
-  if (!id) {
-    id = `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    sessionStorage.setItem(key, id);
-  }
-  return id;
 }
 
 function vibrate(pattern: number | number[]) {
@@ -41,11 +53,34 @@ function vibrate(pattern: number | number[]) {
   }
 }
 
-export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps) {
-  const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
-  const [name, setName] = useState(() => sessionStorage.getItem('sarabanda_player_name') || '');
-  const [avatar, setAvatar] = useState(() => sessionStorage.getItem('sarabanda_player_avatar') || PLAYER_AVATARS[0]);
-  const [playerId] = useState(() => getOrCreatePlayerId());
+export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHome }: PlayerViewProps) {
+  const savedSession = useRef(loadPlayerSession());
+  const initialAccount = useRef(getActiveAccount());
+  const cleanInitialRoom = initialRoomCode.trim().toUpperCase();
+
+  const [account, setAccount] = useState<UserProfile | null>(() => initialAccount.current);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [xpToast, setXpToast] = useState<string | null>(null);
+
+  const [roomCode, setRoomCode] = useState(cleanInitialRoom || savedSession.current?.roomCode || '');
+  const [name, setName] = useState(
+    () =>
+      initialAccount.current?.displayName ||
+      savedSession.current?.name ||
+      sessionStorage.getItem('sarabanda_player_name') ||
+      ''
+  );
+  const [avatar, setAvatar] = useState(
+    () =>
+      initialAccount.current?.avatar ||
+      savedSession.current?.avatar ||
+      sessionStorage.getItem('sarabanda_player_avatar') ||
+      PLAYER_AVATARS[0]
+  );
+  const [playerId, setPlayerId] = useState(
+    () => initialAccount.current?.id || savedSession.current?.playerId || getOrCreatePersistentPlayerId()
+  );
 
   const [status, setStatus] = useState<ClientConnectionStatus>('idle');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -55,7 +90,77 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const clientRef = useRef<ClientPeerManager | null>(null);
+  const playerIdRef = useRef(playerId);
+  playerIdRef.current = playerId;
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const recordedOutcomeIdsRef = useRef<Set<string>>(new Set());
+  const recorded7x30KeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return subscribeAccountChanges(() => setAccount(getActiveAccount()));
+  }, []);
+
+  const flashXpToast = (msg: string) => {
+    setXpToast(msg);
+    window.setTimeout(() => setXpToast((cur) => (cur === msg ? null : cur)), 3500);
+  };
+
+  // Automatically record round progress & 7x30 results to the logged-in user profile
+  useEffect(() => {
+    if (!gameState || !account) return;
+    const pid = playerIdRef.current;
+    const myPlayer = gameState.players.find((p) => p.id === pid);
+    const myScore = myPlayer?.score ?? 0;
+
+    const outcome = gameState.lastOutcome;
+    if (
+      outcome &&
+      outcome.eventId &&
+      outcome.playerId === pid &&
+      (outcome.type === 'correct' || outcome.type === 'wrong' || outcome.type === 'timeout') &&
+      !recordedOutcomeIdsRef.current.has(outcome.eventId)
+    ) {
+      recordedOutcomeIdsRef.current.add(outcome.eventId);
+      const sorted = [...gameState.players].sort((a, b) => b.score - a.score);
+      const rank = sorted.findIndex((p) => p.id === pid) + 1;
+      const res = recordPlayerRoundOutcome({
+        roomCode: gameState.roomCode,
+        type: outcome.type,
+        pointsDelta: outcome.pointsDelta,
+        reactionMs: outcome.reactionMs,
+        currentScore: myScore,
+        rank: rank > 0 ? rank : undefined,
+        totalPlayers: gameState.players.length,
+      });
+      if (res && res.xpEarned > 0) {
+        flashXpToast(
+          res.isNewReactionRecord
+            ? `+${res.xpEarned} XP • ⚡ Nuovo record di reazione!`
+            : `+${res.xpEarned} XP salvati nel profilo`
+        );
+      }
+    }
+
+    if (
+      (gameState.phase === '7x30_won' || gameState.phase === '7x30_lost') &&
+      gameState.state7x30 &&
+      gameState.state7x30.finalistId === pid
+    ) {
+      const key = `${gameState.roomCode}_${gameState.phase}_${gameState.state7x30.guessedCount}_${myScore}`;
+      if (recorded7x30KeyRef.current !== key) {
+        recorded7x30KeyRef.current = key;
+        const res = recordPlayer7x30Result({
+          roomCode: gameState.roomCode,
+          won: gameState.phase === '7x30_won',
+          guessedCount: gameState.state7x30.guessedCount,
+          currentScore: myScore,
+        });
+        if (res && res.xpEarned > 0) {
+          flashXpToast(`+${res.xpEarned} XP Finale 7x30 salvati!`);
+        }
+      }
+    }
+  }, [gameState, account]);
 
   // Request Screen Wake Lock while connected so phone doesn't sleep mid-round
   useEffect(() => {
@@ -64,7 +169,8 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
     const nav = navigator as Navigator & {
       wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
     };
-    if (nav.wakeLock) {
+    const requestLock = () => {
+      if (cancelled || document.visibilityState !== 'visible' || !nav.wakeLock) return;
       nav.wakeLock
         .request('screen')
         .then((sentinel) => {
@@ -72,9 +178,12 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
           else wakeLockRef.current = sentinel;
         })
         .catch(() => {});
-    }
+    };
+    requestLock();
+    document.addEventListener('visibilitychange', requestLock);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', requestLock);
       wakeLockRef.current?.release().catch(() => {});
       wakeLockRef.current = null;
     };
@@ -87,36 +196,73 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
     return () => window.clearInterval(timer);
   }, [gameState?.answerDeadlineMs]);
 
-  useEffect(() => {
-    return () => {
-      clientRef.current?.disconnect();
-    };
-  }, []);
-
-  const handleJoin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanCode = roomCode.trim().toUpperCase();
-    const cleanName = name.trim();
+  const connectToRoom = (
+    targetRoom: string,
+    playerName: string,
+    playerAvatar: string,
+    targetPlayerId: string,
+    isAutoResume: boolean
+  ) => {
+    const cleanCode = targetRoom.trim().toUpperCase();
+    const cleanName = playerName.trim();
     if (!cleanCode || !cleanName) return;
 
     sessionStorage.setItem('sarabanda_player_name', cleanName);
-    sessionStorage.setItem('sarabanda_player_avatar', avatar);
+    sessionStorage.setItem('sarabanda_player_avatar', playerAvatar);
+    setPersistentPlayerId(targetPlayerId);
+    savePlayerSession({
+      roomCode: cleanCode,
+      playerId: targetPlayerId,
+      name: cleanName,
+      avatar: playerAvatar,
+      lastScore: me?.score ?? savedSession.current?.lastScore,
+    });
+
+    // Keep room code in URL hash so a browser refresh or tab restore reconnects automatically
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}#/?mode=play&room=${encodeURIComponent(cleanCode)}`
+    );
 
     clientRef.current?.disconnect();
     const client = new ClientPeerManager({
       onStatusChange: (st, msg) => {
         setStatus(st);
         setStatusMsg(msg ?? null);
+        if (st === 'kicked') {
+          clearPlayerSession();
+          savedSession.current = null;
+        }
       },
       onWelcomePlayer: (player, state) => {
+        playerIdRef.current = player.id;
+        setPlayerId(player.id);
+        setPersistentPlayerId(player.id);
         setMe(player);
         setGameState(state);
+        savePlayerSession({
+          roomCode: state.roomCode,
+          playerId: player.id,
+          name: player.name,
+          avatar: player.avatar,
+          lastScore: player.score,
+        });
         vibrate(50);
       },
       onStateUpdate: (state) => {
         setGameState(state);
-        const updatedMe = state.players.find((p) => p.id === playerId);
-        if (updatedMe) setMe(updatedMe);
+        const updatedMe = state.players.find((p) => p.id === playerIdRef.current);
+        if (updatedMe) {
+          setMe(updatedMe);
+          savePlayerSession({
+            roomCode: state.roomCode,
+            playerId: updatedMe.id,
+            name: updatedMe.name,
+            avatar: updatedMe.avatar,
+            lastScore: updatedMe.score,
+          });
+        }
       },
       onBuzzAck: (accepted) => {
         if (accepted) {
@@ -129,25 +275,97 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
     });
 
     clientRef.current = client;
-    client.connectAsPlayer(cleanCode, playerId, cleanName, avatar);
+    client.connectAsPlayer(cleanCode, targetPlayerId, cleanName, playerAvatar, { isAutoResume });
+  };
+
+  // Auto-reconnect seamlessly on page reload, QR re-scan of same room, or "Riprendi" from Home
+  useEffect(() => {
+    const saved = savedSession.current;
+    if (
+      autoResume &&
+      saved &&
+      saved.roomCode &&
+      saved.name &&
+      (!cleanInitialRoom || cleanInitialRoom === saved.roomCode)
+    ) {
+      connectToRoom(saved.roomCode, saved.name, saved.avatar, saved.playerId, true);
+    }
+    return () => {
+      clientRef.current?.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleJoin = (e: React.FormEvent) => {
+    e.preventDefault();
+    connectToRoom(roomCode, name, avatar, playerIdRef.current, false);
+  };
+
+  const handleCancelReconnect = () => {
+    clientRef.current?.disconnect();
+    setStatus('idle');
+    setStatusMsg(null);
+    setGameState(null);
   };
 
   const handleBuzzPress = () => {
     if (!gameState || gameState.phase !== 'playing') return;
-    if (gameState.lockedPlayerIds.includes(playerId)) return;
+    if (gameState.lockedPlayerIds.includes(playerIdRef.current)) return;
     vibrate(35);
-    clientRef.current?.sendBuzz(playerId);
+    clientRef.current?.sendBuzz(playerIdRef.current);
   };
 
   const handleQuizChoice = (choiceId: string) => {
     vibrate(30);
-    clientRef.current?.sendQuizAnswer(playerId, choiceId);
+    clientRef.current?.sendQuizAnswer(playerIdRef.current, choiceId);
   };
 
   const handlePass7x30 = () => {
     vibrate(25);
-    clientRef.current?.send7x30Pass(playerId);
+    clientRef.current?.send7x30Pass(playerIdRef.current);
   };
+
+  // === AUTO-RECONNECTING SCREEN (before first state arrives) ===
+  if (status === 'reconnecting' && !gameState) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-4">
+        <div className="stage-card rounded-3xl p-6 max-w-sm w-full space-y-5 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center mx-auto">
+            <Loader2 className="w-8 h-8 text-amber-300 animate-spin" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-display text-2xl font-extrabold text-white">Riconnessione in corso</div>
+            <p className="text-xs text-white/70">
+              {statusMsg || `Tentativo di rientro nella stanza ${roomCode}...`}
+            </p>
+            <div className="inline-flex items-center gap-2 rounded-xl bg-white/8 border border-white/10 px-3 py-1.5 text-xs font-bold text-cyan-200 mt-2">
+              <span>{avatar}</span>
+              <span>{name}</span>
+              <span className="text-white/40">•</span>
+              <span className="font-display tracking-widest">{roomCode}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => clientRef.current?.reconnectNow()}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-500 to-fuchsia-600 hover:brightness-110 py-3.5 text-sm font-extrabold cursor-pointer transition"
+            >
+              <RefreshCw className="w-4 h-4" /> Riconnetti ora
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelReconnect}
+              className="w-full rounded-2xl bg-white/10 hover:bg-white/15 py-3 text-xs font-bold text-white/80 cursor-pointer transition"
+            >
+              Modifica codice stanza / nome
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // === JOIN FORM SCREEN ===
   if (status === 'idle' || status === 'error' || status === 'kicked' || !gameState) {
@@ -171,6 +389,48 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
               BUZZER SARABANDA
             </div>
             <p className="text-xs text-white/65 mt-1">Usa lo smartphone per prenotarti in diretta</p>
+          </div>
+
+          {/* Account Status Pill on Join Form */}
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2">
+            {account ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                >
+                  <span className="text-lg">{account.avatar}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-white truncate flex items-center gap-1">
+                      {account.displayName}
+                      <span className="text-[10px] text-amber-300">
+                        Lv.{computeLevelInfo(account.stats.xp).level}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-emerald-300">Progressi salvati automaticamente</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 shrink-0 cursor-pointer"
+                >
+                  Profilo
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="text-[11px] text-white/60">Salva punti, XP e record ms</span>
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-1 text-[11px] font-extrabold text-cyan-200 cursor-pointer shrink-0"
+                >
+                  <LogIn className="w-3 h-3" /> Accedi
+                </button>
+              </>
+            )}
           </div>
 
           <form onSubmit={handleJoin} className="space-y-4">
@@ -253,19 +513,49 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
             </button>
           </form>
         </div>
+
+        {showAuthModal && (
+          <AuthModal
+            onClose={() => setShowAuthModal(false)}
+            onAuthenticated={(profile) => {
+              setAccount(profile);
+              setName(profile.displayName);
+              setAvatar(profile.avatar);
+              setPlayerId(profile.id);
+              playerIdRef.current = profile.id;
+              setShowAuthModal(false);
+            }}
+          />
+        )}
+
+        {showProfileModal && account && (
+          <ProfileModal
+            profile={account}
+            onClose={() => setShowProfileModal(false)}
+            onProfileChange={(next) => {
+              setAccount(next);
+              if (next) {
+                setName(next.displayName);
+                setAvatar(next.avatar);
+              }
+            }}
+          />
+        )}
       </div>
     );
   }
 
   // === CONNECTED GAME SCREEN ===
-  const isBuzzedByMe = gameState.phase === 'buzzed' && gameState.buzzedPlayerId === playerId;
+  const activePlayerId = playerId;
+  const isBuzzedByMe = gameState.phase === 'buzzed' && gameState.buzzedPlayerId === activePlayerId;
   const isBuzzedByOther = gameState.phase === 'buzzed' && !!gameState.buzzedPlayerId && !isBuzzedByMe;
   const buzzedOtherName = gameState.players.find((p) => p.id === gameState.buzzedPlayerId)?.name || 'Un concorrente';
-  const isLocked = gameState.lockedPlayerIds.includes(playerId);
-  const canBuzz = gameState.phase === 'playing' && !isLocked;
+  const isLocked = gameState.lockedPlayerIds.includes(activePlayerId);
+  const canBuzz = status === 'connected' && gameState.phase === 'playing' && !isLocked;
 
   const is7x30 = gameState.phase.startsWith('7x30_');
-  const isFinalist = is7x30 && (!gameState.state7x30?.finalistId || gameState.state7x30.finalistId === playerId);
+  const isFinalist =
+    is7x30 && (!gameState.state7x30?.finalistId || gameState.state7x30.finalistId === activePlayerId);
   const autoAnswerLeftSec =
     gameState.answerDeadlineMs ? Math.max(0, (gameState.answerDeadlineMs - nowMs) / 1000) : null;
 
@@ -292,12 +582,23 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
                 <WifiOff className="w-3 h-3 text-amber-400 animate-pulse" />
               )}
               <span>Stanza {gameState.roomCode}</span>
-              {rttMs !== null && <span>• {rttMs}ms</span>}
+              {rttMs !== null && status === 'connected' && <span>• {rttMs}ms</span>}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          {account && (
+            <button
+              type="button"
+              onClick={() => setShowProfileModal(true)}
+              className="rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/35 px-2.5 py-1.5 flex items-center gap-1 text-[11px] font-extrabold text-fuchsia-200 cursor-pointer"
+              title="Apri il tuo profilo"
+            >
+              <Crown className="w-3 h-3 text-amber-300" />
+              Lv.{computeLevelInfo(account.stats.xp).level}
+            </button>
+          )}
           <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3 py-1.5 flex items-center gap-1.5">
             <Trophy className="w-3.5 h-3.5 text-amber-400" />
             <span className="font-display font-bold text-amber-300 tabular-nums">{me?.score ?? 0}</span>
@@ -309,7 +610,7 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
               onExitHome();
             }}
             className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
-            title="Esci"
+            title="Esci (potrai riconnetterti dalla Home)"
           >
             <Home className="w-4 h-4" />
           </button>
@@ -319,8 +620,24 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
       {/* Main Mobile Interactive Area */}
       <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 gap-5 max-w-md w-full mx-auto">
         {status === 'reconnecting' && (
-          <div className="w-full rounded-xl bg-amber-500/20 border border-amber-400/40 px-4 py-2 text-center text-xs font-bold text-amber-200 flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Riconnessione in corso...
+          <div className="w-full rounded-2xl bg-amber-500/20 border border-amber-400/50 px-4 py-3 text-xs font-bold text-amber-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-amber-300" />
+              <span className="truncate">{statusMsg || 'Riconnessione in corso...'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => clientRef.current?.reconnectNow()}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-400 text-slate-950 px-2.5 py-1 text-[11px] font-extrabold cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3 h-3" /> Riconnetti ora
+            </button>
+          </div>
+        )}
+
+        {xpToast && (
+          <div className="w-full rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/50 px-3.5 py-2 text-center text-xs font-extrabold text-fuchsia-100 flex items-center justify-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-amber-300" /> {xpToast}
           </div>
         )}
 
@@ -562,6 +879,14 @@ export function PlayerView({ initialRoomCode = '', onExitHome }: PlayerViewProps
           </>
         )}
       </main>
+
+      {showProfileModal && account && (
+        <ProfileModal
+          profile={account}
+          onClose={() => setShowProfileModal(false)}
+          onProfileChange={(next) => setAccount(next)}
+        />
+      )}
     </div>
   );
 }

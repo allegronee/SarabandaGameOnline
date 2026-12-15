@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import {
   CheckCircle2,
+  Crown,
   Eye,
   EyeOff,
   Flame,
   Home,
   ListMusic,
   Loader2,
+  LogIn,
   Mic,
   Pause,
   Play,
   QrCode,
+  RefreshCw,
   RotateCcw,
   SkipBack,
   SkipForward,
@@ -50,13 +53,24 @@ import {
   savePlaylistToStorage,
 } from '../utils/playlist';
 import { buildJoinUrl, generatePin, generateRoomCode, PLAYER_AVATARS, PLAYER_COLORS } from '../utils/room';
+import { clearHostSession, loadHostSession, saveHostSession } from '../utils/session';
+import {
+  computeLevelInfo,
+  getActiveAccount,
+  recordHostSessionActivity,
+  subscribeAccountChanges,
+  type UserProfile,
+} from '../utils/accounts';
+import { AuthModal } from '../components/AuthModal';
 import { Equalizer } from '../components/Equalizer';
 import { PlaylistEditor } from '../components/PlaylistEditor';
+import { ProfileModal } from '../components/ProfileModal';
 import { QRBadge } from '../components/QRBadge';
 import { Scoreboard } from '../components/Scoreboard';
 import { Stage7x30 } from '../components/Stage7x30';
 
 interface HostViewProps {
+  resumeSavedSession?: boolean;
   onExitHome: () => void;
 }
 
@@ -65,9 +79,14 @@ const POINTS_CORRECT = 100;
 const POINTS_7X30_WIN = 500;
 const POINTS_7X30_PER_SONG = 50;
 
-export function HostView({ onExitHome }: HostViewProps) {
-  const [roomCode, setRoomCode] = useState(() => generateRoomCode());
-  const [directorPin] = useState(() => generatePin());
+export function HostView({ resumeSavedSession = false, onExitHome }: HostViewProps) {
+  const restoredSessionRef = useRef(resumeSavedSession ? loadHostSession() : null);
+  const restored = restoredSessionRef.current;
+
+  const [roomCode, setRoomCode] = useState(() => restored?.roomCode || generateRoomCode());
+  const [directorPin, setDirectorPin] = useState(() => restored?.directorPin || generatePin());
+  const [isResumingRoom, setIsResumingRoom] = useState(() => Boolean(restored));
+  const [showRestoredBanner, setShowRestoredBanner] = useState(() => Boolean(restored));
   const [peerStatus, setPeerStatus] = useState<HostPeerStatus>('connecting');
   const [peerError, setPeerError] = useState<string | null>(null);
   const [directorCount, setDirectorCount] = useState(0);
@@ -76,21 +95,21 @@ export function HostView({ onExitHome }: HostViewProps) {
     const saved = loadPlaylistFromStorage();
     return saved.length > 0 ? saved : getDemoPlaylist();
   });
-  const [trackIndex, setTrackIndex] = useState(0);
-  const [players, setPlayers] = useState<Player[]>([]);
-  const [controlMode, setControlMode] = useState<ControlMode>('host');
-  const [phase, setPhase] = useState<GamePhase>('lobby');
+  const [trackIndex, setTrackIndex] = useState(() => restored?.trackIndex ?? 0);
+  const [players, setPlayers] = useState<Player[]>(() => restored?.players ?? []);
+  const [controlMode, setControlMode] = useState<ControlMode>(() => restored?.controlMode ?? 'host');
+  const [phase, setPhase] = useState<GamePhase>(() => restored?.phase ?? 'lobby');
   const [buzzedPlayerId, setBuzzedPlayerId] = useState<string | null>(null);
   const [buzzedReactionMs, setBuzzedReactionMs] = useState<number | null>(null);
   const [buzzTimings, setBuzzTimings] = useState<BuzzTimingEntry[]>([]);
-  const [lockedPlayerIds, setLockedPlayerIds] = useState<string[]>([]);
+  const [lockedPlayerIds, setLockedPlayerIds] = useState<string[]>(() => restored?.lockedPlayerIds ?? []);
   const [answerDeadlineMs, setAnswerDeadlineMs] = useState<number | null>(null);
   const [quizChoices, setQuizChoices] = useState<QuizChoice[] | null>(null);
   const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
 
   // Stage preferences
-  const [showTitlesOnHost, setShowTitlesOnHost] = useState(false); // Anti-spoiler default!
-  const [showVideoOnReveal, setShowVideoOnReveal] = useState(true);
+  const [showTitlesOnHost, setShowTitlesOnHost] = useState(() => restored?.showTitlesOnHost ?? false); // Anti-spoiler default!
+  const [showVideoOnReveal, setShowVideoOnReveal] = useState(() => restored?.showVideoOnReveal ?? true);
   const [volume, setVolume] = useState(85);
   const [sfxMuted, setSfxMuted] = useState(false);
 
@@ -98,13 +117,20 @@ export function HostView({ onExitHome }: HostViewProps) {
   const [qrModal, setQrModal] = useState<'none' | 'players' | 'director'>('none');
   const [showPlaylistDrawer, setShowPlaylistDrawer] = useState(false);
   const [show7x30Modal, setShow7x30Modal] = useState(false);
+  const [account, setAccount] = useState<UserProfile | null>(() => getActiveAccount());
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+
+  useEffect(() => {
+    return subscribeAccountChanges(() => setAccount(getActiveAccount()));
+  }, []);
 
   // 7x30 State
-  const [finalistId, setFinalistId] = useState<string | null>(null);
-  const [finalistName, setFinalistName] = useState<string>('Finalista');
-  const [slots7x30, setSlots7x30] = useState<Slot7x30[]>([]);
-  const [currentSlot7x30, setCurrentSlot7x30] = useState(0);
-  const [time7x30Ms, setTime7x30Ms] = useState(30000);
+  const [finalistId, setFinalistId] = useState<string | null>(() => restored?.finalistId ?? null);
+  const [finalistName, setFinalistName] = useState<string>(() => restored?.finalistName ?? 'Finalista');
+  const [slots7x30, setSlots7x30] = useState<Slot7x30[]>(() => restored?.slots7x30 ?? []);
+  const [currentSlot7x30, setCurrentSlot7x30] = useState(() => restored?.currentSlot7x30 ?? 0);
+  const [time7x30Ms, setTime7x30Ms] = useState(() => restored?.time7x30Ms ?? 30000);
 
   // Audio Engine
   const engineRef = useRef<AudioEngine | null>(null);
@@ -128,6 +154,53 @@ export function HostView({ onExitHome }: HostViewProps) {
   useEffect(() => {
     savePlaylistToStorage(tracks);
   }, [tracks]);
+
+  // Persist active Host room & scores so accidental page refresh/close can resume seamlessly
+  useEffect(() => {
+    saveHostSession({
+      roomCode,
+      directorPin,
+      players,
+      trackIndex,
+      controlMode,
+      phase,
+      lockedPlayerIds,
+      finalistId,
+      finalistName,
+      slots7x30,
+      currentSlot7x30,
+      time7x30Ms,
+      showTitlesOnHost,
+      showVideoOnReveal,
+    });
+  }, [
+    roomCode,
+    directorPin,
+    players,
+    trackIndex,
+    controlMode,
+    phase,
+    lockedPlayerIds,
+    finalistId,
+    finalistName,
+    slots7x30,
+    currentSlot7x30,
+    time7x30Ms,
+    showTitlesOnHost,
+    showVideoOnReveal,
+  ]);
+
+  // Warn before accidental tab close while a match is underway
+  useEffect(() => {
+    const hasActiveMatch = players.length > 0 || phase !== 'lobby';
+    if (!hasActiveMatch) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [players.length, phase]);
 
   // Clamp trackIndex when tracks list shrinks
   useEffect(() => {
@@ -417,14 +490,22 @@ export function HostView({ onExitHome }: HostViewProps) {
       );
       const timeSuffix = reactMs !== null ? ` • ${reactMs.toLocaleString('it-IT')} ms` : '';
       setLastOutcome({
+        eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'correct',
+        playerId: winner.id,
         playerName: winner.name,
         pointsDelta: POINTS_CORRECT,
         reactionMs: reactMs ?? undefined,
         message: `${winner.name} INDOVINA! +${POINTS_CORRECT} pt${timeSuffix}`,
       });
+      const topScore = Math.max(winner.score + POINTS_CORRECT, ...plist.map((p) => p.score));
+      recordHostSessionActivity({ roomCode: liveRef.current.publicState.roomCode, totalPlayers: plist.length, topScore });
     } else {
-      setLastOutcome({ type: 'correct', message: 'Risposta esatta!' });
+      setLastOutcome({
+        eventId: `ev_${Date.now().toString(36)}`,
+        type: 'correct',
+        message: 'Risposta esatta!',
+      });
     }
     setBuzzedPlayerId(null);
     setQuizChoices(null);
@@ -442,7 +523,9 @@ export function HostView({ onExitHome }: HostViewProps) {
       if (culprit) {
         setLockedPlayerIds((prev) => (prev.includes(culprit.id) ? prev : [...prev, culprit.id]));
         setLastOutcome({
+          eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           type: isTimeout ? 'timeout' : 'wrong',
+          playerId: culprit.id,
           playerName: culprit.name,
           message: isTimeout
             ? `${culprit.name}: tempo scaduto! La musica riparte!`
@@ -878,55 +961,66 @@ export function HostView({ onExitHome }: HostViewProps) {
 
   // Initialize HostPeerManager
   useEffect(() => {
-    const manager = new HostPeerManager(roomCode, directorPin, {
-      onStatusChange: (status, err) => {
-        setPeerStatus(status);
-        setPeerError(err ?? null);
+    const manager = new HostPeerManager(
+      roomCode,
+      directorPin,
+      {
+        onStatusChange: (status, err) => {
+          setPeerStatus(status);
+          setPeerError(err ?? null);
+        },
+        onPlayerJoin: (playerId, name, avatar) => {
+          const currentPlayers = liveRef.current.players;
+          const normalizedName = name.trim().toLowerCase();
+          // Match by persistent playerId first, or reclaim a currently disconnected player's seat by exact name
+          const existing =
+            currentPlayers.find((p) => p.id === playerId) ??
+            currentPlayers.find((p) => !p.connected && p.name.trim().toLowerCase() === normalizedName);
+          let joinedPlayer: Player;
+          if (existing) {
+            joinedPlayer = { ...existing, name, avatar: avatar || existing.avatar, connected: true };
+            setPlayers((prev) => prev.map((p) => (p.id === existing.id ? joinedPlayer : p)));
+          } else {
+            const idx = currentPlayers.length;
+            joinedPlayer = {
+              id: playerId,
+              name,
+              avatar: avatar || PLAYER_AVATARS[idx % PLAYER_AVATARS.length],
+              color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+              score: 0,
+              connected: true,
+            };
+            sfx.playJoin();
+            setPlayers((prev) => {
+              if (prev.some((p) => p.id === playerId)) {
+                return prev.map((p) =>
+                  p.id === playerId ? { ...p, name, avatar: joinedPlayer.avatar, connected: true } : p
+                );
+              }
+              return [...prev, joinedPlayer];
+            });
+          }
+          return joinedPlayer;
+        },
+        onPlayerDisconnect: (playerId) => {
+          setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, connected: false } : p)));
+        },
+        onPlayerPing: (playerId, pingMs) => {
+          setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, pingMs } : p)));
+        },
+        onBuzz: (playerId) => handleBuzz(playerId),
+        onQuizAnswer: (playerId, choiceId) => handleQuizAnswer(playerId, choiceId),
+        onQuiz7x30Pass: (playerId) => {
+          const { finalistId: fid } = liveRef.current;
+          if (!fid || fid === playerId) handle7x30Pass();
+        },
+        onDirectorAction: (action) => handleDirectorAction(action),
+        onDirectorCountChange: (count) => setDirectorCount(count),
+        getPublicState: () => liveRef.current.publicState,
+        getDirectorSecret: () => liveRef.current.directorSecret,
       },
-      onPlayerJoin: (playerId, name, avatar) => {
-        const currentPlayers = liveRef.current.players;
-        const existing = currentPlayers.find((p) => p.id === playerId);
-        let joinedPlayer: Player;
-        if (existing) {
-          joinedPlayer = { ...existing, name, avatar: avatar || existing.avatar, connected: true };
-          setPlayers((prev) => prev.map((p) => (p.id === playerId ? joinedPlayer : p)));
-        } else {
-          const idx = currentPlayers.length;
-          joinedPlayer = {
-            id: playerId,
-            name,
-            avatar: avatar || PLAYER_AVATARS[idx % PLAYER_AVATARS.length],
-            color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
-            score: 0,
-            connected: true,
-          };
-          sfx.playJoin();
-          setPlayers((prev) => {
-            if (prev.some((p) => p.id === playerId)) {
-              return prev.map((p) => (p.id === playerId ? { ...p, name, avatar: joinedPlayer.avatar, connected: true } : p));
-            }
-            return [...prev, joinedPlayer];
-          });
-        }
-        return joinedPlayer;
-      },
-      onPlayerDisconnect: (playerId) => {
-        setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, connected: false } : p)));
-      },
-      onPlayerPing: (playerId, pingMs) => {
-        setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, pingMs } : p)));
-      },
-      onBuzz: (playerId) => handleBuzz(playerId),
-      onQuizAnswer: (playerId, choiceId) => handleQuizAnswer(playerId, choiceId),
-      onQuiz7x30Pass: (playerId) => {
-        const { finalistId: fid } = liveRef.current;
-        if (!fid || fid === playerId) handle7x30Pass();
-      },
-      onDirectorAction: (action) => handleDirectorAction(action),
-      onDirectorCountChange: (count) => setDirectorCount(count),
-      getPublicState: () => liveRef.current.publicState,
-      getDirectorSecret: () => liveRef.current.directorSecret,
-    });
+      { isResuming: isResumingRoom }
+    );
 
     peerRef.current = manager;
     manager.start();
@@ -935,7 +1029,7 @@ export function HostView({ onExitHome }: HostViewProps) {
       manager.destroy();
       peerRef.current = null;
     };
-  }, [roomCode, directorPin, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction]);
+  }, [roomCode, directorPin, isResumingRoom, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction]);
 
   // Keyboard shortcuts for fast TV hosting
   useEffect(() => {
@@ -1037,13 +1131,27 @@ export function HostView({ onExitHome }: HostViewProps) {
                   {peerStatus === 'open'
                     ? 'Stanza attiva'
                     : peerStatus === 'connecting'
-                    ? 'Apertura stanza...'
+                    ? peerError || 'Apertura stanza...'
                     : peerError || 'Errore rete'}
                 </span>
+                {(peerStatus === 'disconnected' || peerStatus === 'error') && (
+                  <button
+                    type="button"
+                    onClick={() => peerRef.current?.reconnectNow()}
+                    className="inline-flex items-center gap-1 underline text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" /> Riconnetti
+                  </button>
+                )}
                 {peerStatus === 'error' && (
                   <button
                     type="button"
-                    onClick={() => setRoomCode(generateRoomCode())}
+                    onClick={() => {
+                      clearHostSession();
+                      setIsResumingRoom(false);
+                      setDirectorPin(generatePin());
+                      setRoomCode(generateRoomCode());
+                    }}
                     className="underline text-amber-300 cursor-pointer"
                   >
                     Nuovo codice
@@ -1143,12 +1251,57 @@ export function HostView({ onExitHome }: HostViewProps) {
                 <span className="hidden sm:inline">Scaletta</span> ({tracks.length})
               </button>
             )}
+
+            {account ? (
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-2.5 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition"
+                title={`Profilo di ${account.displayName}`}
+              >
+                <span>{account.avatar}</span>
+                <span className="hidden md:inline max-w-[90px] truncate">{account.displayName}</span>
+                <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
+                  <Crown className="w-3 h-3" />
+                  {computeLevelInfo(account.stats.xp).level}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 px-3 py-1.5 text-xs font-bold text-white/85 cursor-pointer transition"
+                title="Accedi o registrati per salvare scalette e progressi"
+              >
+                <LogIn className="w-3.5 h-3.5 text-cyan-300" />
+                <span className="hidden sm:inline">Accedi</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Layout */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {showRestoredBanner && (
+          <div className="lg:col-span-12 rounded-2xl border border-emerald-400/45 bg-emerald-500/15 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-emerald-100">
+            <div className="flex items-center gap-2.5">
+              <RefreshCw className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>
+                <strong>Stanza {roomCode} ripristinata!</strong> Classifica, PIN Regia ({directorPin}) e posizione
+                scaletta sono stati recuperati: gli smartphone si riconnetteranno in automatico.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRestoredBanner(false)}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer shrink-0"
+              title="Chiudi avviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Left / Center Stage Column */}
         <div className="lg:col-span-8 xl:col-span-9 space-y-5">
           {/* Persistent YouTube Player Container — NEVER unmounts across Lobby / Classic / 7x30! */}
@@ -1580,6 +1733,8 @@ export function HostView({ onExitHome }: HostViewProps) {
                   currentTrackIndex={trackIndex}
                   onChange={setTracks}
                   onSelectTrack={(i) => setTrackIndex(i)}
+                  account={account}
+                  onRequestLogin={() => setShowAuthModal(true)}
                 />
               </div>
             </div>
@@ -1608,6 +1763,8 @@ export function HostView({ onExitHome }: HostViewProps) {
                   loadClassicTrack(i, false);
                   setShowPlaylistDrawer(false);
                 }}
+                account={account}
+                onRequestLogin={() => setShowAuthModal(true)}
               />
             </div>
           )}
@@ -1766,6 +1923,28 @@ export function HostView({ onExitHome }: HostViewProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {showAuthModal && (
+        <AuthModal
+          onClose={() => setShowAuthModal(false)}
+          onAuthenticated={(profile) => {
+            setAccount(profile);
+            setShowAuthModal(false);
+          }}
+        />
+      )}
+
+      {showProfileModal && account && (
+        <ProfileModal
+          profile={account}
+          onClose={() => setShowProfileModal(false)}
+          onProfileChange={(next) => setAccount(next)}
+          onLoadPlaylist={(loadedTracks) => {
+            setTracks(loadedTracks);
+            setTrackIndex(0);
+          }}
+        />
       )}
     </div>
   );

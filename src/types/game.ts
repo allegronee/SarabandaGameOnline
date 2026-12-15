@@ -85,7 +85,9 @@ export interface PublicGameState {
   lockedPlayerIds: string[];
   answerDeadlineMs: number | null;
   lastOutcome: {
+    eventId?: string;
     type: 'correct' | 'wrong' | 'timeout' | 'reveal';
+    playerId?: string;
     playerName?: string;
     pointsDelta?: number;
     reactionMs?: number;

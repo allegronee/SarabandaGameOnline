@@ -10,6 +10,7 @@ import {
   Mic,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   SkipBack,
   SkipForward,
@@ -24,16 +25,33 @@ import type { DirectorSecretState, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import type { DirectorAction } from '../net/protocol';
 import { Scoreboard } from '../components/Scoreboard';
+import { clearDirectorSession, loadDirectorSession, saveDirectorSession } from '../utils/session';
 
 interface DirectorViewProps {
   initialRoomCode?: string;
   initialPin?: string;
+  autoResume?: boolean;
   onExitHome: () => void;
 }
 
-export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome }: DirectorViewProps) {
-  const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
-  const [pin, setPin] = useState(initialPin);
+export function DirectorView({
+  initialRoomCode = '',
+  initialPin = '',
+  autoResume = false,
+  onExitHome,
+}: DirectorViewProps) {
+  const savedSession = useRef(loadDirectorSession());
+  const cleanInitialRoom = initialRoomCode.trim().toUpperCase();
+  const cleanInitialPin = initialPin.trim();
+
+  const [roomCode, setRoomCode] = useState(cleanInitialRoom || savedSession.current?.roomCode || '');
+  const [pin, setPin] = useState(() => {
+    if (cleanInitialPin) return cleanInitialPin;
+    if (savedSession.current && (!cleanInitialRoom || cleanInitialRoom === savedSession.current.roomCode)) {
+      return savedSession.current.pin;
+    }
+    return '';
+  });
   const [status, setStatus] = useState<ClientConnectionStatus>('idle');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [gameState, setGameState] = useState<PublicGameState | null>(null);
@@ -41,11 +59,19 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
   const [tab, setTab] = useState<'controls' | 'tracks' | 'players'>('controls');
 
   const clientRef = useRef<ClientPeerManager | null>(null);
+  const activePinRef = useRef(pin);
 
-  const connect = (code: string, pinVal: string) => {
+  const connect = (code: string, pinVal: string, isAutoResume = false) => {
     const cleanCode = code.trim().toUpperCase();
     const cleanPin = pinVal.trim();
     if (!cleanCode || !cleanPin) return;
+
+    activePinRef.current = cleanPin;
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}#/?mode=director&room=${encodeURIComponent(cleanCode)}`
+    );
 
     clientRef.current?.disconnect();
     const client = new ClientPeerManager({
@@ -53,9 +79,14 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
         setStatus(st);
         setStatusMsg(msg ?? null);
       },
+      onAuthError: () => {
+        clearDirectorSession();
+        savedSession.current = null;
+      },
       onWelcomeDirector: (st, sec) => {
         setGameState(st);
         setSecret(sec);
+        saveDirectorSession({ roomCode: st.roomCode, pin: activePinRef.current });
       },
       onDirectorUpdate: (st, sec) => {
         setGameState(st);
@@ -63,13 +94,22 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
       },
     });
     clientRef.current = client;
-    client.connectAsDirector(cleanCode, cleanPin);
+    client.connectAsDirector(cleanCode, cleanPin, { isAutoResume });
   };
 
-  // Auto-connect if both room and PIN came from the QR Code!
+  // Auto-connect from QR code OR when auto-resuming a saved Director session
   useEffect(() => {
-    if (initialRoomCode && initialPin) {
-      connect(initialRoomCode, initialPin);
+    const saved = savedSession.current;
+    if (cleanInitialRoom && cleanInitialPin) {
+      connect(cleanInitialRoom, cleanInitialPin, false);
+    } else if (
+      autoResume &&
+      saved &&
+      saved.roomCode &&
+      saved.pin &&
+      (!cleanInitialRoom || cleanInitialRoom === saved.roomCode)
+    ) {
+      connect(saved.roomCode, saved.pin, true);
     }
     return () => {
       clientRef.current?.disconnect();
@@ -85,6 +125,45 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
     }
     clientRef.current?.sendDirectorAction(action);
   };
+
+  // Auto-reconnecting screen before state arrives
+  if (status === 'reconnecting' && (!gameState || !secret)) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-4">
+        <div className="stage-card rounded-3xl p-6 max-w-sm w-full space-y-5 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center mx-auto">
+            <Loader2 className="w-8 h-8 text-amber-300 animate-spin" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-display text-2xl font-extrabold text-white">Riconnessione Regia</div>
+            <p className="text-xs text-white/70">
+              {statusMsg || `Tentativo di connessione alla stanza ${roomCode}...`}
+            </p>
+          </div>
+          <div className="flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => clientRef.current?.reconnectNow()}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-fuchsia-600 hover:brightness-110 py-3.5 text-sm font-extrabold cursor-pointer transition"
+            >
+              <RefreshCw className="w-4 h-4" /> Riconnetti ora
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clientRef.current?.disconnect();
+                setStatus('idle');
+                setStatusMsg(null);
+              }}
+              className="w-full rounded-2xl bg-white/10 hover:bg-white/15 py-3 text-xs font-bold text-white/80 cursor-pointer transition"
+            >
+              Inserisci altro codice / PIN
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (status === 'idle' || status === 'error' || !gameState || !secret) {
     return (
@@ -114,7 +193,7 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              connect(roomCode, pin);
+              connect(roomCode, pin, false);
             }}
             className="space-y-4"
           >
@@ -201,7 +280,7 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
               {status === 'connected' ? (
                 <Wifi className="w-3 h-3 text-emerald-400" />
               ) : (
-                <WifiOff className="w-3 h-3 text-rose-400" />
+                <WifiOff className="w-3 h-3 text-amber-400 animate-pulse" />
               )}
               <span>{gameState.players.filter((p) => p.connected).length} giocatori online</span>
             </div>
@@ -215,10 +294,27 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
             onExitHome();
           }}
           className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+          title="Esci (potrai riconnetterti dalla Home)"
         >
           <Home className="w-4 h-4" />
         </button>
       </header>
+
+      {status === 'reconnecting' && (
+        <div className="mx-3 mt-3 rounded-2xl bg-amber-500/20 border border-amber-400/50 px-3.5 py-2.5 text-xs font-bold text-amber-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Loader2 className="w-4 h-4 animate-spin shrink-0 text-amber-300" />
+            <span className="truncate">{statusMsg || 'Riconnessione alla TV...'}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => clientRef.current?.reconnectNow()}
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-400 text-slate-950 px-2.5 py-1 text-[11px] font-extrabold cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3 h-3" /> Riconnetti ora
+          </button>
+        </div>
+      )}
 
       {/* Bottom/Top Tab Switcher */}
       <div className="grid grid-cols-3 gap-1.5 p-3 pb-0">
@@ -249,7 +345,11 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
             {/* SECRET SOLUTION CARD */}
             <div className="rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-500/20 to-fuchsia-950/40 p-4 space-y-1">
               <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
-                <span>{is7x30 ? 'SOLUZIONE 7x30 IN ONDA' : `BRANO ${gameState.trackIndex + 1} / ${gameState.totalTracks} (SEGRETO)`}</span>
+                <span>
+                  {is7x30
+                    ? 'SOLUZIONE 7x30 IN ONDA'
+                    : `BRANO ${gameState.trackIndex + 1} / ${gameState.totalTracks} (SEGRETO)`}
+                </span>
                 {secret.isAudioBuffering && <span className="text-cyan-300">Buffering...</span>}
               </div>
 

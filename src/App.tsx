@@ -3,14 +3,15 @@ import { HomeView } from './views/HomeView';
 import { HostView } from './views/HostView';
 import { PlayerView } from './views/PlayerView';
 import { DirectorView } from './views/DirectorView';
+import { clearHostSession } from './utils/session';
 
 type AppRoute =
   | { view: 'home' }
-  | { view: 'host' }
-  | { view: 'play'; room?: string }
-  | { view: 'director'; room?: string; pin?: string };
+  | { view: 'host'; resumeSession?: boolean }
+  | { view: 'play'; room?: string; autoResume?: boolean }
+  | { view: 'director'; room?: string; pin?: string; autoResume?: boolean };
 
-function parseRouteFromLocation(): AppRoute {
+function parseRouteFromLocation(isInitialLoad: boolean): AppRoute {
   const hash = window.location.hash || '';
   const queryPart = hash.includes('?')
     ? hash.slice(hash.indexOf('?') + 1)
@@ -21,17 +22,17 @@ function parseRouteFromLocation(): AppRoute {
   const room = params.get('room') || undefined;
   const pin = params.get('pin') || undefined;
 
-  if (mode === 'host') return { view: 'host' };
-  if (mode === 'play') return { view: 'play', room };
-  if (mode === 'director') return { view: 'director', room, pin };
+  if (mode === 'host') return { view: 'host', resumeSession: isInitialLoad };
+  if (mode === 'play') return { view: 'play', room, autoResume: isInitialLoad };
+  if (mode === 'director') return { view: 'director', room, pin, autoResume: isInitialLoad };
   return { view: 'home' };
 }
 
 export function App() {
-  const [route, setRoute] = useState<AppRoute>(() => parseRouteFromLocation());
+  const [route, setRoute] = useState<AppRoute>(() => parseRouteFromLocation(true));
 
   useEffect(() => {
-    const onHashChange = () => setRoute(parseRouteFromLocation());
+    const onHashChange = () => setRoute(parseRouteFromLocation(true));
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
@@ -54,11 +55,22 @@ export function App() {
   };
 
   if (route.view === 'host') {
-    return <HostView onExitHome={() => navigate({ view: 'home' })} />;
+    return (
+      <HostView
+        resumeSavedSession={Boolean(route.resumeSession)}
+        onExitHome={() => navigate({ view: 'home' })}
+      />
+    );
   }
 
   if (route.view === 'play') {
-    return <PlayerView initialRoomCode={route.room} onExitHome={() => navigate({ view: 'home' })} />;
+    return (
+      <PlayerView
+        initialRoomCode={route.room}
+        autoResume={Boolean(route.autoResume)}
+        onExitHome={() => navigate({ view: 'home' })}
+      />
+    );
   }
 
   if (route.view === 'director') {
@@ -66,6 +78,7 @@ export function App() {
       <DirectorView
         initialRoomCode={route.room}
         initialPin={route.pin}
+        autoResume={Boolean(route.autoResume)}
         onExitHome={() => navigate({ view: 'home' })}
       />
     );
@@ -74,9 +87,23 @@ export function App() {
   return (
     <HomeView
       onSelectMode={(mode) => {
-        if (mode === 'host') navigate({ view: 'host' });
-        else if (mode === 'play') navigate({ view: 'play' });
-        else navigate({ view: 'director' });
+        if (mode === 'host') {
+          clearHostSession();
+          navigate({ view: 'host', resumeSession: false });
+        } else if (mode === 'play') {
+          navigate({ view: 'play', autoResume: false });
+        } else {
+          navigate({ view: 'director', autoResume: false });
+        }
+      }}
+      onResumeSession={(session) => {
+        if (session.role === 'host') {
+          navigate({ view: 'host', resumeSession: true });
+        } else if (session.role === 'player') {
+          navigate({ view: 'play', room: session.roomCode, autoResume: true });
+        } else {
+          navigate({ view: 'director', room: session.roomCode, pin: session.pin, autoResume: true });
+        }
       }}
     />
   );
