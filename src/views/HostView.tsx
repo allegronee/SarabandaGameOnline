@@ -395,6 +395,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             artist: currentTrack.artist,
             source: currentTrack.source,
             startTime: currentTrack.startTime,
+            youtubeId: currentTrack.youtubeId,
+            durationSec: currentTrack.durationSec,
           }
         : null,
       upcomingTracks: tracks.map((t, index) => ({
@@ -1248,6 +1250,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         case 'select_track':
           loadClassicTrack(action.index, false);
           break;
+        case 'set_track_start_time': {
+          const safeStart = Math.max(0, Math.round(action.startTime));
+          setTracks((prev) =>
+            prev.map((t) => (t.id === action.trackId ? { ...t, startTime: safeStart } : t))
+          );
+          break;
+        }
         case 'reveal':
           handleReveal();
           break;

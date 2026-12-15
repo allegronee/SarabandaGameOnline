@@ -27,6 +27,7 @@ import type { DirectorSecretState, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import type { DirectorAction } from '../net/protocol';
 import { Scoreboard } from '../components/Scoreboard';
+import { TrackWaveformCue } from '../components/TrackWaveformCue';
 import { clearDirectorSession, loadDirectorSession, saveDirectorSession } from '../utils/session';
 import { useFullscreen } from '../utils/useFullscreen';
 
@@ -457,19 +458,62 @@ export function DirectorView({
               </div>
             ) : (
               <>
-                {/* LOBBY START BUTTON */}
-                {gameState.phase === 'lobby' && (
-                  <button
-                    type="button"
-                    onClick={() => sendAction({ type: 'start_game' })}
-                    className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 font-display text-lg font-extrabold cursor-pointer shadow-lg"
-                  >
-                    AVVIA PARTITA SU TV
-                  </button>
-                )}
+                {/* INTERACTIVE AUDIO SPECTRUM & START-POINT CUE */}
+                {secret.currentTrack &&
+                  gameState.phase !== 'buzzed' &&
+                  gameState.phase !== 'wrong_pause' &&
+                  gameState.phase !== 'all_wrong' && (
+                    <TrackWaveformCue
+                      compact
+                      track={secret.currentTrack}
+                      onChangeStartTime={(sec) =>
+                        sendAction({
+                          type: 'set_track_start_time',
+                          trackId: secret.currentTrack!.id,
+                          startTime: sec,
+                        })
+                      }
+                    />
+                  )}
 
-                {/* WRONG ANSWER PAUSE / ALL WRONG CONTROLS */}
-                {gameState.phase === 'wrong_pause' && (
+                {/* PHASE-SPECIFIC CONTROLS (ZERO REPETITIONS!) */}
+                {gameState.phase === 'lobby' ? (
+                  <div className="stage-card rounded-2xl p-4 space-y-3">
+                    <button
+                      type="button"
+                      disabled={gameState.totalTracks === 0}
+                      onClick={() => sendAction({ type: 'start_game' })}
+                      className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 disabled:opacity-40 font-display text-lg font-extrabold cursor-pointer shadow-lg"
+                    >
+                      {gameState.totalTracks === 0 ? 'SCALETTA VUOTA SU TV' : 'AVVIA PARTITA SU TV'}
+                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={gameState.totalTracks === 0}
+                        onClick={() => {
+                          const leader = [...gameState.players].sort((a, b) => b.score - a.score)[0];
+                          sendAction({ type: 'setup_7x30', finalistId: leader?.id || 'studio_guest' });
+                        }}
+                        className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500/30 to-rose-500/30 border border-amber-400/40 text-amber-200 disabled:opacity-40 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flame className="w-4 h-4" /> Finale 7x30
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendAction({
+                            type: 'set_control_mode',
+                            mode: gameState.controlMode === 'host' ? 'auto' : 'host',
+                          })
+                        }
+                        className="px-3 py-2.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"
+                      >
+                        Modo: {gameState.controlMode === 'host' ? 'Conduttore' : 'Auto'}
+                      </button>
+                    </div>
+                  </div>
+                ) : gameState.phase === 'wrong_pause' ? (
                   <div className="py-4 space-y-3 text-center">
                     <div className="font-display text-3xl font-black uppercase tracking-wider text-red-500">ERRORE</div>
                     <button
@@ -480,9 +524,7 @@ export function DirectorView({
                       Riprendi
                     </button>
                   </div>
-                )}
-
-                {gameState.phase === 'all_wrong' && (
+                ) : gameState.phase === 'all_wrong' ? (
                   <div className="py-4 space-y-3 text-center">
                     <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500">
                       NESSUNO HA INDOVINATO
@@ -495,10 +537,7 @@ export function DirectorView({
                       Prossimo brano
                     </button>
                   </div>
-                )}
-
-                {/* BUZZED JUDGMENT */}
-                {gameState.phase === 'buzzed' && buzzedPlayer && (
+                ) : gameState.phase === 'buzzed' && buzzedPlayer ? (
                   <div className="rounded-2xl border-2 border-fuchsia-400 bg-fuchsia-950/50 p-4 space-y-3">
                     <div className="text-center space-y-1">
                       <div className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
@@ -562,86 +601,118 @@ export function DirectorView({
                       <Unlock className="w-3.5 h-3.5" /> Annulla prenotazione & sblocca
                     </button>
                   </div>
+                ) : (
+                  /* PLAYBACK TRANSPORT (ready / playing / revealed) */
+                  <div className="stage-card rounded-2xl p-4 space-y-3">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {gameState.phase === 'revealed' ? (
+                        <button
+                          type="button"
+                          onClick={() => sendAction({ type: 'next_track' })}
+                          className="col-span-2 py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-fuchsia-600 text-white font-extrabold text-lg flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                        >
+                          PROSSIMO BRANO <SkipForward className="w-6 h-6 fill-current" />
+                        </button>
+                      ) : secret.isAudioPlaying ? (
+                        <button
+                          type="button"
+                          onClick={() => sendAction({ type: 'pause' })}
+                          className="col-span-2 py-4 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-lg flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <Pause className="w-6 h-6 fill-current" /> PAUSA MUSICA
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => sendAction({ type: 'play' })}
+                          className="col-span-2 py-4 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white font-extrabold text-lg flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                        >
+                          <Play className="w-6 h-6 fill-current" /> FAI PARTIRE IL BRANO
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'prev_track' })}
+                        className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <SkipBack className="w-4 h-4" /> Precedente
+                      </button>
+
+                      {gameState.phase === 'revealed' ? (
+                        <button
+                          type="button"
+                          onClick={() => sendAction({ type: secret.isAudioPlaying ? 'pause' : 'play' })}
+                          className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {secret.isAudioPlaying ? (
+                            <>
+                              <Pause className="w-4 h-4" /> Pausa
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-4 h-4" /> Riascolta
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => sendAction({ type: 'next_track' })}
+                          className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          Prossimo <SkipForward className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => sendAction({ type: 'restart' })}
+                        className={`py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${
+                          gameState.phase === 'revealed' ? 'col-span-2' : ''
+                        }`}
+                      >
+                        <RotateCcw className="w-4 h-4" /> Riavvia da {secret.currentTrack?.startTime ?? 0}s
+                      </button>
+
+                      {gameState.phase !== 'revealed' && (
+                        <button
+                          type="button"
+                          onClick={() => sendAction({ type: 'reveal' })}
+                          className="py-3 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Eye className="w-4 h-4" /> Rivela su TV
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Quick 7x30 Launch & Mode */}
+                    <div className="pt-2 border-t border-white/10 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const leader = [...gameState.players].sort((a, b) => b.score - a.score)[0];
+                          sendAction({ type: 'setup_7x30', finalistId: leader?.id || 'studio_guest' });
+                        }}
+                        className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500/30 to-rose-500/30 border border-amber-400/40 text-amber-200 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flame className="w-4 h-4" /> Prepara Finale 7x30 (Leader)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendAction({
+                            type: 'set_control_mode',
+                            mode: gameState.controlMode === 'host' ? 'auto' : 'host',
+                          })
+                        }
+                        className="px-3 py-2.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"
+                      >
+                        Modo: {gameState.controlMode === 'host' ? 'Conduttore' : 'Auto'}
+                      </button>
+                    </div>
+                  </div>
                 )}
-
-                {/* PLAYBACK TRANSPORT */}
-                <div className="stage-card rounded-2xl p-4 space-y-3">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {secret.isAudioPlaying ? (
-                      <button
-                        type="button"
-                        onClick={() => sendAction({ type: 'pause' })}
-                        className="col-span-2 py-4 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-lg flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <Pause className="w-6 h-6 fill-current" /> PAUSA MUSICA
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => sendAction({ type: 'play' })}
-                        className="col-span-2 py-4 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white font-extrabold text-lg flex items-center justify-center gap-2 shadow-lg cursor-pointer"
-                      >
-                        <Play className="w-6 h-6 fill-current" /> FAI PARTIRE IL BRANO
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => sendAction({ type: 'prev_track' })}
-                      className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <SkipBack className="w-4 h-4" /> Precedente
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => sendAction({ type: 'next_track' })}
-                      className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      Prossimo <SkipForward className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => sendAction({ type: 'restart' })}
-                      className="py-3 rounded-xl bg-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-4 h-4" /> Riavvia
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => sendAction({ type: 'reveal' })}
-                      className="py-3 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Eye className="w-4 h-4" /> Rivela su TV
-                    </button>
-                  </div>
-
-                  {/* Quick 7x30 Launch */}
-                  <div className="pt-2 border-t border-white/10 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const leader = [...gameState.players].sort((a, b) => b.score - a.score)[0];
-                        sendAction({ type: 'setup_7x30', finalistId: leader?.id || 'studio_guest' });
-                      }}
-                      className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500/30 to-rose-500/30 border border-amber-400/40 text-amber-200 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Flame className="w-4 h-4" /> Prepara Finale 7x30 (Leader)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        sendAction({
-                          type: 'set_control_mode',
-                          mode: gameState.controlMode === 'host' ? 'auto' : 'host',
-                        })
-                      }
-                      className="px-3 py-2.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"
-                    >
-                      Modo: {gameState.controlMode === 'host' ? 'Conduttore' : 'Auto'}
-                    </button>
-                  </div>
-                </div>
               </>
             )}
           </>

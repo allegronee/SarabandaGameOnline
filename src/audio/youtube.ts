@@ -707,6 +707,7 @@ export interface YTPlayer {
   setPlaybackRate(rate: number): void;
   getPlayerState(): number;
   getCurrentTime(): number;
+  getDuration(): number;
   destroy(): void;
 }
 

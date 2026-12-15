@@ -145,6 +145,8 @@ export interface DirectorSecretState {
     artist: string;
     source: TrackSource;
     startTime: number;
+    youtubeId?: string;
+    durationSec?: number;
   } | null;
   upcomingTracks: Array<{
     index: number;

@@ -6,6 +6,8 @@ export interface AudioCueAnalysis {
   firstSoundSec: number;
   climaxSec: number;
   durationSec: number;
+  /** 96 normalized waveform amplitude bars (0..1) for visual spectrum scrubbing */
+  peaks: number[];
 }
 
 const analysisCache = new Map<string, AudioCueAnalysis>();
@@ -30,7 +32,7 @@ export async function analyzeLocalAudioTrack(localUrl: string): Promise<AudioCue
 
     const durationSec = audioBuffer.duration || 0;
     if (durationSec <= 2) {
-      const trivial = { firstSoundSec: 0, climaxSec: 0, durationSec };
+      const trivial = { firstSoundSec: 0, climaxSec: 0, durationSec, peaks: Array(96).fill(0.25) };
       analysisCache.set(localUrl, trivial);
       return trivial;
     }
@@ -88,11 +90,29 @@ export async function analyzeLocalAudioTrack(localUrl: string): Promise<AudioCue
       }
     }
 
+    // 3) Downsample RMS envelope into 96 visual spectrum bars (normalized 0.08..1)
+    const BAR_COUNT = 96;
+    const peaks: number[] = new Array(BAR_COUNT);
+    const safeMax = Math.max(0.001, maxEnergy);
+    for (let b = 0; b < BAR_COUNT; b++) {
+      const from = Math.floor((b / BAR_COUNT) * totalSteps);
+      const to = Math.max(from + 1, Math.floor(((b + 1) / BAR_COUNT) * totalSteps));
+      let sum = 0;
+      let n = 0;
+      for (let k = from; k < to && k < totalSteps; k++) {
+        sum += energies[k];
+        n++;
+      }
+      const norm = n > 0 ? sum / n / safeMax : 0;
+      peaks[b] = Math.min(1, Math.max(0.08, Number(norm.toFixed(3))));
+    }
+
     const climaxSec = Math.max(firstSoundSec, Math.floor(bestStep * stepSec));
     const result: AudioCueAnalysis = {
       firstSoundSec,
       climaxSec,
       durationSec: Math.round(durationSec),
+      peaks,
     };
     analysisCache.set(localUrl, result);
     return result;

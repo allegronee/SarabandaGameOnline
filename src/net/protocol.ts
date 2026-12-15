@@ -9,6 +9,7 @@ export type DirectorAction =
   | { type: 'next_track' }
   | { type: 'prev_track' }
   | { type: 'select_track'; index: number }
+  | { type: 'set_track_start_time'; trackId: string; startTime: number }
   | { type: 'reveal' }
   | { type: 'judge_correct' }
   | { type: 'judge_wrong' }

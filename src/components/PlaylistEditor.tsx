@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  AudioLines,
   Bookmark,
   Check,
   CheckCircle2,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react';
 import type { Track } from '../types/game';
 import { computeAutoStartTime, type AutoStartStrategy } from '../audio/autoCue';
+import { TrackWaveformCue } from './TrackWaveformCue';
 import { telemetryRecordYouTubeSearch } from '../utils/telemetry';
 import {
   fetchYouTubeMetadata,
@@ -106,6 +108,7 @@ export function PlaylistEditor({
   const [showAutoStartMenu, setShowAutoStartMenu] = useState(false);
   const [autoCueBusyId, setAutoCueBusyId] = useState<string | null>(null);
   const [autoCueAllBusy, setAutoCueAllBusy] = useState(false);
+  const [expandedSpectrumId, setExpandedSpectrumId] = useState<string | null>(null);
 
   // Smart Auto-Generator & Category Presets state
   const [genKeywords, setGenKeywords] = useState('');
@@ -1680,6 +1683,22 @@ export function PlaylistEditor({
                     >
                       <Dices className="w-3.5 h-3.5" />
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        previewAudioRef.current?.pause();
+                        setPreviewId(null);
+                        setExpandedSpectrumId((cur) => (cur === track.id ? null : track.id));
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold cursor-pointer transition ${
+                        expandedSpectrumId === track.id
+                          ? 'border-fuchsia-400 bg-fuchsia-500/30 text-fuchsia-100'
+                          : 'border-white/15 bg-white/8 text-white/75 hover:bg-white/15 hover:text-white'
+                      }`}
+                      title="Apri spettro audio per scegliere visivamente il punto di inizio con preview"
+                    >
+                      <AudioLines className="w-3 h-3" /> Spettro
+                    </button>
                   </div>
 
                   {/* Local Audio Preview & Cue */}
@@ -1753,6 +1772,15 @@ export function PlaylistEditor({
                     </button>
                   </div>
                 </div>
+
+                {expandedSpectrumId === track.id && (
+                  <div className="mt-2.5">
+                    <TrackWaveformCue
+                      track={track}
+                      onChangeStartTime={(sec) => updateTrack(track.id, { startTime: sec })}
+                    />
+                  </div>
+                )}
 
                 {track.embedStatus === 'error' && track.embedError && (
                   <div className="mt-1.5 text-[11px] text-rose-300 flex items-center gap-1.5">
