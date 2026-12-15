@@ -497,6 +497,200 @@ export async function searchYouTubeVideos(
   );
 }
 
+// === SMART AUTOMATIC PLAYLIST GENERATOR ===
+
+const REJECT_TITLE_PATTERNS = [
+  /\b(full album|album completo|compilation|megamix|non[- ]?stop|1 hour|2 hours|3 hours|10 hours)\b/i,
+  /\b(top\s*\d+|best of|greatest hits|raccolta|tutti i successi|canzoni per|playlist|medley|mashup)\b/i,
+  /\b(reaction|tutorial|lesson|lezione|guitar cover|piano cover|drum cover|karaoke|instrumental|base musicale)\b/i,
+  /\b(mix\s*\d{4}|dj set|live set|full concert|concerto completo|podcast|interview|intervista)\b/i,
+];
+
+const SOFT_PENALTY_KEYWORDS = ['live', 'remix', 'slowed', 'reverb', 'nightcore', '8d', 'sped up', 'cover', 'acoustic', 'parodia'];
+
+function normalizeSongFingerprint(title: string): string {
+  return title
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export interface SmartGenerateOptions {
+  keywords?: string;
+  seedQueries?: string[];
+  count: number;
+  excludeVideoIds?: Set<string>;
+  onProgress?: (status: string) => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * Automatically selects the best N playable songs on YouTube matching user keywords or a category preset.
+ * Filters out compilations/mixes/tutorials/duplicates and ranks recognizable hits for Sarabanda.
+ */
+export async function generateSmartYouTubeTracks(options: SmartGenerateOptions): Promise<YouTubeSearchResult[]> {
+  const targetCount = Math.min(30, Math.max(1, Math.round(options.count)));
+  const rawKeywords = (options.keywords || '').trim();
+  const userKeywordLower = rawKeywords.toLowerCase();
+  const excludeIds = new Set(options.excludeVideoIds ?? []);
+
+  // Build targeted sub-queries so we get plenty of high-quality distinct song candidates
+  let queries: string[] = [];
+  if (options.seedQueries && options.seedQueries.length > 0) {
+    // Shuffle seed queries slightly so repeated clicks feel fresh
+    const shuffled = [...options.seedQueries].sort(() => Math.random() - 0.5);
+    const neededQueries = targetCount <= 6 ? 2 : targetCount <= 14 ? 3 : 4;
+    queries = shuffled.slice(0, Math.min(shuffled.length, neededQueries));
+  } else if (rawKeywords) {
+    const commaParts = rawKeywords
+      .split(/[,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (commaParts.length >= 2) {
+      queries = commaParts.slice(0, 5).map((part) => (part.split(/\s+/).length <= 2 ? `${part} official` : part));
+    } else {
+      queries = [rawKeywords];
+      if (targetCount >= 6) queries.push(`${rawKeywords} official video`);
+      if (targetCount >= 12) queries.push(`${rawKeywords} audio canzone`);
+      if (targetCount >= 20) queries.push(`${rawKeywords} lyrics`);
+    }
+  }
+
+  if (queries.length === 0) return [];
+
+  options.onProgress?.(`Ricerca brani su YouTube (${queries.length} fonti)...`);
+
+  const allCandidates: YouTubeSearchResult[] = [];
+  // Fetch queries in small parallel batches of 2 so public instances stay responsive
+  for (let i = 0; i < queries.length; i += 2) {
+    if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const batch = queries.slice(i, i + 2);
+    const batchResults = await Promise.allSettled(
+      batch.map((q) =>
+        searchYouTubeVideos(q, {
+          signal: options.signal,
+          maxResults: 18,
+          musicOnly: false,
+        })
+      )
+    );
+    for (const res of batchResults) {
+      if (res.status === 'fulfilled') {
+        allCandidates.push(...res.value);
+      }
+    }
+    options.onProgress?.(`Analisi di ${allCandidates.length} brani candidati...`);
+  }
+
+  if (allCandidates.length === 0) {
+    throw new Error('Nessun brano trovato per queste parole chiave. Prova con termini diversi.');
+  }
+
+  // Filter & score candidates
+  const keywordTokens = rawKeywords
+    .toLowerCase()
+    .split(/[^a-z0-9àèéìòù]+/i)
+    .filter((w) => w.length >= 3);
+
+  const allowMix = /\b(mix|remix|medley|mashup|live|cover|karaoke)\b/i.test(userKeywordLower);
+  const scored: Array<{ item: YouTubeSearchResult; score: number; songKey: string; artistKey: string }> = [];
+  const seenVideoIds = new Set<string>(excludeIds);
+
+  for (const item of allCandidates) {
+    if (seenVideoIds.has(item.videoId)) continue;
+    seenVideoIds.add(item.videoId);
+
+    // Reject obvious compilations, 1-hour mixes, tiny shorts, tutorials
+    if (item.durationSec > 0 && (item.durationSec > 480 || item.durationSec < 45)) continue;
+    if (!allowMix && REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+
+    let score = 50;
+
+    // Ideal song length (2:00 - 5:40)
+    if (item.durationSec >= 115 && item.durationSec <= 340) score += 35;
+    else if (item.durationSec >= 75 && item.durationSec <= 420) score += 15;
+
+    // Clean "Artist - Title" structure
+    if (/\s[-–—]\s/.test(item.rawTitle)) score += 25;
+
+    // Popularity / recognizability for Sarabanda
+    if (item.viewCount !== undefined) {
+      if (item.viewCount >= 10_000_000) score += 30;
+      else if (item.viewCount >= 2_000_000) score += 22;
+      else if (item.viewCount >= 500_000) score += 14;
+      else if (item.viewCount >= 100_000) score += 8;
+    }
+
+    // Official music channel or clean audio/lyrics upload
+    if (/(vevo|topic|official|records|music|sony|universal|warner)/i.test(item.channel)) score += 14;
+    if (/(official|audio|lyrics|testo)/i.test(item.rawTitle)) score += 10;
+
+    // Keyword relevance
+    const haystack = `${item.rawTitle} ${item.channel}`.toLowerCase();
+    for (const token of keywordTokens) {
+      if (haystack.includes(token)) score += 8;
+    }
+
+    // Penalize unwanted variants unless explicitly requested
+    const lowerTitle = item.rawTitle.toLowerCase();
+    for (const bad of SOFT_PENALTY_KEYWORDS) {
+      if (lowerTitle.includes(bad) && !userKeywordLower.includes(bad)) {
+        score -= 32;
+      }
+    }
+
+    // Tiny jitter so repeated generations with same preset vary nicely among equally good hits
+    score += Math.random() * 8;
+
+    const songKey = normalizeSongFingerprint(item.title) || item.videoId;
+    const artistKey = normalizeSongFingerprint(item.artist) || normalizeSongFingerprint(item.channel);
+    scored.push({ item, score, songKey, artistKey });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+
+  // Pick top N with duplicate-song prevention & artist-variety balancing
+  const selected: YouTubeSearchResult[] = [];
+  const usedSongKeys = new Set<string>();
+  const artistCounts = new Map<string, number>();
+
+  // First pass: prefer variety across artists (max 2 per artist)
+  const isBroadQuery = Boolean(options.seedQueries?.length) || keywordTokens.length >= 2 || rawKeywords.includes(',');
+  const artistCap = isBroadQuery ? 2 : targetCount;
+
+  for (const cand of scored) {
+    if (selected.length >= targetCount) break;
+    if (usedSongKeys.has(cand.songKey)) continue;
+    const countForArtist = artistCounts.get(cand.artistKey) ?? 0;
+    if (cand.artistKey && countForArtist >= artistCap) continue;
+
+    usedSongKeys.add(cand.songKey);
+    if (cand.artistKey) artistCounts.set(cand.artistKey, countForArtist + 1);
+    selected.push(cand.item);
+  }
+
+  // Second pass: if we still need more to reach N, relax artist cap (still keeping song uniqueness)
+  if (selected.length < targetCount) {
+    for (const cand of scored) {
+      if (selected.length >= targetCount) break;
+      if (usedSongKeys.has(cand.songKey)) continue;
+      usedSongKeys.add(cand.songKey);
+      selected.push(cand.item);
+    }
+  }
+
+  // Shuffle final selected N tracks so gameplay order is exciting
+  for (let i = selected.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [selected[i], selected[j]] = [selected[j], selected[i]];
+  }
+
+  return selected;
+}
+
 // Global YouTube IFrame API types
 export interface YTPlayer {
   loadVideoById(options: { videoId: string; startSeconds?: number } | string): void;

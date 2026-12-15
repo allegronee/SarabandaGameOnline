@@ -7,6 +7,129 @@ export function createTrackId(): string {
   return `trk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export interface CategoryPreset {
+  id: string;
+  name: string;
+  emoji: string;
+  description: string;
+  accentClass: string;
+  queries: string[];
+  defaultKeywords: string;
+}
+
+export const CATEGORY_PRESETS: CategoryPreset[] = [
+  {
+    id: 'italiani_sanremo',
+    name: 'Classici Italiani & Sanremo',
+    emoji: '🇮🇹',
+    description: 'Vasco, Battisti, 883, Celentano, Rino Gaetano, Sanremo',
+    accentClass: 'border-emerald-400/40 bg-emerald-950/25 hover:border-emerald-400/75',
+    queries: [
+      'classici musica italiana canzone',
+      'canzoni sanremo famose',
+      'vasco rossi battisti 883 celentano',
+      'rino gaetano lucio dalla ligabue',
+    ],
+    defaultKeywords: 'classici musica italiana sanremo',
+  },
+  {
+    id: 'anni_80_90',
+    name: "Hit Anni '80 & '90",
+    emoji: '🪩',
+    description: 'Queen, a-ha, Michael Jackson, Madonna, Eurodance',
+    accentClass: 'border-fuchsia-400/40 bg-fuchsia-950/25 hover:border-fuchsia-400/75',
+    queries: [
+      '80s pop hits official video',
+      '90s biggest hits official video',
+      'musica anni 80 90 italiana',
+      '90s eurodance hits official',
+    ],
+    defaultKeywords: 'hit anni 80 90 pop dance',
+  },
+  {
+    id: 'rock_leggende',
+    name: 'Rock & Leggende',
+    emoji: '🎸',
+    description: "Queen, AC/DC, Nirvana, Guns N' Roses, Coldplay, Måneskin",
+    accentClass: 'border-rose-400/40 bg-rose-950/25 hover:border-rose-400/75',
+    queries: [
+      'classic rock songs official video',
+      'queen acdc nirvana guns n roses',
+      'rock hits 2000s official video',
+      'rock italiano vasco ligabue maneskin',
+    ],
+    defaultKeywords: 'rock classico e moderno',
+  },
+  {
+    id: 'pop_tormentoni',
+    name: 'Pop & Tormentoni Oggi',
+    emoji: '🔥',
+    description: 'Hit radio italiane e internazionali recenti',
+    accentClass: 'border-amber-400/40 bg-amber-950/25 hover:border-amber-400/75',
+    queries: [
+      'tormentoni estivi italiani ufficiali',
+      'hit italiane 2024 2025 official video',
+      'pop hits official video dua lipa weeknd',
+      'mahmood blanco annalisa lazza elodie',
+    ],
+    defaultKeywords: 'pop tormentoni hit attuali',
+  },
+  {
+    id: 'sigle_tv_anime',
+    name: 'Sigle TV, Anime & Film',
+    emoji: '🎬',
+    description: 'Dragon Ball, Pokémon, Lupin, Cristina D’Avena, Cinema',
+    accentClass: 'border-cyan-400/40 bg-cyan-950/25 hover:border-cyan-400/75',
+    queries: [
+      'sigle cartoni animati italiani cristina d avena',
+      'sigle anime dragon ball pokemon lupin italiano',
+      'famous movie soundtrack main theme',
+      'colonne sonore film famosi',
+    ],
+    defaultKeywords: 'sigle anime cartoni e colonne sonore',
+  },
+  {
+    id: 'dance_party',
+    name: 'Dance, Club & Party',
+    emoji: '🎧',
+    description: "Gigi D'Agostino, Gabry Ponte, Avicii, Daft Punk, Guetta",
+    accentClass: 'border-indigo-400/40 bg-indigo-950/25 hover:border-indigo-400/75',
+    queries: [
+      'dance party hits official video',
+      'gigi d agostino gabry ponte eiffel 65',
+      'avicii david guetta calvin harris daft punk',
+      'disco dance hits 2000s official',
+    ],
+    defaultKeywords: 'dance party club elettronica',
+  },
+  {
+    id: 'rap_trap_italia',
+    name: 'Rap & Trap Italia',
+    emoji: '🎤',
+    description: 'Marracash, Fabri Fibra, Sfera, Geolier, Lazza, Salmo',
+    accentClass: 'border-purple-400/40 bg-purple-950/25 hover:border-purple-400/75',
+    queries: [
+      'rap italiano classici fabri fibra marracash salmo',
+      'trap italiana sfera ebbasta geolier lazza',
+      'hip hop italiano club dogo gue tedua',
+    ],
+    defaultKeywords: 'rap e trap italiana',
+  },
+  {
+    id: 'disney_cartoni',
+    name: 'Disney & Musical',
+    emoji: '🏰',
+    description: 'Il Re Leone, Frozen, Aladdin, La Sirenetta in italiano',
+    accentClass: 'border-sky-400/40 bg-sky-950/25 hover:border-sky-400/75',
+    queries: [
+      'canzoni disney italiano ufficiali',
+      're leone frozen aladdin canzone italiano',
+      'sirenetta bella e la bestia mulan italiano',
+    ],
+    defaultKeywords: 'canzoni disney italiano',
+  },
+];
+
 /** Parse a local audio filename like "01 - Vasco Rossi - Albachiara.mp3" */
 export function parseLocalFileName(fileName: string): { artist: string; title: string } {
   const withoutExt = fileName.replace(/\.[^/.]+$/, '').replace(/^\d+[\s._-]+/, '').trim();

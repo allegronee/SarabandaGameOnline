@@ -36,6 +36,7 @@ import {
   fetchYouTubeMetadata,
   fetchYouTubePlaylistVideoIds,
   formatVideoDuration,
+  generateSmartYouTubeTracks,
   getSavedYouTubeApiKey,
   isExplicitPlaylistUrl,
   parseYouTubePlaylistId,
@@ -46,11 +47,13 @@ import {
   type YouTubeSearchResult,
 } from '../audio/youtube';
 import {
+  CATEGORY_PRESETS,
   createTrackId,
   exportPlaylistJson,
   getDemoPlaylist,
   importPlaylistJson,
   parseLocalFileName,
+  type CategoryPreset,
 } from '../utils/playlist';
 import {
   deletePlaylistFromActiveAccount,
@@ -104,6 +107,17 @@ export function PlaylistEditor({
   const [autoCueBusyId, setAutoCueBusyId] = useState<string | null>(null);
   const [autoCueAllBusy, setAutoCueAllBusy] = useState(false);
 
+  // Smart Auto-Generator & Category Presets state
+  const [genKeywords, setGenKeywords] = useState('');
+  const [genCount, setGenCount] = useState(10);
+  const [genMode, setGenMode] = useState<'append' | 'replace'>('append');
+  const [genAutoSkipIntro, setGenAutoSkipIntro] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [genProgress, setGenProgress] = useState<string | null>(null);
+  const [genError, setGenError] = useState<string | null>(null);
+  const genAbortRef = useRef<AbortController | null>(null);
+
   // Drag & Drop Reorder state
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
@@ -115,6 +129,7 @@ export function PlaylistEditor({
   useEffect(() => {
     return () => {
       searchAbortRef.current?.abort();
+      genAbortRef.current?.abort();
       if (liveDebounceRef.current !== null) {
         window.clearTimeout(liveDebounceRef.current);
       }
@@ -289,6 +304,92 @@ export function PlaylistEditor({
     const [moved] = copy.splice(fromIdx, 1);
     copy.splice(toIdx, 0, moved);
     onChange(copy);
+  };
+
+  const handleGeneratePlaylist = async (params: { keywords?: string; preset?: CategoryPreset }) => {
+    const safeCount = Math.min(30, Math.max(1, Math.round(genCount || 10)));
+    const kw = (params.keywords ?? genKeywords).trim();
+    if (!params.preset && !kw) return;
+
+    genAbortRef.current?.abort();
+    const controller = new AbortController();
+    genAbortRef.current = controller;
+
+    setGenerating(true);
+    setActivePresetId(params.preset?.id ?? null);
+    setGenError(null);
+    setGenProgress(
+      params.preset
+        ? `Selezione di ${safeCount} brani per "${params.preset.name}"...`
+        : `Selezione di ${safeCount} brani per "${kw}"...`
+    );
+
+    try {
+      const existingIds =
+        genMode === 'replace'
+          ? new Set<string>()
+          : new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
+
+      const picked = await generateSmartYouTubeTracks({
+        keywords: params.preset ? params.preset.defaultKeywords : kw,
+        seedQueries: params.preset?.queries,
+        count: safeCount,
+        excludeVideoIds: existingIds,
+        onProgress: (msg) => setGenProgress(msg),
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (picked.length === 0) {
+        setGenError('Nessun nuovo brano trovato. Prova con parole chiave diverse o cambia modalità in Sostituisci.');
+        return;
+      }
+
+      telemetryRecordYouTubeSearch(params.preset ? `Preset: ${params.preset.name}` : `Auto(${safeCount}): ${kw}`);
+
+      const generatedTracks: Track[] = await Promise.all(
+        picked.map(async (item) => {
+          const baseTrack: Track = {
+            id: createTrackId(),
+            title: item.title,
+            artist: item.artist,
+            source: 'youtube',
+            youtubeId: item.videoId,
+            youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
+            startTime: 0,
+            durationSec: item.durationSec > 0 ? item.durationSec : undefined,
+            embedStatus: 'untested',
+          };
+          if (genAutoSkipIntro) {
+            baseTrack.startTime = await computeAutoStartTime(baseTrack, 'skip_intro');
+          }
+          return baseTrack;
+        })
+      );
+
+      if (genMode === 'replace' || tracks.length === 0) {
+        onChange(generatedTracks);
+      } else {
+        onChange([...tracks, ...generatedTracks]);
+      }
+
+      const label = params.preset ? params.preset.name : `"${kw}"`;
+      flash(
+        `Selezionati ${generatedTracks.length} brani per ${label}${
+          genAutoSkipIntro ? ' (con Auto-Inizio)' : ''
+        }!`
+      );
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setGenError(err instanceof Error ? err.message : 'Errore durante la generazione della scaletta.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setGenerating(false);
+        setActivePresetId(null);
+        setGenProgress(null);
+      }
+    }
   };
 
   const handleSaveApiKey = () => {
@@ -613,6 +714,176 @@ export function PlaylistEditor({
 
   return (
     <div className="space-y-4">
+      {/* Smart Automatic Playlist Generator & Category Presets */}
+      <div className="rounded-2xl border border-amber-400/35 bg-gradient-to-br from-amber-950/30 via-fuchsia-950/25 to-indigo-950/30 p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 font-bold text-sm text-amber-200">
+              <Sparkles className="w-4 h-4 text-amber-400" /> Preset per Categoria & Generatore Automatico
+            </div>
+            <p className="text-[11px] text-white/60 mt-0.5">
+              Scegli quanti brani vuoi, clicca una categoria oppure scrivi parole chiave (genere, decennio, artisti) e
+              la web app seleziona automaticamente le canzoni migliori!
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setGenAutoSkipIntro((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition ${
+                genAutoSkipIntro
+                  ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                  : 'border-white/10 bg-white/5 text-white/55 hover:text-white'
+              }`}
+              title="Salta automaticamente le intro/silenzi sui brani generati"
+            >
+              <Zap className="w-3 h-3" /> Auto-Inizio {genAutoSkipIntro ? 'ON' : 'OFF'}
+            </button>
+
+            {tracks.length > 0 && (
+              <div className="inline-flex rounded-lg border border-white/10 bg-black/35 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setGenMode('append')}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                    genMode === 'append' ? 'bg-fuchsia-600 text-white' : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  Aggiungi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGenMode('replace')}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                    genMode === 'replace' ? 'bg-amber-500 text-slate-950' : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  Sostituisci
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Keyword Input + Count N Selector */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleGeneratePlaylist({ keywords: genKeywords });
+          }}
+          className="flex flex-col md:flex-row gap-2"
+        >
+          <div className="relative flex-1">
+            <Wand2 className="w-4 h-4 text-amber-300/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={genKeywords}
+              onChange={(e) => setGenKeywords(e.target.value)}
+              placeholder="Parole chiave (es. rock anni 90, vasco e 883, pop estivo, disney...)"
+              className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-3 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+
+          {/* Count N Quick Pills + Custom Input */}
+          <div className="flex items-center gap-1.5 rounded-xl bg-black/40 border border-white/15 px-2.5 py-1.5 shrink-0">
+            <span className="text-[11px] font-bold text-white/60 mr-0.5">Brani:</span>
+            {[5, 10, 15, 20].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setGenCount(n)}
+                className={`px-2 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                  genCount === n ? 'bg-amber-400 text-slate-950' : 'bg-white/8 text-white/75 hover:bg-white/15'
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={genCount}
+              onChange={(e) => setGenCount(Math.min(30, Math.max(1, Number(e.target.value) || 1)))}
+              aria-label="Numero di brani da generare"
+              className="w-12 rounded-lg bg-black/50 border border-white/15 px-1.5 py-1 text-xs font-mono font-bold text-amber-300 text-center focus:outline-none focus:border-amber-400"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={generating || !genKeywords.trim()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 hover:brightness-110 disabled:opacity-45 px-4 py-2.5 text-sm font-extrabold shadow-lg cursor-pointer transition shrink-0"
+          >
+            {generating && !activePresetId ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            Genera {genCount} brani
+          </button>
+        </form>
+
+        {/* Category Presets Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {CATEGORY_PRESETS.map((preset) => {
+            const isBusy = generating && activePresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={generating}
+                onClick={() => {
+                  setGenKeywords(preset.defaultKeywords);
+                  void handleGeneratePlaylist({ preset });
+                }}
+                className={`rounded-xl border p-2.5 text-left transition cursor-pointer disabled:opacity-55 ${preset.accentClass}`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-lg leading-none">{preset.emoji}</span>
+                  {isBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                  ) : (
+                    <span className="text-[10px] font-extrabold text-white/60 bg-black/30 rounded px-1.5 py-0.5">
+                      +{genCount}
+                    </span>
+                  )}
+                </div>
+                <div className="font-bold text-xs text-white mt-1.5 leading-snug">{preset.name}</div>
+                <div className="text-[10px] text-white/55 line-clamp-2 mt-0.5 leading-tight">{preset.description}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {genProgress && (
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-300" /> {genProgress}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                genAbortRef.current?.abort();
+                setGenerating(false);
+                setActivePresetId(null);
+                setGenProgress(null);
+              }}
+              className="text-[11px] font-bold underline text-white/75 hover:text-white cursor-pointer"
+            >
+              Annulla
+            </button>
+          </div>
+        )}
+
+        {genError && (
+          <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+            {genError}
+          </div>
+        )}
+      </div>
+
       {/* Direct YouTube Song Search Card */}
       <div className="rounded-2xl border border-fuchsia-400/35 bg-gradient-to-br from-fuchsia-950/35 via-indigo-950/30 to-rose-950/25 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1085,6 +1356,20 @@ export function PlaylistEditor({
             </div>
           )}
 
+          {tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange([]);
+                flash('Scaletta svuotata.');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 px-3 py-1.5 text-xs font-bold text-rose-200 cursor-pointer transition"
+              title="Svuota tutta la scaletta"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Svuota
+            </button>
+          )}
+
           {tracks.length > 1 && (
             <button
               type="button"
@@ -1248,7 +1533,8 @@ export function PlaylistEditor({
           <Music className="w-10 h-10 text-white/25 mx-auto mb-2" />
           <p className="text-sm font-semibold text-white/75">La scaletta è vuota</p>
           <p className="text-xs text-white/45 mt-1">
-            Carica MP3 dal PC, incolla link YouTube oppure clicca <strong>Carica Demo Sarabanda</strong> per iniziare subito!
+            Scegli un <strong>Preset per Categoria</strong> o inserisci le parole chiave qui sopra per generare{' '}
+            <strong>{genCount} brani</strong> in automatico, oppure cerca su YouTube e trascina i tuoi MP3!
           </p>
         </div>
       ) : (

@@ -51,7 +51,6 @@ import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
 import type { DirectorAction } from '../net/protocol';
 import {
   buildQuizChoices,
-  getDemoPlaylist,
   loadPlaylistFromStorage,
   savePlaylistToStorage,
 } from '../utils/playlist';
@@ -107,8 +106,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [directorCount, setDirectorCount] = useState(0);
 
   const [tracks, setTracks] = useState<Track[]>(() => {
-    const saved = loadPlaylistFromStorage();
-    return saved.length > 0 ? saved : getDemoPlaylist();
+    if (restored) {
+      return loadPlaylistFromStorage();
+    }
+    return [];
   });
   const [trackIndex, setTrackIndex] = useState(() => restored?.trackIndex ?? 0);
   const [players, setPlayers] = useState<Player[]>(() => restored?.players ?? []);
