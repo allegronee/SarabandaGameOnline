@@ -85,6 +85,20 @@ export interface BuzzTimingEntry {
   accepted: boolean;
 }
 
+/** Spoiler-free audio sync state so Modalità View players can hear the song on their own device */
+export interface PlaybackSyncState {
+  trackId: string;
+  source: TrackSource;
+  /** YouTube ID only (NEVER title/artist!) for hidden synchronized audio playback */
+  youtubeId?: string;
+  startTime: number;
+  /** Playback position in seconds when this update was emitted */
+  positionSec: number;
+  isPlaying: boolean;
+  /** Increments on explicit track load or restart */
+  seq: number;
+}
+
 /** Public state broadcasted to smartphones (NO SPOILERS while playing!) */
 export interface PublicGameState {
   roomCode: string;
@@ -98,6 +112,8 @@ export interface PublicGameState {
   totalTracks: number;
   isAudioPlaying: boolean;
   isAudioBuffering: boolean;
+  /** Synchronized audio state for Modalità View (zero spoilers) */
+  playbackSync?: PlaybackSyncState | null;
   buzzedPlayerId: string | null;
   buzzedReactionMs: number | null;
   lockedPlayerIds: string[];

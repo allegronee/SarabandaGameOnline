@@ -1,6 +1,13 @@
 import Peer, { type DataConnection } from 'peerjs';
 import type { DirectorSecretState, Player, PublicGameState } from '../types/game';
 import { roomCodeToPeerId } from '../utils/room';
+import {
+  MqttWsRelay,
+  relayTopicDirectorsBroadcast,
+  relayTopicPlayersBroadcast,
+  relayTopicToClient,
+  relayTopicToHost,
+} from './mqttRelay';
 import { PEER_ICE_CONFIG, type ClientMessage, type DirectorAction, type HostMessage } from './protocol';
 
 export type HostPeerStatus = 'connecting' | 'open' | 'error' | 'disconnected';
@@ -20,14 +27,38 @@ export interface HostPeerCallbacks {
 }
 
 const MAX_RESUME_ID_RETRIES = 8;
-const STALE_CLIENT_MS = 22000;
+const STALE_CLIENT_MS = 24000;
+const STALE_DIRECTOR_MS = 32000;
+
+interface RelayEnvelope {
+  cid: string;
+  msg: ClientMessage;
+}
 
 export class HostPeerManager {
   private peer: Peer | null = null;
+  private peerOpen = false;
+  private relay: MqttWsRelay | null = null;
+  private relayOpen = false;
+
+  // WebRTC connections
   private playerConns = new Map<string, DataConnection>();
   private connToPlayerId = new Map<string, string>();
   private connLastSeen = new Map<string, number>();
   private directorConns = new Map<string, DataConnection>();
+
+  // WSS MQTT Relay connections (for 4G/5G CGNAT & strict firewall phones)
+  private relayPlayerClients = new Map<string, string>(); // playerId -> clientId
+  private relayClientToPlayer = new Map<string, string>(); // clientId -> playerId
+  private relayDirectorClients = new Set<string>(); // clientIds
+  private relayClientLastSeen = new Map<string, number>(); // clientId -> timestamp
+
+  // Relay broadcast throttle for high-frequency 7x30 timer ticks
+  private lastRelayBroadcastAt = 0;
+  private lastRelayPhaseKey = '';
+  private pendingRelayBroadcastTimer: number | null = null;
+  private latestStateForRelay: { pub: PublicGameState; sec: DirectorSecretState } | null = null;
+
   private roomCode: string;
   private directorPin: string;
   private callbacks: HostPeerCallbacks;
@@ -59,14 +90,20 @@ export class HostPeerManager {
     this.destroyed = false;
     this.resumeRetryCount = 0;
     this.startStaleChecker();
+    this.startRelay();
     this.openPeer();
   }
 
   public reconnectNow() {
     if (this.destroyed) return;
     this.resumeRetryCount = 0;
+    if (!this.relayOpen) {
+      this.startRelay();
+    }
     if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
-      this.callbacks.onStatusChange('connecting', 'Riconnessione al broker...');
+      if (!this.relayOpen) {
+        this.callbacks.onStatusChange('connecting', 'Riconnessione al broker...');
+      }
       try {
         this.peer.reconnect();
         return;
@@ -77,9 +114,168 @@ export class HostPeerManager {
     this.openPeer();
   }
 
+  private emitOpenIfAnyTransportReady() {
+    if (this.destroyed) return;
+    if (this.peerOpen || this.relayOpen) {
+      this.callbacks.onStatusChange('open');
+    }
+  }
+
+  private updateDirectorCount() {
+    this.callbacks.onDirectorCountChange(this.directorConns.size + this.relayDirectorClients.size);
+  }
+
+  private startRelay() {
+    if (this.destroyed) return;
+    if (this.relay) {
+      this.relay.destroy();
+      this.relay = null;
+      this.relayOpen = false;
+    }
+
+    const hostClientId = `srb_h_${this.roomCode}_${Math.random().toString(36).slice(2, 8)}`;
+    const relay = new MqttWsRelay(hostClientId, {
+      onConnect: () => {
+        if (this.destroyed) return;
+        this.relayOpen = true;
+        this.emitOpenIfAnyTransportReady();
+      },
+      onDisconnect: () => {
+        if (this.destroyed) return;
+        this.relayOpen = false;
+        if (!this.peerOpen) {
+          this.callbacks.onStatusChange('disconnected', 'Riconnessione al server di rete...');
+        }
+      },
+      onMessage: (_topic, payload) => {
+        if (this.destroyed) return;
+        let env: RelayEnvelope;
+        try {
+          env = JSON.parse(payload) as RelayEnvelope;
+        } catch {
+          return;
+        }
+        if (!env || typeof env.cid !== 'string' || !env.cid || !env.msg || typeof env.msg !== 'object') {
+          return;
+        }
+        this.handleRelayMessage(env.cid, env.msg);
+      },
+    });
+    relay.subscribe(relayTopicToHost(this.roomCode));
+    this.relay = relay;
+    relay.start();
+  }
+
+  private sendRelayDirect(clientId: string, message: HostMessage) {
+    if (!this.relay?.isConnected()) return;
+    this.relay.publish(relayTopicToClient(this.roomCode, clientId), message);
+  }
+
+  private handleRelayMessage(cid: string, msg: ClientMessage) {
+    this.relayClientLastSeen.set(cid, Date.now());
+    if (!('type' in msg)) return;
+
+    switch (msg.type) {
+      case 'join_player': {
+        const cleanName = (msg.name || '').trim().slice(0, 18) || 'Giocatore';
+        const player = this.callbacks.onPlayerJoin(msg.playerId, cleanName, msg.avatar);
+
+        // Detach any old WebRTC conn for this player before replacing with Relay
+        const prevWebRtc = this.playerConns.get(player.id);
+        if (prevWebRtc) {
+          this.playerConns.delete(player.id);
+          this.connToPlayerId.delete(prevWebRtc.connectionId);
+          this.connLastSeen.delete(prevWebRtc.connectionId);
+          try {
+            prevWebRtc.close();
+          } catch {
+            // ignore
+          }
+        }
+
+        // Replace any previous relay clientId for this player
+        const prevCid = this.relayPlayerClients.get(player.id);
+        if (prevCid && prevCid !== cid) {
+          this.relayClientToPlayer.delete(prevCid);
+          this.relayClientLastSeen.delete(prevCid);
+        }
+
+        this.relayPlayerClients.set(player.id, cid);
+        this.relayClientToPlayer.set(cid, player.id);
+
+        this.sendRelayDirect(cid, {
+          type: 'welcome_player',
+          player,
+          state: this.callbacks.getPublicState(),
+        });
+        break;
+      }
+
+      case 'join_director': {
+        if (msg.pin.trim() !== this.directorPin) {
+          this.sendRelayDirect(cid, {
+            type: 'auth_error',
+            reason: 'PIN Regia errato. Controlla il codice sullo schermo principale.',
+          });
+          return;
+        }
+        this.relayDirectorClients.add(cid);
+        this.updateDirectorCount();
+        this.sendRelayDirect(cid, {
+          type: 'welcome_director',
+          state: this.callbacks.getPublicState(),
+          secret: this.callbacks.getDirectorSecret(),
+        });
+        break;
+      }
+
+      case 'buzz': {
+        const result = this.callbacks.onBuzz(msg.playerId);
+        this.sendRelayDirect(cid, {
+          type: 'buzz_ack',
+          accepted: result.accepted,
+          winnerName: result.winnerName,
+        });
+        break;
+      }
+
+      case 'quiz_answer': {
+        this.callbacks.onQuizAnswer(msg.playerId, msg.choiceId);
+        break;
+      }
+
+      case 'quiz_7x30_pass': {
+        this.callbacks.onQuiz7x30Pass(msg.playerId);
+        break;
+      }
+
+      case 'director_action': {
+        if (!this.relayDirectorClients.has(cid)) return;
+        this.callbacks.onDirectorAction(msg.action);
+        break;
+      }
+
+      case 'ping': {
+        const pid = this.relayClientToPlayer.get(cid);
+        if (pid && typeof msg.lastRttMs === 'number' && Number.isFinite(msg.lastRttMs)) {
+          this.callbacks.onPlayerPing(pid, msg.lastRttMs);
+        }
+        this.sendRelayDirect(cid, {
+          type: 'pong',
+          sentAt: msg.sentAt,
+          hostTime: Date.now(),
+        });
+        break;
+      }
+    }
+  }
+
   private handleNetworkResume = () => {
     if (this.destroyed) return;
     if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+    if (!this.relayOpen) {
+      this.startRelay();
+    }
     if (!this.peer || this.peer.destroyed) {
       this.openPeer();
     } else if (this.peer.disconnected) {
@@ -98,6 +294,11 @@ export class HostPeerManager {
     } catch {
       // ignore
     }
+    try {
+      this.relay?.destroy();
+    } catch {
+      // ignore
+    }
   };
 
   private clearRetryTimer() {
@@ -111,6 +312,7 @@ export class HostPeerManager {
     if (this.destroyed) return;
     this.clearRetryTimer();
     const seq = ++this.peerSeq;
+    this.peerOpen = false;
 
     if (this.peer) {
       try {
@@ -121,12 +323,14 @@ export class HostPeerManager {
       this.peer = null;
     }
 
-    this.callbacks.onStatusChange(
-      'connecting',
-      this.isResuming && this.resumeRetryCount > 0
-        ? `Ripristino stanza ${this.roomCode}... (${this.resumeRetryCount}/${MAX_RESUME_ID_RETRIES})`
-        : undefined
-    );
+    if (!this.relayOpen) {
+      this.callbacks.onStatusChange(
+        'connecting',
+        this.isResuming && this.resumeRetryCount > 0
+          ? `Ripristino stanza ${this.roomCode}... (${this.resumeRetryCount}/${MAX_RESUME_ID_RETRIES})`
+          : undefined
+      );
+    }
 
     const peerId = roomCodeToPeerId(this.roomCode);
     const peer = new Peer(peerId, {
@@ -138,8 +342,9 @@ export class HostPeerManager {
 
     peer.on('open', () => {
       if (this.destroyed || seq !== this.peerSeq) return;
+      this.peerOpen = true;
       this.resumeRetryCount = 0;
-      this.callbacks.onStatusChange('open');
+      this.emitOpenIfAnyTransportReady();
     });
 
     peer.on('connection', (conn) => {
@@ -156,7 +361,10 @@ export class HostPeerManager {
 
     peer.on('disconnected', () => {
       if (this.destroyed || seq !== this.peerSeq) return;
-      this.callbacks.onStatusChange('disconnected', 'Connessione al broker persa, riconnessione...');
+      this.peerOpen = false;
+      if (!this.relayOpen) {
+        this.callbacks.onStatusChange('disconnected', 'Connessione al broker persa, riconnessione...');
+      }
       this.clearRetryTimer();
       this.retryTimer = window.setTimeout(() => {
         if (this.destroyed || seq !== this.peerSeq) return;
@@ -172,14 +380,17 @@ export class HostPeerManager {
 
     peer.on('error', (err) => {
       if (this.destroyed || seq !== this.peerSeq) return;
+      this.peerOpen = false;
 
       // When resuming right after a page reload, PeerJS broker may still hold the old ID for a few seconds
       if (err.type === 'unavailable-id' && this.isResuming && this.resumeRetryCount < MAX_RESUME_ID_RETRIES) {
         this.resumeRetryCount += 1;
-        this.callbacks.onStatusChange(
-          'connecting',
-          `Ripristino stanza ${this.roomCode}... (${this.resumeRetryCount}/${MAX_RESUME_ID_RETRIES})`
-        );
+        if (!this.relayOpen) {
+          this.callbacks.onStatusChange(
+            'connecting',
+            `Ripristino stanza ${this.roomCode}... (${this.resumeRetryCount}/${MAX_RESUME_ID_RETRIES})`
+          );
+        }
         this.clearRetryTimer();
         this.retryTimer = window.setTimeout(() => {
           if (!this.destroyed && seq === this.peerSeq) {
@@ -190,7 +401,9 @@ export class HostPeerManager {
       }
 
       if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') {
-        this.callbacks.onStatusChange('disconnected', 'Rete instabile, riconnessione automatica...');
+        if (!this.relayOpen) {
+          this.callbacks.onStatusChange('disconnected', 'Rete instabile, riconnessione automatica...');
+        }
         this.clearRetryTimer();
         this.retryTimer = window.setTimeout(() => {
           if (!this.destroyed && seq === this.peerSeq) {
@@ -199,6 +412,9 @@ export class HostPeerManager {
         }, 3000);
         return;
       }
+
+      // If the WSS cloud relay is open, keep the room usable even if PeerJS broker fails
+      if (this.relayOpen) return;
 
       const msg =
         err.type === 'unavailable-id'
@@ -223,6 +439,8 @@ export class HostPeerManager {
         }
       }
       const now = Date.now();
+
+      // Check WebRTC players
       this.playerConns.forEach((conn, pid) => {
         const last = this.connLastSeen.get(conn.connectionId) ?? now;
         if (!conn.open || now - last > STALE_CLIENT_MS) {
@@ -234,9 +452,38 @@ export class HostPeerManager {
           } catch {
             // ignore
           }
-          this.callbacks.onPlayerDisconnect(pid);
+          if (!this.relayPlayerClients.has(pid)) {
+            this.callbacks.onPlayerDisconnect(pid);
+          }
         }
       });
+
+      // Check WSS Relay players
+      this.relayPlayerClients.forEach((cid, pid) => {
+        const last = this.relayClientLastSeen.get(cid) ?? now;
+        if (now - last > STALE_CLIENT_MS) {
+          this.relayPlayerClients.delete(pid);
+          this.relayClientToPlayer.delete(cid);
+          this.relayClientLastSeen.delete(cid);
+          if (!this.playerConns.has(pid)) {
+            this.callbacks.onPlayerDisconnect(pid);
+          }
+        }
+      });
+
+      // Prune stale relay directors
+      let directorChanged = false;
+      this.relayDirectorClients.forEach((cid) => {
+        const last = this.relayClientLastSeen.get(cid) ?? now;
+        if (now - last > STALE_DIRECTOR_MS) {
+          this.relayDirectorClients.delete(cid);
+          this.relayClientLastSeen.delete(cid);
+          directorChanged = true;
+        }
+      });
+      if (directorChanged) {
+        this.updateDirectorCount();
+      }
     }, 6000);
   }
 
@@ -252,6 +499,14 @@ export class HostPeerManager {
         case 'join_player': {
           const cleanName = (msg.name || '').trim().slice(0, 18) || 'Giocatore';
           const player = this.callbacks.onPlayerJoin(msg.playerId, cleanName, msg.avatar);
+          // Detach any old relay session for this player so they don't stay tracked twice
+          const oldCid = this.relayPlayerClients.get(player.id);
+          if (oldCid) {
+            this.relayPlayerClients.delete(player.id);
+            this.relayClientToPlayer.delete(oldCid);
+            this.relayClientLastSeen.delete(oldCid);
+          }
+
           // Register the new connection BEFORE closing the previous one so old close event won't mark offline!
           const prev = this.playerConns.get(player.id);
           this.playerConns.set(player.id, conn);
@@ -284,7 +539,7 @@ export class HostPeerManager {
             return;
           }
           this.directorConns.set(conn.connectionId, conn);
-          this.callbacks.onDirectorCountChange(this.directorConns.size);
+          this.updateDirectorCount();
           this.send(conn, {
             type: 'welcome_director',
             state: this.callbacks.getPublicState(),
@@ -341,12 +596,14 @@ export class HostPeerManager {
         this.connToPlayerId.delete(conn.connectionId);
         if (this.playerConns.get(pid)?.connectionId === conn.connectionId) {
           this.playerConns.delete(pid);
-          this.callbacks.onPlayerDisconnect(pid);
+          if (!this.relayPlayerClients.has(pid)) {
+            this.callbacks.onPlayerDisconnect(pid);
+          }
         }
       }
       if (this.directorConns.has(conn.connectionId)) {
         this.directorConns.delete(conn.connectionId);
-        this.callbacks.onDirectorCountChange(this.directorConns.size);
+        this.updateDirectorCount();
       }
     };
 
@@ -363,6 +620,23 @@ export class HostPeerManager {
     }
   }
 
+  private flushRelayBroadcast(publicState: PublicGameState, directorSecret: DirectorSecretState) {
+    if (!this.relay?.isConnected()) return;
+    this.lastRelayBroadcastAt = Date.now();
+    if (this.relayPlayerClients.size > 0) {
+      const playerPayload: HostMessage = { type: 'state_update', state: publicState };
+      this.relay.publish(relayTopicPlayersBroadcast(this.roomCode), playerPayload);
+    }
+    if (this.relayDirectorClients.size > 0) {
+      const directorPayload: HostMessage = {
+        type: 'director_update',
+        state: publicState,
+        secret: directorSecret,
+      };
+      this.relay.publish(relayTopicDirectorsBroadcast(this.roomCode), directorPayload);
+    }
+  }
+
   public broadcastState(publicState: PublicGameState, directorSecret: DirectorSecretState) {
     const playerPayload: HostMessage = { type: 'state_update', state: publicState };
     this.playerConns.forEach((conn) => this.send(conn, playerPayload));
@@ -373,6 +647,34 @@ export class HostPeerManager {
       secret: directorSecret,
     };
     this.directorConns.forEach((conn) => this.send(conn, directorPayload));
+
+    // Also broadcast over WSS Relay if any player/director uses Relay
+    if (this.relay?.isConnected() && (this.relayPlayerClients.size > 0 || this.relayDirectorClients.size > 0)) {
+      const phaseKey = `${publicState.phase}:${publicState.trackIndex}:${publicState.isAudioPlaying}:${publicState.buzzedPlayerId ?? ''}:${publicState.state7x30?.currentSlotIndex ?? ''}:${publicState.players.length}`;
+      const isUrgent = phaseKey !== this.lastRelayPhaseKey || publicState.phase !== '7x30_active';
+      const elapsed = Date.now() - this.lastRelayBroadcastAt;
+
+      if (isUrgent || elapsed >= 180) {
+        this.lastRelayPhaseKey = phaseKey;
+        if (this.pendingRelayBroadcastTimer !== null) {
+          window.clearTimeout(this.pendingRelayBroadcastTimer);
+          this.pendingRelayBroadcastTimer = null;
+        }
+        this.flushRelayBroadcast(publicState, directorSecret);
+      } else {
+        this.latestStateForRelay = { pub: publicState, sec: directorSecret };
+        if (this.pendingRelayBroadcastTimer === null) {
+          this.pendingRelayBroadcastTimer = window.setTimeout(() => {
+            this.pendingRelayBroadcastTimer = null;
+            if (this.latestStateForRelay && !this.destroyed) {
+              const snap = this.latestStateForRelay;
+              this.latestStateForRelay = null;
+              this.flushRelayBroadcast(snap.pub, snap.sec);
+            }
+          }, 180 - elapsed);
+        }
+      }
+    }
   }
 
   public kickPlayer(playerId: string) {
@@ -390,12 +692,24 @@ export class HostPeerManager {
       this.connLastSeen.delete(conn.connectionId);
       this.playerConns.delete(playerId);
     }
+
+    const cid = this.relayPlayerClients.get(playerId);
+    if (cid) {
+      this.sendRelayDirect(cid, { type: 'kicked', reason: 'Sei stato rimosso dalla stanza.' });
+      this.relayPlayerClients.delete(playerId);
+      this.relayClientToPlayer.delete(cid);
+      this.relayClientLastSeen.delete(cid);
+    }
   }
 
   public closeRoom(reason: string) {
     const payload: HostMessage = { type: 'room_closed', reason };
     this.playerConns.forEach((conn) => this.send(conn, payload));
     this.directorConns.forEach((conn) => this.send(conn, payload));
+    if (this.relay?.isConnected()) {
+      this.relay.publish(relayTopicPlayersBroadcast(this.roomCode), payload);
+      this.relay.publish(relayTopicDirectorsBroadcast(this.roomCode), payload);
+    }
     window.setTimeout(() => {
       this.destroy();
     }, 150);
@@ -404,10 +718,16 @@ export class HostPeerManager {
   public destroy() {
     this.destroyed = true;
     this.peerSeq += 1;
+    this.peerOpen = false;
+    this.relayOpen = false;
     this.clearRetryTimer();
     if (this.staleCheckTimer !== null) {
       window.clearInterval(this.staleCheckTimer);
       this.staleCheckTimer = null;
+    }
+    if (this.pendingRelayBroadcastTimer !== null) {
+      window.clearTimeout(this.pendingRelayBroadcastTimer);
+      this.pendingRelayBroadcastTimer = null;
     }
     window.removeEventListener('online', this.handleNetworkResume);
     document.removeEventListener('visibilitychange', this.handleNetworkResume);
@@ -432,11 +752,21 @@ export class HostPeerManager {
     this.directorConns.clear();
     this.connToPlayerId.clear();
     this.connLastSeen.clear();
+    this.relayPlayerClients.clear();
+    this.relayClientToPlayer.clear();
+    this.relayDirectorClients.clear();
+    this.relayClientLastSeen.clear();
     try {
       this.peer?.destroy();
     } catch {
       // ignore
     }
     this.peer = null;
+    try {
+      this.relay?.destroy();
+    } catch {
+      // ignore
+    }
+    this.relay = null;
   }
 }

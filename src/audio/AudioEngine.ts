@@ -42,11 +42,11 @@ export class AudioEngine {
 
     this.localAudio.addEventListener('playing', () => {
       if (this.currentTrack?.source !== 'local') return;
-      this.emit({ isPlaying: true, isBuffering: false, error: null });
+      this.emit({ isPlaying: true, isBuffering: false, error: null, currentTime: this.getCurrentTime() });
     });
     this.localAudio.addEventListener('pause', () => {
       if (this.currentTrack?.source !== 'local') return;
-      this.emit({ isPlaying: false, isBuffering: false });
+      this.emit({ isPlaying: false, isBuffering: false, currentTime: this.getCurrentTime() });
     });
     this.localAudio.addEventListener('waiting', () => {
       if (this.currentTrack?.source !== 'local') return;
@@ -151,11 +151,11 @@ export class AudioEngine {
               if (this.currentTrack?.source !== 'youtube') return;
               const S = YT.PlayerState;
               if (e.data === S.PLAYING) {
-                this.emit({ isPlaying: true, isBuffering: false, error: null });
+                this.emit({ isPlaying: true, isBuffering: false, error: null, currentTime: this.getCurrentTime() });
               } else if (e.data === S.BUFFERING) {
                 this.emit({ isBuffering: true });
               } else if (e.data === S.PAUSED || e.data === S.ENDED || e.data === S.CUED) {
-                this.emit({ isPlaying: false, isBuffering: false });
+                this.emit({ isPlaying: false, isBuffering: false, currentTime: this.getCurrentTime() });
               }
             },
             onError: (e) => {
@@ -191,7 +191,12 @@ export class AudioEngine {
 
   public loadTrack(track: Track, autoPlay: boolean) {
     this.currentTrack = track;
-    this.emit({ error: null, source: track.source, isBuffering: autoPlay });
+    this.emit({
+      error: null,
+      source: track.source,
+      isBuffering: autoPlay,
+      currentTime: Math.max(0, track.startTime || 0),
+    });
 
     if (track.source === 'local') {
       // Silence YouTube
@@ -292,6 +297,7 @@ export class AudioEngine {
   }
 
   public pause() {
+    const pos = this.getCurrentTime();
     if (this.currentTrack?.source === 'local') {
       this.localAudio.pause();
     } else if (this.ytReady && this.ytPlayer) {
@@ -301,7 +307,22 @@ export class AudioEngine {
         // ignore
       }
     }
-    this.emit({ isPlaying: false, isBuffering: false });
+    this.emit({ isPlaying: false, isBuffering: false, currentTime: pos });
+  }
+
+  public getCurrentTime(): number {
+    if (this.currentTrack?.source === 'local') {
+      return Number.isFinite(this.localAudio.currentTime) ? this.localAudio.currentTime : 0;
+    }
+    if (this.currentTrack?.source === 'youtube' && this.ytReady && this.ytPlayer) {
+      try {
+        const t = this.ytPlayer.getCurrentTime();
+        return Number.isFinite(t) ? t : 0;
+      } catch {
+        return 0;
+      }
+    }
+    return 0;
   }
 
   public restart() {

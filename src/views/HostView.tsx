@@ -200,6 +200,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   }
   const engine = engineRef.current;
   const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
+  const [playbackSeq, setPlaybackSeq] = useState(0);
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
 
   const peerRef = useRef<HostPeerManager | null>(null);
@@ -315,6 +316,15 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   // Compute public & secret states
   const publicState: PublicGameState = useMemo(() => {
     const is7x30 = phase.startsWith('7x30_');
+    const activeSlotTrack =
+      is7x30 && slots7x30[currentSlot7x30]
+        ? tracks.find((t) => t.id === slots7x30[currentSlot7x30].trackId) ?? null
+        : null;
+    const syncTrack = phase === 'lobby' ? null : is7x30 ? activeSlotTrack : currentTrack;
+    const syncStart = syncTrack ? Math.max(0, syncTrack.startTime || 0) : 0;
+    const syncPos =
+      audioState.currentTime > 0 ? Math.round(audioState.currentTime * 10) / 10 : syncStart;
+
     return {
       roomCode,
       controlMode,
@@ -327,6 +337,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       totalTracks: tracks.length,
       isAudioPlaying: audioState.isPlaying,
       isAudioBuffering: audioState.isBuffering,
+      playbackSync: syncTrack
+        ? {
+            trackId: syncTrack.id,
+            source: syncTrack.source,
+            youtubeId: syncTrack.youtubeId,
+            startTime: syncStart,
+            positionSec: syncPos,
+            isPlaying: audioState.isPlaying,
+            seq: playbackSeq,
+          }
+        : null,
       buzzedPlayerId,
       buzzedReactionMs,
       lockedPlayerIds,
@@ -369,9 +390,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     players,
     playerStreaks,
     trackIndex,
-    tracks.length,
+    tracks,
     audioState.isPlaying,
     audioState.isBuffering,
+    audioState.currentTime,
+    playbackSeq,
     buzzedPlayerId,
     buzzedReactionMs,
     lockedPlayerIds,
@@ -650,6 +673,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = autoPlay ? performance.now() : null;
       setPhase(autoPlay ? 'playing' : 'ready');
+      setPlaybackSeq((s) => s + 1);
       engine.loadTrack(tr, autoPlay);
     },
     [clearAutoTimer, engine]
@@ -684,6 +708,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
+      setPlaybackSeq((s) => s + 1);
       engine.loadTrack(tr, true);
       return;
     }
@@ -725,6 +750,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     firstBuzzPerfRef.current = null;
     phaseOpenedPerfRef.current = performance.now();
     setPhase('playing');
+    setPlaybackSeq((s) => s + 1);
     engine.loadTrack(tr, true);
   }, [clearAutoTimer, engine]);
 
@@ -1003,6 +1029,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const tr = liveRef.current.tracks.find((t) => t.id === slot.trackId);
       if (!tr) return;
       setCurrentSlot7x30(slotIdx);
+      setPlaybackSeq((s) => s + 1);
       engine.loadTrack(tr, autoPlay);
 
       if (liveRef.current.controlMode === 'auto') {
@@ -1133,6 +1160,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setSlots7x30(activated);
     if (nextIdx === idx) {
       // Only 1 track left: restart it
+      setPlaybackSeq((s) => s + 1);
       engine.restart();
     } else {
       loadSlot7x30Audio(nextIdx, activated, true);

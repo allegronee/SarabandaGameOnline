@@ -16,6 +16,7 @@ import {
 import type { PublicGameState } from '../types/game';
 import { getGameModeMeta, getScoringModeMeta } from '../utils/gameModes';
 import { PlayerAvatar } from './PlayerAvatar';
+import { PlayerViewAudio } from './PlayerViewAudio';
 import { Scoreboard } from './Scoreboard';
 
 interface PlayerStageMirrorProps {
@@ -88,6 +89,9 @@ export function PlayerStageMirror({
               </span>
             )}
           </div>
+
+          {/* Synced Spoiler-Free Song Audio for Modalità View */}
+          <PlayerViewAudio playbackSync={gameState.playbackSync} />
 
           {/* === 7x30 MIRRORED BOARD === */}
           {is7x30 && gameState.state7x30 ? (
