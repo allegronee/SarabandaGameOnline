@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpToLine,
   Check,
   Edit3,
+  GripVertical,
   Loader2,
   Plus,
   Search,
@@ -55,6 +57,8 @@ export function DirectorPlaylistTab({
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editArtist, setEditArtist] = useState('');
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const debounceRef = useRef<number | null>(null);
@@ -464,15 +468,58 @@ export function DirectorPlaylistTab({
           {tracks.map((tr) => {
             const active = tr.index === currentTrackIndex;
             const isEditing = editingTrackId === tr.id;
+            const isDragged = draggedIdx === tr.index;
+            const isDropTarget = dropTargetIdx === tr.index && draggedIdx !== null && draggedIdx !== tr.index;
 
             return (
               <div
                 key={tr.id}
+                draggable={!isEditing}
+                onDragStart={(e) => {
+                  const targetEl = e.target as HTMLElement | null;
+                  if (isEditing || targetEl?.closest('[data-no-drag="true"]')) {
+                    e.preventDefault();
+                    return;
+                  }
+                  setDraggedIdx(tr.index);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(tr.index));
+                }}
+                onDragOver={(e) => {
+                  if (draggedIdx === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropTargetIdx !== tr.index) setDropTargetIdx(tr.index);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (draggedIdx !== null && draggedIdx !== tr.index) {
+                    onAction({ type: 'move_track', fromIndex: draggedIdx, toIndex: tr.index });
+                  }
+                  setDraggedIdx(null);
+                  setDropTargetIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedIdx(null);
+                  setDropTargetIdx(null);
+                }}
                 className={`rounded-xl border p-2.5 transition space-y-2 ${
-                  active ? 'border-amber-400 bg-amber-500/15' : 'border-white/10 bg-white/[0.04]'
+                  isDragged
+                    ? 'opacity-45 border-fuchsia-400 ring-2 ring-fuchsia-400/50'
+                    : isDropTarget
+                    ? 'border-cyan-400 bg-cyan-500/15 ring-2 ring-cyan-400/50'
+                    : active
+                    ? 'border-amber-400 bg-amber-500/15'
+                    : 'border-white/10 bg-white/[0.04]'
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="p-0.5 text-white/35 hover:text-white/80 cursor-grab active:cursor-grabbing shrink-0"
+                    title="Trascina per riordinare"
+                  >
+                    <GripVertical className="w-4 h-4" />
+                  </span>
                   <button
                     type="button"
                     onClick={() => onSelectTrackAndGoLive(tr.index)}
@@ -566,29 +613,45 @@ export function DirectorPlaylistTab({
                         className="rounded-lg bg-black/45 border border-white/15 px-2.5 py-1.5 text-xs text-white/90 focus:outline-none focus:border-fuchsia-400"
                       />
                     </div>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingTrackId(null)}
-                        className="rounded-lg bg-white/10 px-3 py-1 text-[11px] font-bold text-white/75 cursor-pointer"
-                      >
-                        Chiudi
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAction({
-                            type: 'update_track_meta',
-                            trackId: tr.id,
-                            title: editTitle.trim() || tr.title,
-                            artist: editArtist.trim() || tr.artist,
-                          });
-                          flash('Brano aggiornato sulla TV!');
-                        }}
-                        className="rounded-lg bg-emerald-500 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer"
-                      >
-                        Salva titolo/artista
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {tr.index > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAction({ type: 'move_track', fromIndex: tr.index, toIndex: 0 });
+                            flash('Brano spostato in cima alla scaletta!');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-400/35 px-2.5 py-1 text-[11px] font-bold text-cyan-200 cursor-pointer"
+                        >
+                          <ArrowUpToLine className="w-3 h-3" /> Sposta in cima
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTrackId(null)}
+                          className="rounded-lg bg-white/10 px-3 py-1 text-[11px] font-bold text-white/75 cursor-pointer"
+                        >
+                          Chiudi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAction({
+                              type: 'update_track_meta',
+                              trackId: tr.id,
+                              title: editTitle.trim() || tr.title,
+                              artist: editArtist.trim() || tr.artist,
+                            });
+                            flash('Brano aggiornato sulla TV!');
+                          }}
+                          className="rounded-lg bg-emerald-500 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer"
+                        >
+                          Salva titolo/artista
+                        </button>
+                      </div>
                     </div>
 
                     <TrackWaveformCue

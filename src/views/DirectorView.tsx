@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Eye,
+  EyeOff,
   Flame,
   Home,
   KeyRound,
@@ -16,9 +17,14 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Sliders,
   Timer,
   Unlock,
   Users,
+  Video,
+  VideoOff,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   XCircle,
@@ -26,6 +32,7 @@ import {
 import type { DirectorSecretState, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import type { DirectorAction } from '../net/protocol';
+import { GAME_MODE_OPTIONS, SCORING_MODE_OPTIONS } from '../utils/gameModes';
 import { DirectorPlaylistTab } from '../components/DirectorPlaylistTab';
 import { Scoreboard } from '../components/Scoreboard';
 import { TrackWaveformCue } from '../components/TrackWaveformCue';
@@ -61,7 +68,7 @@ export function DirectorView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [gameState, setGameState] = useState<PublicGameState | null>(null);
   const [secret, setSecret] = useState<DirectorSecretState | null>(null);
-  const [tab, setTab] = useState<'controls' | 'tracks' | 'players'>('controls');
+  const [tab, setTab] = useState<'controls' | 'tracks' | 'players' | 'match'>('controls');
   const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
 
   const clientRef = useRef<ClientPeerManager | null>(null);
@@ -340,23 +347,24 @@ export function DirectorView({
       )}
 
       {/* Bottom/Top Tab Switcher */}
-      <div className="grid grid-cols-3 gap-1.5 p-3 pb-0">
+      <div className="grid grid-cols-4 gap-1.5 p-3 pb-0">
         {[
-          { id: 'controls', label: 'Regia Live', icon: Mic },
+          { id: 'controls', label: 'Live', icon: Mic },
           { id: 'tracks', label: `Brani (${secret.upcomingTracks.length})`, icon: ListMusic },
-          { id: 'players', label: `Classifica (${gameState.players.length})`, icon: Users },
+          { id: 'players', label: `Punti (${gameState.players.length})`, icon: Users },
+          { id: 'match', label: 'Partita', icon: Sliders },
         ].map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id as typeof tab)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 px-1 text-[11px] font-bold transition cursor-pointer ${
               tab === id
                 ? 'bg-amber-500 text-slate-950 shadow'
                 : 'bg-white/8 text-white/70 hover:bg-white/15'
             }`}
           >
-            <Icon className="w-3.5 h-3.5" /> {label}
+            <Icon className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{label}</span>
           </button>
         ))}
       </div>
@@ -740,7 +748,263 @@ export function DirectorView({
               editable
               compact
               onAdjustScore={(pid, delta) => sendAction({ type: 'adjust_score', playerId: pid, delta })}
+              onKick={(pid) => sendAction({ type: 'kick_player', playerId: pid })}
             />
+          </div>
+        )}
+
+        {tab === 'match' && (
+          <div className="space-y-3.5">
+            {/* Control Mode + Base Points */}
+            <div className="stage-card rounded-2xl p-4 space-y-3">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                Controllo & Punti Base
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: 'set_control_mode', mode: 'host' })}
+                  className={`py-2.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                    gameState.controlMode === 'host'
+                      ? 'border-fuchsia-400 bg-fuchsia-500/25 text-white'
+                      : 'border-white/10 bg-white/5 text-white/65'
+                  }`}
+                >
+                  Con Conduttore
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: 'set_control_mode', mode: 'auto' })}
+                  className={`py-2.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                    gameState.controlMode === 'auto'
+                      ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                      : 'border-white/10 bg-white/5 text-white/65'
+                  }`}
+                >
+                  Automatica (Quiz)
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-xs font-bold text-white/70">Punti base per brano</span>
+                <div className="flex items-center gap-1.5">
+                  {[50, 100, 200].map((pts) => (
+                    <button
+                      key={pts}
+                      type="button"
+                      onClick={() => sendAction({ type: 'set_room_rules', basePoints: pts })}
+                      className={`px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                        (gameState.rules?.basePoints ?? 100) === pts
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-white/10 text-white/75'
+                      }`}
+                    >
+                      {pts}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Game Mode */}
+            <div className="stage-card rounded-2xl p-4 space-y-2.5">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-fuchsia-300">
+                Modalità di Gioco
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {GAME_MODE_OPTIONS.map((opt) => {
+                  const active = (gameState.rules?.gameMode ?? 'classic') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        sendAction({
+                          type: 'set_room_rules',
+                          gameMode: opt.id,
+                          scoringMode: opt.suggestedScoring,
+                        })
+                      }
+                      className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                        active
+                          ? 'border-fuchsia-400 bg-fuchsia-500/25 text-white'
+                          : 'border-white/10 bg-white/5 text-white/75'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">
+                        {opt.emoji} {opt.label}
+                      </div>
+                      <div className="text-[10px] text-white/60 mt-0.5 leading-snug">{opt.shortDesc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Scoring System */}
+            <div className="stage-card rounded-2xl p-4 space-y-2.5">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                Sistema di Punteggio
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {SCORING_MODE_OPTIONS.map((opt) => {
+                  const active = (gameState.rules?.scoringMode ?? 'standard') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => sendAction({ type: 'set_room_rules', scoringMode: opt.id })}
+                      className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                        active
+                          ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                          : 'border-white/10 bg-white/5 text-white/75'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">
+                        {opt.emoji} {opt.label}
+                      </div>
+                      <div className="text-[10px] text-white/60 mt-0.5 leading-snug">{opt.shortDesc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* TV Audio & Display Controls */}
+            <div className="stage-card rounded-2xl p-4 space-y-3">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                Audio & Schermo TV
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-white/75 font-semibold">Volume musica TV</span>
+                  <span className="font-mono font-bold text-cyan-200">{secret.volume ?? 85}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={secret.volume ?? 85}
+                  onChange={(e) => sendAction({ type: 'set_volume', volume: Number(e.target.value) })}
+                  className="w-full accent-fuchsia-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: 'toggle_sfx_mute' })}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    secret.sfxMuted
+                      ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                      : 'border-white/15 bg-white/8 text-white/85'
+                  }`}
+                >
+                  {secret.sfxMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-cyan-300" />}
+                  {secret.sfxMuted ? 'SFX Muti' : 'SFX Attivi'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: 'toggle_video_reveal' })}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    secret.showVideoOnReveal
+                      ? 'border-cyan-400/45 bg-cyan-500/20 text-cyan-200'
+                      : 'border-white/15 bg-white/8 text-white/65'
+                  }`}
+                >
+                  {secret.showVideoOnReveal ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
+                  Video Reveal
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: 'toggle_titles_on_host' })}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    secret.showTitlesOnHost
+                      ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                      : 'border-white/15 bg-white/8 text-white/75'
+                  }`}
+                >
+                  {secret.showTitlesOnHost ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  {secret.showTitlesOnHost ? 'Titoli PC' : 'Anti-Spoiler'}
+                </button>
+              </div>
+            </div>
+
+            {/* Launch 7x30 Picking Any Finalist */}
+            <div className="stage-card rounded-2xl p-4 space-y-2.5">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <Flame className="w-4 h-4" /> Avvia Finale 7x30 (Scegli Finalista)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {gameState.players.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={gameState.totalTracks === 0}
+                    onClick={() => {
+                      sendAction({ type: 'setup_7x30', finalistId: p.id });
+                      setTab('controls');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-3 py-2 text-xs font-bold text-amber-100 cursor-pointer"
+                  >
+                    <span>{p.avatar}</span>
+                    <span>{p.name}</span>
+                    <span className="text-[10px] text-amber-300">({p.score})</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={gameState.totalTracks === 0}
+                  onClick={() => {
+                    sendAction({ type: 'setup_7x30', finalistId: 'studio_guest' });
+                    setTab('controls');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-white/25 bg-white/5 hover:bg-white/12 disabled:opacity-40 px-3 py-2 text-xs font-semibold text-white/80 cursor-pointer"
+                >
+                  Finalista in Studio
+                </button>
+              </div>
+            </div>
+
+            {/* Room Session Actions */}
+            <div className="stage-card rounded-2xl p-4 space-y-2.5">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-white/65">
+                Azioni Stanza
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sendAction({ type: 'back_to_lobby' });
+                    setTab('controls');
+                  }}
+                  className="py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold cursor-pointer"
+                >
+                  Torna alla Lobby
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendAction({ type: 'unlock_buzzers' })}
+                  className="py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold cursor-pointer"
+                >
+                  Sblocca Buzzer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('Azzerare i punteggi di tutti i giocatori?')) {
+                      sendAction({ type: 'reset_scores' });
+                    }
+                  }}
+                  className="py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 text-xs font-bold text-rose-200 cursor-pointer"
+                >
+                  Azzera Punteggi
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </main>

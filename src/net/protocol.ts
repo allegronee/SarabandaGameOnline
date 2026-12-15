@@ -1,4 +1,4 @@
-import type { ControlMode, DirectorSecretState, Player, PublicGameState } from '../types/game';
+import type { ControlMode, DirectorSecretState, GameModeId, Player, PublicGameState, ScoringModeId } from '../types/game';
 
 export type DirectorAction =
   | { type: 'start_game' }
@@ -33,8 +33,14 @@ export type DirectorAction =
   | { type: 'resume_after_wrong' }
   | { type: 'unlock_buzzers' }
   | { type: 'set_control_mode'; mode: ControlMode }
+  | { type: 'set_room_rules'; gameMode?: GameModeId; scoringMode?: ScoringModeId; basePoints?: number }
   | { type: 'toggle_video_reveal' }
+  | { type: 'toggle_titles_on_host' }
+  | { type: 'set_volume'; volume: number }
+  | { type: 'toggle_sfx_mute' }
   | { type: 'adjust_score'; playerId: string; delta: number }
+  | { type: 'kick_player'; playerId: string }
+  | { type: 'reset_scores' }
   | { type: 'setup_7x30'; finalistId: string }
   | { type: 'start_7x30' }
   | { type: '7x30_correct' }

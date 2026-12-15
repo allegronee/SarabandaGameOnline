@@ -414,10 +414,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       isAudioPlaying: audioState.isPlaying,
       isAudioBuffering: audioState.isBuffering,
       showVideoOnReveal,
+      showTitlesOnHost,
+      volume,
+      sfxMuted,
       buzzedReactionMs,
       buzzTimings,
     };
-  }, [currentTrack, tracks, phase, slots7x30, audioState.isPlaying, audioState.isBuffering, showVideoOnReveal, buzzedReactionMs, buzzTimings]);
+  }, [currentTrack, tracks, phase, slots7x30, audioState.isPlaying, audioState.isBuffering, showVideoOnReveal, showTitlesOnHost, volume, sfxMuted, buzzedReactionMs, buzzTimings]);
 
   // Keep latest values in refs so PeerJS callbacks and timers never see stale state
   const liveRef = useRef({
@@ -1374,13 +1377,44 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         case 'set_control_mode':
           setControlMode(action.mode);
           break;
+        case 'set_room_rules':
+          if (action.gameMode) setGameMode(action.gameMode);
+          if (action.scoringMode) setScoringMode(action.scoringMode);
+          if (typeof action.basePoints === 'number' && action.basePoints >= 25) {
+            setBasePoints(Math.round(action.basePoints));
+          }
+          break;
         case 'toggle_video_reveal':
           setShowVideoOnReveal((v) => !v);
+          break;
+        case 'toggle_titles_on_host':
+          setShowTitlesOnHost((v) => !v);
+          break;
+        case 'set_volume': {
+          const clamped = Math.min(100, Math.max(0, Math.round(action.volume)));
+          setVolume(clamped);
+          engine.setVolume(clamped);
+          break;
+        }
+        case 'toggle_sfx_mute':
+          setSfxMuted((prev) => {
+            const next = !prev;
+            sfx.muted = next;
+            return next;
+          });
           break;
         case 'adjust_score':
           setPlayers((prev) =>
             prev.map((p) => (p.id === action.playerId ? { ...p, score: Math.max(0, p.score + action.delta) } : p))
           );
+          break;
+        case 'kick_player':
+          peerRef.current?.kickPlayer(action.playerId);
+          setPlayers((prev) => prev.filter((p) => p.id !== action.playerId));
+          break;
+        case 'reset_scores':
+          setPlayers((prev) => prev.map((p) => ({ ...p, score: 0 })));
+          setPlayerStreaks({});
           break;
         case 'setup_7x30':
           handleSetup7x30(action.finalistId);

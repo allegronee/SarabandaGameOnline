@@ -162,6 +162,9 @@ export interface DirectorSecretState {
   isAudioPlaying: boolean;
   isAudioBuffering: boolean;
   showVideoOnReveal: boolean;
+  showTitlesOnHost: boolean;
+  volume: number;
+  sfxMuted: boolean;
   /** Reaction time in ms of the currently buzzed player */
   buzzedReactionMs: number | null;
   /** Ordered buzz timings for the current turn (photo-finish in ms) */
