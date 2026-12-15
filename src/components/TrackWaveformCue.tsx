@@ -45,7 +45,6 @@ function buildSyntheticSpectrum(seedStr: string): number[] {
   const bars: number[] = [];
   for (let i = 0; i < BAR_COUNT; i++) {
     const pos = i / BAR_COUNT;
-    // Typical song energy curve: gentle intro -> verse -> chorus 1 -> verse 2 -> chorus 2 -> fade out
     let envelope = 0.55;
     if (pos < 0.08) envelope = 0.22 + pos * 4;
     else if (pos < 0.24) envelope = 0.48 + Math.sin(pos * 28) * 0.1;
@@ -67,6 +66,8 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
   const [durationSec, setDurationSec] = useState<number>(() =>
     track.durationSec && track.durationSec > 10 ? track.durationSec : 210
   );
+  // Optimistic local start time so dragging stays 60fps even over remote WebRTC
+  const [displayStartTime, setDisplayStartTime] = useState<number>(() => Math.max(0, Math.round(track.startTime || 0)));
 
   // Preview playback state
   const [isPreviewing, setIsPreviewing] = useState(false);
@@ -76,16 +77,26 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
 
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const lastEmitAtRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytPlayerRef = useRef<YTPlayer | null>(null);
   const ytHostRef = useRef<HTMLDivElement | null>(null);
   const pollTimerRef = useRef<number | null>(null);
-  const startTimeRef = useRef(track.startTime);
-  startTimeRef.current = track.startTime;
+  const startTimeRef = useRef(displayStartTime);
+  startTimeRef.current = displayStartTime;
 
   const canPlayPreview =
     (track.source === 'local' && Boolean(track.localUrl)) ||
     (track.source === 'youtube' && Boolean(track.youtubeId));
+
+  // Sync external startTime prop whenever user isn't actively dragging
+  useEffect(() => {
+    if (!draggingRef.current) {
+      const next = Math.max(0, Math.round(track.startTime || 0));
+      setDisplayStartTime(next);
+      startTimeRef.current = next;
+    }
+  }, [track.startTime, track.id]);
 
   // Stop & destroy any active preview cleanly
   const stopPreview = () => {
@@ -133,7 +144,6 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         if (cancelled) return;
         setAnalyzing(false);
         if (res && res.peaks.length > 0) {
-          // Resample to BAR_COUNT cleanly
           const nextBars: number[] = [];
           for (let i = 0; i < BAR_COUNT; i++) {
             const idx = Math.min(res.peaks.length - 1, Math.floor((i / BAR_COUNT) * res.peaks.length));
@@ -164,12 +174,14 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
     };
   }, []);
 
+  const safeDuration = Math.max(10, durationSec);
+  const maxSelectableSec = Math.max(1, safeDuration - 2);
+
   const seekLivePreview = (sec: number) => {
-    if (!isPreviewing) return;
-    setPlayheadSec(sec);
     if (audioRef.current) {
       try {
         audioRef.current.currentTime = sec;
+        setPlayheadSec(sec);
       } catch {
         // ignore
       }
@@ -177,9 +189,23 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
     if (ytPlayerRef.current) {
       try {
         ytPlayerRef.current.seekTo(sec, true);
+        setPlayheadSec(sec);
       } catch {
         // ignore
       }
+    }
+  };
+
+  const commitStartTime = (sec: number, immediate: boolean) => {
+    const clamped = Math.max(0, Math.min(maxSelectableSec, Math.round(sec)));
+    setDisplayStartTime(clamped);
+    startTimeRef.current = clamped;
+    seekLivePreview(clamped);
+
+    const now = Date.now();
+    if (immediate || now - lastEmitAtRef.current >= 70) {
+      lastEmitAtRef.current = now;
+      onChangeStartTime(clamped);
     }
   };
 
@@ -187,7 +213,7 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
     if (!canPlayPreview) return;
     stopPreview();
     setPreviewError(null);
-    const startSec = Math.max(0, Math.min(durationSec - 1, track.startTime || 0));
+    const startSec = Math.max(0, Math.min(maxSelectableSec, startTimeRef.current || 0));
 
     if (track.source === 'local' && track.localUrl) {
       const audio = new Audio(track.localUrl);
@@ -289,28 +315,18 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
     }
   };
 
-  const applyClientX = (clientX: number) => {
+  const secFromClientX = (clientX: number): number | null => {
     const el = waveformRef.current;
-    if (!el) return;
+    if (!el) return null;
     const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    if (rect.width <= 0) return null;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const maxSec = Math.max(1, durationSec - 2);
-    const chosenSec = Math.round(ratio * maxSec);
-    onChangeStartTime(chosenSec);
-    seekLivePreview(chosenSec);
+    return Math.round(ratio * maxSelectableSec);
   };
 
-  const safeDuration = Math.max(10, durationSec);
-  const startPct = Math.min(100, Math.max(0, (track.startTime / safeDuration) * 100));
+  const startPct = Math.min(100, Math.max(0, (displayStartTime / safeDuration) * 100));
   const playheadPct =
     playheadSec !== null ? Math.min(100, Math.max(0, (playheadSec / safeDuration) * 100)) : null;
-
-  const nudgeStart = (delta: number) => {
-    const next = Math.max(0, Math.min(safeDuration - 2, (track.startTime || 0) + delta));
-    onChangeStartTime(next);
-    seekLivePreview(next);
-  };
 
   const tickMarks = useMemo(() => {
     return [0, 0.25, 0.5, 0.75, 1].map((r) => ({
@@ -320,7 +336,15 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
   }, [safeDuration]);
 
   return (
-    <div className="rounded-xl border border-fuchsia-400/30 bg-black/45 p-3 space-y-2.5 select-none">
+    <div
+      data-no-drag="true"
+      draggable={false}
+      onDragStart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className="rounded-xl border border-fuchsia-400/30 bg-black/45 p-3 space-y-2.5 select-none"
+    >
       {/* Header row */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 font-bold text-fuchsia-200">
@@ -342,29 +366,51 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         </div>
 
         <div className="font-mono text-xs font-extrabold text-amber-300 tabular-nums">
-          Inizio: {formatSec(track.startTime)} <span className="text-white/40">/ {formatSec(safeDuration)}</span>
+          Inizio: {formatSec(displayStartTime)} <span className="text-white/40">/ {formatSec(safeDuration)}</span>
         </div>
       </div>
 
       {/* Interactive Waveform / Spectrum Scrubber */}
       <div
         ref={waveformRef}
+        draggable={false}
+        onDragStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
           draggingRef.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          applyClientX(e.clientX);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          const sec = secFromClientX(e.clientX);
+          if (sec !== null) commitStartTime(sec, true);
         }}
         onPointerMove={(e) => {
           if (!draggingRef.current) return;
-          applyClientX(e.clientX);
+          e.preventDefault();
+          e.stopPropagation();
+          const sec = secFromClientX(e.clientX);
+          if (sec !== null) commitStartTime(sec, false);
         }}
         onPointerUp={(e) => {
+          if (!draggingRef.current) return;
           draggingRef.current = false;
           try {
             e.currentTarget.releasePointerCapture(e.pointerId);
           } catch {
             // ignore
           }
+          const sec = secFromClientX(e.clientX);
+          if (sec !== null) commitStartTime(sec, true);
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          onChangeStartTime(startTimeRef.current);
         }}
         className={`relative w-full rounded-xl bg-[#07041a] border border-white/10 px-1.5 py-2 cursor-ew-resize touch-none overflow-hidden ${
           compact ? 'h-16' : 'h-20'
@@ -378,7 +424,7 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         />
 
         {/* Spectrum Bars */}
-        <div className="relative z-0 flex items-center justify-between gap-[1.5px] w-full h-full">
+        <div className="pointer-events-none relative z-0 flex items-center justify-between gap-[1.5px] w-full h-full">
           {peaks.map((amp, idx) => {
             const barPct = ((idx + 0.5) / peaks.length) * 100;
             const isBeforeStart = barPct < startPct;
@@ -386,7 +432,7 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
             return (
               <div
                 key={idx}
-                className={`flex-1 rounded-full transition-colors duration-75 ${
+                className={`flex-1 rounded-full ${
                   isBeforeStart
                     ? 'bg-white/20'
                     : isPlayed
@@ -404,8 +450,8 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
           className="pointer-events-none absolute top-0 bottom-0 z-20 flex flex-col items-center -translate-x-1/2"
           style={{ left: `${startPct}%` }}
         >
-          <span className="rounded bg-amber-400 text-slate-950 px-1 py-0.2 text-[9px] font-mono font-black leading-tight shadow">
-            {formatSec(track.startTime)}
+          <span className="rounded bg-amber-400 text-slate-950 px-1 py-0.5 text-[9px] font-mono font-black leading-none shadow">
+            {formatSec(displayStartTime)}
           </span>
           <div className="w-0.5 flex-1 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
         </div>
@@ -419,8 +465,19 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         )}
       </div>
 
+      {/* Precision Range Scrubber synced with waveform */}
+      <input
+        type="range"
+        min={0}
+        max={maxSelectableSec}
+        value={Math.min(maxSelectableSec, displayStartTime)}
+        onChange={(e) => commitStartTime(Number(e.target.value), true)}
+        aria-label="Punto di inizio del brano in secondi"
+        className="w-full h-1.5 accent-amber-400 cursor-pointer"
+      />
+
       {/* Time axis labels */}
-      <div className="flex items-center justify-between text-[9px] font-mono text-white/40 px-0.5 -mt-1">
+      <div className="flex items-center justify-between text-[9px] font-mono text-white/40 px-0.5 -mt-1.5">
         {tickMarks.map((t) => (
           <span key={t.ratio}>{t.label}</span>
         ))}
@@ -450,8 +507,8 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
               {isLoadingPreview
                 ? 'Caricamento...'
                 : isPreviewing
-                ? `Stop (${formatSec(playheadSec ?? track.startTime)})`
-                : `Preview da ${formatSec(track.startTime)}`}
+                ? `Stop (${formatSec(playheadSec ?? displayStartTime)})`
+                : `Preview da ${formatSec(displayStartTime)}`}
             </button>
           ) : (
             <span className="text-[10px] text-white/45">
@@ -462,7 +519,7 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
           {isPreviewing && playheadSec !== null && (
             <button
               type="button"
-              onClick={() => onChangeStartTime(Math.floor(playheadSec))}
+              onClick={() => commitStartTime(Math.floor(playheadSec), true)}
               className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 cursor-pointer transition"
               title="Salva il secondo attuale come punto di partenza"
             >
@@ -475,7 +532,7 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => nudgeStart(-5)}
+            onClick={() => commitStartTime(displayStartTime - 5, true)}
             className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
             title="Indietro di 5 secondi"
           >
@@ -483,19 +540,16 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
           </button>
           <button
             type="button"
-            onClick={() => nudgeStart(5)}
+            onClick={() => commitStartTime(displayStartTime + 5, true)}
             className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
             title="Avanti di 5 secondi"
           >
             <Plus className="w-3 h-3" /> 5s
           </button>
-          {track.startTime > 0 && (
+          {displayStartTime > 0 && (
             <button
               type="button"
-              onClick={() => {
-                onChangeStartTime(0);
-                seekLivePreview(0);
-              }}
+              onClick={() => commitStartTime(0, true)}
               className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/60 hover:text-white cursor-pointer"
               title="Torna a 0:00"
             >

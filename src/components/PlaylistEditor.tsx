@@ -1547,14 +1547,21 @@ export function PlaylistEditor({
             const missingLocal = track.source === 'local' && !track.localUrl;
             const isDragged = draggedIdx === idx;
             const isDropTarget = dropTargetIdx === idx && draggedIdx !== null && draggedIdx !== idx;
+            const isSpectrumOpen = expandedSpectrumId === track.id;
 
             return (
               <div
                 key={track.id}
-                draggable
+                draggable={!isSpectrumOpen}
                 onDragStart={(e) => {
+                  const targetEl = e.target as HTMLElement | null;
                   const activeTag = document.activeElement?.tagName;
-                  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+                  if (
+                    isSpectrumOpen ||
+                    activeTag === 'INPUT' ||
+                    activeTag === 'TEXTAREA' ||
+                    targetEl?.closest('[data-no-drag="true"]')
+                  ) {
                     e.preventDefault();
                     return;
                   }
