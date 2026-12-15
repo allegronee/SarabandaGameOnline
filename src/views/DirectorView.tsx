@@ -26,6 +26,7 @@ import {
 import type { DirectorSecretState, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import type { DirectorAction } from '../net/protocol';
+import { DirectorPlaylistTab } from '../components/DirectorPlaylistTab';
 import { Scoreboard } from '../components/Scoreboard';
 import { TrackWaveformCue } from '../components/TrackWaveformCue';
 import { clearDirectorSession, loadDirectorSession, saveDirectorSession } from '../utils/session';
@@ -719,37 +720,15 @@ export function DirectorView({
         )}
 
         {tab === 'tracks' && (
-          <div className="space-y-2">
-            {secret.upcomingTracks.map((tr) => {
-              const active = tr.index === gameState.trackIndex;
-              return (
-                <button
-                  key={tr.id}
-                  type="button"
-                  onClick={() => {
-                    sendAction({ type: 'select_track', index: tr.index });
-                    setTab('controls');
-                  }}
-                  className={`w-full text-left rounded-xl border p-3 flex items-center gap-3 cursor-pointer transition ${
-                    active
-                      ? 'border-amber-400 bg-amber-500/20'
-                      : 'border-white/10 bg-white/[0.04] hover:bg-white/10'
-                  }`}
-                >
-                  <span className="font-display text-sm font-bold text-white/60 w-6 text-center">
-                    {tr.index + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-bold text-sm truncate">{tr.title}</div>
-                    <div className="text-xs text-white/60 truncate">{tr.artist}</div>
-                  </div>
-                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/10">
-                    {tr.source === 'youtube' ? 'YT' : 'MP3'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <DirectorPlaylistTab
+            tracks={secret.upcomingTracks}
+            currentTrackIndex={gameState.trackIndex}
+            onAction={sendAction}
+            onSelectTrackAndGoLive={(index) => {
+              sendAction({ type: 'select_track', index });
+              setTab('controls');
+            }}
+          />
         )}
 
         {tab === 'players' && (

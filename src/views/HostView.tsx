@@ -62,6 +62,7 @@ import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
 import type { DirectorAction } from '../net/protocol';
 import {
   buildQuizChoices,
+  createTrackId,
   loadPlaylistFromStorage,
   savePlaylistToStorage,
 } from '../utils/playlist';
@@ -405,6 +406,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         title: t.title,
         artist: t.artist,
         source: t.source,
+        startTime: t.startTime,
+        youtubeId: t.youtubeId,
+        durationSec: t.durationSec,
       })),
       slots7x30Secret: is7x30 ? slots7x30 : null,
       isAudioPlaying: audioState.isPlaying,
@@ -1255,6 +1259,101 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           setTracks((prev) =>
             prev.map((t) => (t.id === action.trackId ? { ...t, startTime: safeStart } : t))
           );
+          break;
+        }
+        case 'add_tracks': {
+          const incoming: Track[] = (action.tracks || [])
+            .filter((t) => t && t.youtubeId)
+            .map((t) => ({
+              id: createTrackId(),
+              title: (t.title || '').trim() || `Brano YouTube (${t.youtubeId})`,
+              artist: (t.artist || '').trim() || 'YouTube',
+              source: 'youtube' as const,
+              youtubeId: t.youtubeId,
+              youtubeUrl: t.youtubeUrl || `https://www.youtube.com/watch?v=${t.youtubeId}`,
+              startTime: Math.max(0, Math.round(t.startTime ?? 0)),
+              durationSec: t.durationSec,
+              embedStatus: 'untested' as const,
+            }));
+          if (incoming.length === 0) break;
+          setTracks((prev) => {
+            if (action.replace) return incoming;
+            const existingIds = new Set(prev.map((t) => t.youtubeId).filter(Boolean));
+            const uniqueNew = incoming.filter((t) => !existingIds.has(t.youtubeId));
+            return [...prev, ...uniqueNew];
+          });
+          break;
+        }
+        case 'remove_track': {
+          setTracks((prev) => {
+            const removedIdx = prev.findIndex((t) => t.id === action.trackId);
+            if (removedIdx < 0) return prev;
+            const next = prev.filter((t) => t.id !== action.trackId);
+            setTrackIndex((curIdx) => {
+              if (next.length === 0) return 0;
+              if (removedIdx < curIdx) return Math.max(0, curIdx - 1);
+              return Math.min(curIdx, next.length - 1);
+            });
+            return next;
+          });
+          break;
+        }
+        case 'move_track': {
+          setTracks((prev) => {
+            const { fromIndex, toIndex } = action;
+            if (
+              fromIndex === toIndex ||
+              fromIndex < 0 ||
+              toIndex < 0 ||
+              fromIndex >= prev.length ||
+              toIndex >= prev.length
+            ) {
+              return prev;
+            }
+            const copy = [...prev];
+            const [moved] = copy.splice(fromIndex, 1);
+            copy.splice(toIndex, 0, moved);
+            setTrackIndex((curIdx) => {
+              if (curIdx === fromIndex) return toIndex;
+              if (fromIndex < curIdx && toIndex >= curIdx) return curIdx - 1;
+              if (fromIndex > curIdx && toIndex <= curIdx) return curIdx + 1;
+              return curIdx;
+            });
+            return copy;
+          });
+          break;
+        }
+        case 'update_track_meta': {
+          setTracks((prev) =>
+            prev.map((t) => {
+              if (t.id !== action.trackId) return t;
+              return {
+                ...t,
+                title: action.title !== undefined ? action.title : t.title,
+                artist: action.artist !== undefined ? action.artist : t.artist,
+                startTime:
+                  action.startTime !== undefined ? Math.max(0, Math.round(action.startTime)) : t.startTime,
+              };
+            })
+          );
+          break;
+        }
+        case 'shuffle_tracks': {
+          setTracks((prev) => {
+            const copy = [...prev];
+            for (let i = copy.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+          });
+          break;
+        }
+        case 'clear_tracks': {
+          engine.stopAll();
+          clearAutoTimer();
+          setTracks([]);
+          setTrackIndex(0);
           break;
         }
         case 'reveal':

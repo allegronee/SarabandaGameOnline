@@ -10,6 +10,23 @@ export type DirectorAction =
   | { type: 'prev_track' }
   | { type: 'select_track'; index: number }
   | { type: 'set_track_start_time'; trackId: string; startTime: number }
+  | {
+      type: 'add_tracks';
+      tracks: Array<{
+        title: string;
+        artist: string;
+        youtubeId: string;
+        youtubeUrl: string;
+        startTime?: number;
+        durationSec?: number;
+      }>;
+      replace?: boolean;
+    }
+  | { type: 'remove_track'; trackId: string }
+  | { type: 'move_track'; fromIndex: number; toIndex: number }
+  | { type: 'update_track_meta'; trackId: string; title?: string; artist?: string; startTime?: number }
+  | { type: 'shuffle_tracks' }
+  | { type: 'clear_tracks' }
   | { type: 'reveal' }
   | { type: 'judge_correct' }
   | { type: 'judge_wrong' }

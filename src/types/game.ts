@@ -154,6 +154,9 @@ export interface DirectorSecretState {
     title: string;
     artist: string;
     source: TrackSource;
+    startTime: number;
+    youtubeId?: string;
+    durationSec?: number;
   }>;
   slots7x30Secret: Slot7x30[] | null;
   isAudioPlaying: boolean;
