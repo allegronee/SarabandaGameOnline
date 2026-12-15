@@ -39,82 +39,94 @@ export function Scoreboard({
         const isBuzzed = buzzedPlayerId === p.id;
         const isLocked = lockedPlayerIds.includes(p.id);
         const isLeader = p.score > 0 && p.score === topScore;
+        const hasAdminControls = editable && (Boolean(onAdjustScore) || Boolean(onKick));
 
         return (
           <div
             key={p.id}
-            className={`group relative flex items-center gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
+            className={`group relative rounded-xl border px-3 py-2.5 transition-all ${
               isBuzzed
-                ? 'border-amber-400 bg-amber-500/20 shadow-lg shadow-amber-500/30 scale-[1.02]'
+                ? 'border-amber-400 bg-amber-500/20 shadow-lg shadow-amber-500/30 scale-[1.01]'
                 : isLocked
-                ? 'border-rose-500/30 bg-rose-950/30 opacity-60'
+                ? 'border-rose-500/30 bg-rose-950/30 opacity-65'
                 : 'border-white/10 bg-white/[0.04] hover:border-white/20'
             }`}
           >
-            <div className="font-display text-sm font-bold text-white/45 w-5 text-center">
-              {isLeader ? <Crown className="w-4 h-4 text-amber-400 mx-auto" /> : `#${idx + 1}`}
-            </div>
+            {/* Primary Row: Rank + Avatar + Full Uncropped Name + Score */}
+            <div className="flex items-center gap-2.5">
+              <div className="font-display text-xs font-bold text-white/45 w-5 text-center shrink-0">
+                {isLeader ? <Crown className="w-4 h-4 text-amber-400 mx-auto" /> : `#${idx + 1}`}
+              </div>
 
-            <div
-              className="w-10 h-10 rounded-full flex items-center justify-center text-xl shrink-0 border-2 shadow-md"
-              style={{ borderColor: p.color, backgroundColor: `${p.color}26` }}
-            >
-              {p.avatar}
-            </div>
+              <div
+                className="w-9 h-9 rounded-full flex items-center justify-center text-lg shrink-0 border-2 shadow-md"
+                style={{ borderColor: p.color, backgroundColor: `${p.color}26` }}
+              >
+                {p.avatar}
+              </div>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold truncate text-sm sm:text-base">{p.name}</span>
-                {p.connected ? (
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                ) : (
-                  <WifiOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start gap-1.5">
+                  <span className="font-bold text-sm sm:text-[15px] leading-snug break-words text-white">
+                    {p.name}
+                  </span>
+                  <span className="mt-1 shrink-0" title={p.connected ? 'Connesso' : 'Disconnesso'}>
+                    {p.connected ? (
+                      <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <WifiOff className="w-3.5 h-3.5 text-rose-400" />
+                    )}
+                  </span>
+                </div>
+                {(isBuzzed || isLocked || !p.connected) && (
+                  <div className="text-[11px] text-white/50 flex items-center gap-2 mt-0.5">
+                    {isBuzzed && <span className="text-amber-300 font-bold uppercase tracking-wider">PRENOTATO!</span>}
+                    {!isBuzzed && isLocked && <span className="text-rose-300 font-semibold">Bloccato questo turno</span>}
+                    {!isBuzzed && !isLocked && !p.connected && <span className="text-rose-300">Disconnesso</span>}
+                  </div>
                 )}
               </div>
-              <div className="text-[11px] text-white/50 flex items-center gap-2">
-                {isBuzzed && <span className="text-amber-300 font-bold uppercase tracking-wider">PRENOTATO!</span>}
-                {!isBuzzed && isLocked && <span className="text-rose-300 font-semibold">Bloccato questo turno</span>}
-                {!isBuzzed && !isLocked && !p.connected && <span className="text-rose-300">Disconnesso</span>}
-              </div>
-            </div>
 
-            <div className="flex items-center gap-2">
-              {editable && onAdjustScore && (
-                <div className="hidden group-hover:flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onAdjustScore(p.id, -50)}
-                    className="p-1 rounded bg-white/10 hover:bg-rose-500/40 text-white/80 cursor-pointer"
-                    title="-50 punti"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAdjustScore(p.id, 50)}
-                    className="p-1 rounded bg-white/10 hover:bg-emerald-500/40 text-white/80 cursor-pointer"
-                    title="+50 punti"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <div className="font-display text-xl font-bold text-amber-300 tabular-nums min-w-[3.2rem] text-right">
+              <div className="font-display text-lg sm:text-xl font-bold text-amber-300 tabular-nums shrink-0 text-right pl-1">
                 {p.score}
               </div>
-
-              {editable && onKick && (
-                <button
-                  type="button"
-                  onClick={() => onKick(p.id)}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/30 text-white/50 hover:text-rose-200 transition cursor-pointer"
-                  title="Rimuovi giocatore"
-                >
-                  <UserX className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
+
+            {/* Admin Controls on Dedicated Compact Row (never squishes the player's name!) */}
+            {hasAdminControls && (
+              <div className="hidden group-hover:flex group-focus-within:flex items-center justify-end gap-1.5 mt-2 pt-2 border-t border-white/10">
+                {onAdjustScore && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onAdjustScore(p.id, -50)}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-white/10 hover:bg-rose-500/40 text-[11px] font-bold text-white/85 cursor-pointer"
+                      title="Togli 50 punti"
+                    >
+                      <Minus className="w-3 h-3" /> 50
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAdjustScore(p.id, 50)}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-white/10 hover:bg-emerald-500/40 text-[11px] font-bold text-white/85 cursor-pointer"
+                      title="Aggiungi 50 punti"
+                    >
+                      <Plus className="w-3 h-3" /> 50
+                    </button>
+                  </>
+                )}
+                {onKick && (
+                  <button
+                    type="button"
+                    onClick={() => onKick(p.id)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/35 text-[11px] font-bold text-rose-200 cursor-pointer ml-1"
+                    title="Rimuovi giocatore dalla stanza"
+                  >
+                    <UserX className="w-3 h-3" /> Rimuovi
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         );
       })}

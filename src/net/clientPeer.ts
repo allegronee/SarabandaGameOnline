@@ -3,7 +3,7 @@ import type { DirectorSecretState, Player, PublicGameState } from '../types/game
 import { roomCodeToPeerId } from '../utils/room';
 import { PEER_ICE_CONFIG, type ClientMessage, type DirectorAction, type HostMessage } from './protocol';
 
-export type ClientConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error' | 'kicked';
+export type ClientConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error' | 'kicked' | 'closed';
 
 export interface ClientPeerCallbacks {
   onStatusChange: (status: ClientConnectionStatus, message?: string) => void;
@@ -218,6 +218,11 @@ export class ClientPeerManager {
           case 'kicked':
             this.keepRetrying = false;
             this.callbacks.onStatusChange('kicked', msg.reason);
+            this.disconnect();
+            break;
+          case 'room_closed':
+            this.keepRetrying = false;
+            this.callbacks.onStatusChange('closed', msg.reason);
             this.disconnect();
             break;
         }

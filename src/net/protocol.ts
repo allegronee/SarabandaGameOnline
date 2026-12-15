@@ -39,7 +39,8 @@ export type HostMessage =
   | { type: 'director_update'; state: PublicGameState; secret: DirectorSecretState }
   | { type: 'buzz_ack'; accepted: boolean; winnerName?: string }
   | { type: 'pong'; sentAt: number; hostTime: number }
-  | { type: 'kicked'; reason: string };
+  | { type: 'kicked'; reason: string }
+  | { type: 'room_closed'; reason: string };
 
 export const PEER_ICE_CONFIG: RTCConfiguration = {
   iceServers: [

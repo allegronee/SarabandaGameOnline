@@ -234,9 +234,10 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
       onStatusChange: (st, msg) => {
         setStatus(st);
         setStatusMsg(msg ?? null);
-        if (st === 'kicked') {
+        if (st === 'kicked' || st === 'closed') {
           clearPlayerSession();
           savedSession.current = null;
+          setGameState(null);
         }
       },
       onWelcomePlayer: (player, state) => {
@@ -372,7 +373,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
   }
 
   // === JOIN FORM SCREEN ===
-  if (status === 'idle' || status === 'error' || status === 'kicked' || !gameState) {
+  if (status === 'idle' || status === 'error' || status === 'kicked' || status === 'closed' || !gameState) {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center p-4">
         <div className="stage-card rounded-3xl p-6 max-w-sm w-full space-y-5 relative">
@@ -493,6 +494,8 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                 className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold text-center ${
                   status === 'error' || status === 'kicked'
                     ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+                    : status === 'closed'
+                    ? 'bg-amber-500/20 border border-amber-400/40 text-amber-200'
                     : 'bg-cyan-500/15 border border-cyan-400/30 text-cyan-200'
                 }`}
               >
@@ -578,7 +581,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
             {me?.avatar || avatar}
           </div>
           <div className="min-w-0">
-            <div className="font-bold text-sm truncate">{me?.name || name}</div>
+            <div className="font-bold text-sm leading-tight break-words">{me?.name || name}</div>
             <div className="flex items-center gap-1.5 text-[11px] text-white/55">
               {status === 'connected' ? (
                 <Wifi className="w-3 h-3 text-emerald-400" />

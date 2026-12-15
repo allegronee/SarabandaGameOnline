@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import {
   CheckCircle2,
+  Clock,
   Crown,
   Eye,
   EyeOff,
@@ -81,6 +82,8 @@ const AUTO_ANSWER_MS = 9000;
 const POINTS_CORRECT = 100;
 const POINTS_7X30_WIN = 500;
 const POINTS_7X30_PER_SONG = 50;
+const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minuti
+const INACTIVITY_WARNING_MS = 2 * 60 * 1000;  // avviso negli ultimi 2 minuti
 
 export function HostView({ resumeSavedSession = false, onExitHome }: HostViewProps) {
   const restoredSessionRef = useRef(resumeSavedSession ? loadHostSession() : null);
@@ -125,6 +128,14 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [showProfileModal, setShowProfileModal] = useState(false);
   const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
   const [showSidebarInFullscreen, setShowSidebarInFullscreen] = useState(true);
+  const [roomAutoClosed, setRoomAutoClosed] = useState(false);
+  const [idleWarningSec, setIdleWarningSec] = useState<number | null>(null);
+  const lastActivityAtRef = useRef<number>(Date.now());
+
+  const touchActivity = useCallback(() => {
+    lastActivityAtRef.current = Date.now();
+    setIdleWarningSec((prev) => (prev !== null ? null : prev));
+  }, []);
 
   useEffect(() => {
     return subscribeAccountChanges(() => setAccount(getActiveAccount()));
@@ -162,6 +173,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
   // Persist active Host room & scores so accidental page refresh/close can resume seamlessly
   useEffect(() => {
+    if (roomAutoClosed) return;
     saveHostSession({
       roomCode,
       directorPin,
@@ -179,6 +191,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       showVideoOnReveal,
     });
   }, [
+    roomAutoClosed,
     roomCode,
     directorPin,
     players,
@@ -197,7 +210,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
   // Warn before accidental tab close while a match is underway
   useEffect(() => {
-    const hasActiveMatch = players.length > 0 || phase !== 'lobby';
+    const hasActiveMatch = !roomAutoClosed && (players.length > 0 || phase !== 'lobby');
     if (!hasActiveMatch) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -205,7 +218,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [players.length, phase]);
+  }, [roomAutoClosed, players.length, phase]);
 
   // Clamp trackIndex when tracks list shrinks
   useEffect(() => {
@@ -388,6 +401,56 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }
     setAnswerDeadlineMs(null);
   }, []);
+
+  // Track user interactions & auto-close room after extended inactivity
+  useEffect(() => {
+    if (roomAutoClosed) return;
+    const onUserActivity = () => touchActivity();
+    window.addEventListener('pointerdown', onUserActivity, { passive: true });
+    window.addEventListener('keydown', onUserActivity);
+
+    const interval = window.setInterval(() => {
+      // Active audio playback always counts as activity
+      if (liveRef.current.audioState.isPlaying) {
+        lastActivityAtRef.current = Date.now();
+        setIdleWarningSec((prev) => (prev !== null ? null : prev));
+        return;
+      }
+
+      const elapsed = Date.now() - lastActivityAtRef.current;
+      const remaining = INACTIVITY_TIMEOUT_MS - elapsed;
+
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        engine.stopAll();
+        clearAutoTimer();
+        clearHostSession();
+        void exitFullscreen();
+        peerRef.current?.closeRoom('La stanza è stata chiusa automaticamente per inattività.');
+        peerRef.current = null;
+        setIdleWarningSec(null);
+        setRoomAutoClosed(true);
+        return;
+      }
+
+      if (remaining <= INACTIVITY_WARNING_MS) {
+        setIdleWarningSec(Math.ceil(remaining / 1000));
+      } else {
+        setIdleWarningSec((prev) => (prev !== null ? null : prev));
+      }
+    }, 1000);
+
+    return () => {
+      window.removeEventListener('pointerdown', onUserActivity);
+      window.removeEventListener('keydown', onUserActivity);
+      window.clearInterval(interval);
+    };
+  }, [roomAutoClosed, touchActivity, engine, clearAutoTimer, exitFullscreen]);
+
+  // Reset inactivity timer whenever game phase or track changes
+  useEffect(() => {
+    touchActivity();
+  }, [phase, trackIndex, touchActivity]);
 
   // === GAME ACTIONS ===
 
@@ -966,6 +1029,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
   // Initialize HostPeerManager
   useEffect(() => {
+    if (roomAutoClosed) return;
     const manager = new HostPeerManager(
       roomCode,
       directorPin,
@@ -975,6 +1039,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           setPeerError(err ?? null);
         },
         onPlayerJoin: (playerId, name, avatar) => {
+          touchActivity();
           const currentPlayers = liveRef.current.players;
           const normalizedName = name.trim().toLowerCase();
           // Match by persistent playerId first, or reclaim a currently disconnected player's seat by exact name
@@ -1013,13 +1078,23 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         onPlayerPing: (playerId, pingMs) => {
           setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, pingMs } : p)));
         },
-        onBuzz: (playerId) => handleBuzz(playerId),
-        onQuizAnswer: (playerId, choiceId) => handleQuizAnswer(playerId, choiceId),
+        onBuzz: (playerId) => {
+          touchActivity();
+          return handleBuzz(playerId);
+        },
+        onQuizAnswer: (playerId, choiceId) => {
+          touchActivity();
+          handleQuizAnswer(playerId, choiceId);
+        },
         onQuiz7x30Pass: (playerId) => {
+          touchActivity();
           const { finalistId: fid } = liveRef.current;
           if (!fid || fid === playerId) handle7x30Pass();
         },
-        onDirectorAction: (action) => handleDirectorAction(action),
+        onDirectorAction: (action) => {
+          touchActivity();
+          handleDirectorAction(action);
+        },
         onDirectorCountChange: (count) => setDirectorCount(count),
         getPublicState: () => liveRef.current.publicState,
         getDirectorSecret: () => liveRef.current.directorSecret,
@@ -1034,7 +1109,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       manager.destroy();
       peerRef.current = null;
     };
-  }, [roomCode, directorPin, isResumingRoom, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction]);
+  }, [roomAutoClosed, roomCode, directorPin, isResumingRoom, touchActivity, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction]);
 
   // Keyboard shortcuts for fast TV hosting
   useEffect(() => {
@@ -1045,8 +1120,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       }
 
       const { phase: p, audioState: a } = liveRef.current;
+      const lowerKey = e.key.toLowerCase();
+      const noCtrlAlt = !e.ctrlKey && !e.metaKey && !e.altKey;
 
-      if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (lowerKey === 'f' && noCtrlAlt) {
         e.preventDefault();
         toggleFullscreen();
         return;
@@ -1056,7 +1133,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         if (e.key === 'Enter') {
           e.preventDefault();
           handle7x30Correct();
-        } else if (e.key === ' ' || e.key.toLowerCase() === 'p') {
+        } else if (e.key === ' ' || lowerKey === 'p') {
           e.preventDefault();
           handle7x30Pass();
         }
@@ -1067,11 +1144,26 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         if (e.key === 'Enter') {
           e.preventDefault();
           handleJudgeCorrect();
-        } else if (e.key.toLowerCase() === 'x' || e.key === 'Backspace') {
+          return;
+        } else if (lowerKey === 'x' || e.key === 'Backspace') {
           e.preventDefault();
           handleJudgeWrong(false);
+          return;
         }
-        return;
+      }
+
+      if (p === 'ready' || p === 'playing' || p === 'revealed' || p === 'buzzed') {
+        if ((e.key === 'ArrowRight' || (lowerKey === 'n' && noCtrlAlt)) && !e.repeat) {
+          e.preventDefault();
+          // Shift + → / Shift + N loads next track AND starts playback right away
+          loadClassicTrack(liveRef.current.trackIndex + 1, e.shiftKey);
+          return;
+        }
+        if ((e.key === 'ArrowLeft' || (lowerKey === 'b' && noCtrlAlt)) && !e.repeat) {
+          e.preventDefault();
+          loadClassicTrack(liveRef.current.trackIndex - 1, e.shiftKey);
+          return;
+        }
       }
 
       if (p === 'ready' || p === 'playing' || p === 'revealed') {
@@ -1079,15 +1171,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           e.preventDefault();
           if (a.isPlaying) handlePause();
           else handlePlay();
-        } else if (e.key.toLowerCase() === 'r') {
+        } else if (lowerKey === 'r' && noCtrlAlt) {
           e.preventDefault();
           handleReveal();
-        } else if (e.key === 'ArrowRight') {
+        } else if (p === 'revealed' && e.key === 'Enter') {
           e.preventDefault();
           loadClassicTrack(liveRef.current.trackIndex + 1, false);
-        } else if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          loadClassicTrack(liveRef.current.trackIndex - 1, false);
         }
       }
     };
@@ -1103,6 +1192,56 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const isGameFullscreen = isFullscreen && phase !== 'lobby';
   const shouldShowYouTubeVideo =
     phase === 'revealed' && currentTrack?.source === 'youtube' && showVideoOnReveal;
+
+  if (roomAutoClosed) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-4">
+        <div className="stage-card rounded-3xl p-7 max-w-md w-full text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center mx-auto">
+            <Clock className="w-8 h-8 text-amber-300" />
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold uppercase tracking-[0.2em] text-amber-300">
+              Stanza {roomCode}
+            </div>
+            <h1 className="font-display text-3xl font-extrabold text-white">Stanza chiusa per inattività</h1>
+            <p className="text-sm text-white/70 leading-relaxed">
+              Nessuna attività rilevata negli ultimi 15 minuti. La stanza è stata chiusa automaticamente e tutti i
+              dispositivi sono stati scollegati.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setIsResumingRoom(false);
+                setShowRestoredBanner(false);
+                setPlayers([]);
+                setPhase('lobby');
+                setBuzzedPlayerId(null);
+                setLockedPlayerIds([]);
+                setLastOutcome(null);
+                setDirectorPin(generatePin());
+                setRoomCode(generateRoomCode());
+                touchActivity();
+                setRoomAutoClosed(false);
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-amber-500 hover:brightness-110 py-3.5 px-4 text-sm font-extrabold shadow-lg cursor-pointer transition"
+            >
+              <Play className="w-4 h-4 fill-current" /> Crea Nuova Stanza
+            </button>
+            <button
+              type="button"
+              onClick={onExitHome}
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/15 py-3.5 px-4 text-sm font-bold text-white/85 cursor-pointer transition"
+            >
+              <Home className="w-4 h-4" /> Home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`min-h-dvh flex flex-col ${isGameFullscreen ? 'bg-[#050314]' : ''}`}>
@@ -1385,6 +1524,28 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           isGameFullscreen ? 'max-w-none px-4 sm:px-8 py-4' : 'max-w-7xl px-3 sm:px-6 py-5'
         }`}
       >
+        {idleWarningSec !== null && (
+          <div className="lg:col-span-12 rounded-2xl border-2 border-amber-400/60 bg-amber-500/20 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-100 shadow-lg">
+            <div className="flex items-center gap-2.5">
+              <Clock className="w-5 h-5 text-amber-300 shrink-0 animate-pulse" />
+              <span>
+                <strong>Inattività rilevata:</strong> la stanza {roomCode} si chiuderà automaticamente tra{' '}
+                <strong className="font-display text-base tabular-nums text-white">
+                  {Math.floor(idleWarningSec / 60)}:{String(idleWarningSec % 60).padStart(2, '0')}
+                </strong>
+                .
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={touchActivity}
+              className="rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs px-3.5 py-2 cursor-pointer transition shrink-0"
+            >
+              Mantieni stanza aperta
+            </button>
+          </div>
+        )}
+
         {showRestoredBanner && (
           <div className="lg:col-span-12 rounded-2xl border border-emerald-400/45 bg-emerald-500/15 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-emerald-100">
             <div className="flex items-center gap-2.5">
@@ -1726,7 +1887,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       type="button"
                       onClick={() => loadClassicTrack(trackIndex - 1, false)}
                       className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
-                      title="Brano precedente [←]"
+                      title="Brano precedente [B / ←]"
                     >
                       <SkipBack className="w-5 h-5" />
                     </button>
@@ -1762,9 +1923,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       type="button"
                       onClick={() => loadClassicTrack(trackIndex + 1, false)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2.5 text-sm font-bold cursor-pointer transition"
-                      title="Prossimo brano [→]"
+                      title="Prossimo brano [N / →] • Tieni Shift per avviare subito Play"
                     >
-                      Prossimo <SkipForward className="w-4 h-4" />
+                      Prossimo <span className="text-[11px] font-semibold text-white/60">[N / →]</span>{' '}
+                      <SkipForward className="w-4 h-4" />
                     </button>
                   </div>
 
@@ -1966,11 +2128,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               </div>
               <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                 <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Spazio</kbd> Play / Pausa</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / 7x30 OK</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / Avanti</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">N / →</kbd> Prossimo brano</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">B / ←</kbd> Precedente</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Shift+N</kbd> Prossimo + Play</div>
                 <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">X</kbd> Errore</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
                 <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">R</kbd> Rivela brano</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">← / →</kbd> Cambia brano</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
                 <div className="col-span-2"><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">F</kbd> Schermo intero TV</div>
               </div>
             </div>

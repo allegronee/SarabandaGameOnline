@@ -383,6 +383,15 @@ export class HostPeerManager {
     }
   }
 
+  public closeRoom(reason: string) {
+    const payload: HostMessage = { type: 'room_closed', reason };
+    this.playerConns.forEach((conn) => this.send(conn, payload));
+    this.directorConns.forEach((conn) => this.send(conn, payload));
+    window.setTimeout(() => {
+      this.destroy();
+    }, 150);
+  }
+
   public destroy() {
     this.destroyed = true;
     this.peerSeq += 1;

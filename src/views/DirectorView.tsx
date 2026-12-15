@@ -82,6 +82,12 @@ export function DirectorView({
       onStatusChange: (st, msg) => {
         setStatus(st);
         setStatusMsg(msg ?? null);
+        if (st === 'closed') {
+          clearDirectorSession();
+          savedSession.current = null;
+          setGameState(null);
+          setSecret(null);
+        }
       },
       onAuthError: () => {
         clearDirectorSession();
@@ -169,7 +175,7 @@ export function DirectorView({
     );
   }
 
-  if (status === 'idle' || status === 'error' || !gameState || !secret) {
+  if (status === 'idle' || status === 'error' || status === 'closed' || !gameState || !secret) {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center p-4">
         <div className="stage-card rounded-3xl p-6 max-w-sm w-full space-y-5 relative">
