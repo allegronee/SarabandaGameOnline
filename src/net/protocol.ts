@@ -68,10 +68,33 @@ export type HostMessage =
   | { type: 'room_closed'; reason: string };
 
 export const PEER_ICE_CONFIG: RTCConfiguration = {
+  iceCandidatePoolSize: 10,
   iceServers: [
+    // Fast public STUN servers
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:global.relay.metered.ca:80' },
+    // Public TURN relays (UDP + TCP + TLS 443) to traverse 4G/5G symmetric NAT & strict Wi-Fi firewalls
+    {
+      urls: [
+        'turn:global.relay.metered.ca:80',
+        'turn:global.relay.metered.ca:80?transport=tcp',
+        'turn:global.relay.metered.ca:443',
+        'turns:global.relay.metered.ca:443?transport=tcp',
+      ],
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: [
+        'turn:a.relay.metered.ca:80',
+        'turn:a.relay.metered.ca:443?transport=tcp',
+        'turns:a.relay.metered.ca:443?transport=tcp',
+      ],
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
 };

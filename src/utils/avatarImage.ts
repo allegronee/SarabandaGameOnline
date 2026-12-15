@@ -36,13 +36,13 @@ export async function processAvatarPhoto(file: File): Promise<string> {
     return canvas.toDataURL('image/jpeg', quality);
   };
 
-  let dataUrl = renderAt(128, 0.75);
-  // Keep payload compact (< 22 KB) for snappy WebRTC broadcasts
-  if (dataUrl.length > 22000) {
-    dataUrl = renderAt(96, 0.62);
+  let dataUrl = renderAt(96, 0.68);
+  // Keep payload ultra-compact (< 8.5 KB) so multi-player WebRTC state broadcasts stay well under 64 KB
+  if (dataUrl.length > 8500) {
+    dataUrl = renderAt(80, 0.58);
   }
-  if (dataUrl.length > 26000) {
-    dataUrl = renderAt(80, 0.55);
+  if (dataUrl.length > 10000) {
+    dataUrl = renderAt(64, 0.5);
   }
 
   bitmapOrImg.cleanup();

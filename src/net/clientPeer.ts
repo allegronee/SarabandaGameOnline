@@ -17,8 +17,9 @@ export interface ClientPeerCallbacks {
 }
 
 const PING_INTERVAL_MS = 3500;
-const HEARTBEAT_TIMEOUT_MS = 12000;
-const CONNECT_TIMEOUT_MS = 10000;
+const HEARTBEAT_TIMEOUT_MS = 14000;
+const CONNECT_TIMEOUT_MS = 15000;
+const MAX_INITIAL_RETRIES = 2;
 
 export class ClientPeerManager {
   private peer: Peer | null = null;
@@ -30,6 +31,7 @@ export class ClientPeerManager {
   private lastRttMs: number | undefined = undefined;
   private lastActivityAt = 0;
   private reconnectAttempt = 0;
+  private initialRetryCount = 0;
   private hasConnectedOnce = false;
   private keepRetrying = false;
   private connectionSeq = 0;
@@ -56,6 +58,7 @@ export class ClientPeerManager {
     this.hasConnectedOnce = false;
     this.keepRetrying = Boolean(options?.isAutoResume);
     this.reconnectAttempt = 0;
+    this.initialRetryCount = 0;
     this.startConnection(Boolean(options?.isAutoResume));
   }
 
@@ -64,6 +67,7 @@ export class ClientPeerManager {
     this.hasConnectedOnce = false;
     this.keepRetrying = Boolean(options?.isAutoResume);
     this.reconnectAttempt = 0;
+    this.initialRetryCount = 0;
     this.startConnection(Boolean(options?.isAutoResume));
   }
 
@@ -124,6 +128,7 @@ export class ClientPeerManager {
     const peer = new Peer({
       debug: 1,
       config: PEER_ICE_CONFIG,
+      pingInterval: 5000,
     });
     this.peer = peer;
 
@@ -132,10 +137,21 @@ export class ClientPeerManager {
       if (!this.conn?.open) {
         if (this.hasConnectedOnce || this.keepRetrying) {
           this.scheduleReconnect('Host non raggiungibile, nuovo tentativo...');
+        } else if (this.initialRetryCount < MAX_INITIAL_RETRIES) {
+          this.initialRetryCount += 1;
+          this.callbacks.onStatusChange(
+            'connecting',
+            `Connessione lenta, nuovo tentativo (${this.initialRetryCount + 1}/${MAX_INITIAL_RETRIES + 1})...`
+          );
+          window.setTimeout(() => {
+            if (!this.destroyed && seq === this.connectionSeq) {
+              this.startConnection(false);
+            }
+          }, 900);
         } else {
           this.callbacks.onStatusChange(
             'error',
-            'Impossibile raggiungere la stanza. Verifica il codice o che lo schermo principale sia aperto.'
+            'Impossibile raggiungere lo schermo TV (rete 4G/5G o firewall restrittivo). Riprova o collegati allo stesso Wi-Fi della TV.'
           );
         }
       }
@@ -144,8 +160,36 @@ export class ClientPeerManager {
     peer.on('open', () => {
       if (this.destroyed || seq !== this.connectionSeq || !this.lastJoinConfig) return;
       const hostPeerId = roomCodeToPeerId(this.lastJoinConfig.roomCode);
-      const conn = peer.connect(hostPeerId, { reliable: true });
+      const conn = peer.connect(hostPeerId, {
+        reliable: true,
+        serialization: 'json',
+      });
       this.conn = conn;
+
+      // Detect ICE failure early instead of waiting the full connect timeout
+      const pc = (conn as DataConnection & { peerConnection?: RTCPeerConnection }).peerConnection;
+      if (pc) {
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (this.destroyed || seq !== this.connectionSeq) return;
+          if (pc.iceConnectionState === 'failed' && !conn.open) {
+            this.clearConnectTimeout();
+            if (this.hasConnectedOnce || this.keepRetrying) {
+              this.scheduleReconnect('Percorso di rete bloccato, riconnessione...');
+            } else if (this.initialRetryCount < MAX_INITIAL_RETRIES) {
+              this.initialRetryCount += 1;
+              this.callbacks.onStatusChange(
+                'connecting',
+                `Cambio percorso di rete (${this.initialRetryCount + 1}/${MAX_INITIAL_RETRIES + 1})...`
+              );
+              window.setTimeout(() => {
+                if (!this.destroyed && seq === this.connectionSeq) {
+                  this.startConnection(false);
+                }
+              }, 800);
+            }
+          }
+        });
+      }
 
       conn.on('open', () => {
         if (this.destroyed || seq !== this.connectionSeq || !this.lastJoinConfig) return;

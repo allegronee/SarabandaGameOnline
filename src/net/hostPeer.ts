@@ -132,6 +132,7 @@ export class HostPeerManager {
     const peer = new Peer(peerId, {
       debug: 1,
       config: PEER_ICE_CONFIG,
+      pingInterval: 5000,
     });
     this.peer = peer;
 
@@ -213,6 +214,14 @@ export class HostPeerManager {
     }
     this.staleCheckTimer = window.setInterval(() => {
       if (this.destroyed) return;
+      // Keep signaling broker socket alive so late-joining players always find the Host
+      if (this.peer && !this.peer.destroyed && this.peer.disconnected && navigator.onLine) {
+        try {
+          this.peer.reconnect();
+        } catch {
+          // ignore
+        }
+      }
       const now = Date.now();
       this.playerConns.forEach((conn, pid) => {
         const last = this.connLastSeen.get(conn.connectionId) ?? now;
