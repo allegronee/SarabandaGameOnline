@@ -12,6 +12,7 @@ export type DirectorAction =
   | { type: 'reveal' }
   | { type: 'judge_correct' }
   | { type: 'judge_wrong' }
+  | { type: 'resume_after_wrong' }
   | { type: 'unlock_buzzers' }
   | { type: 'set_control_mode'; mode: ControlMode }
   | { type: 'toggle_video_reveal' }

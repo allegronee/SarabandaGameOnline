@@ -32,6 +32,8 @@ export type GamePhase =
   | 'ready'       // Track loaded, waiting for Play
   | 'playing'     // Audio playing, buzzers open
   | 'buzzed'      // A player buzzed, waiting for answer (or auto-mode choice)
+  | 'wrong_pause' // A player answered wrong; cartoon popup shown, waiting to resume
+  | 'all_wrong'   // All players answered wrong; cartoon popup shown, ready for next track
   | 'revealed'    // Answer revealed (show title/artist/YouTube video)
   | '7x30_ready'  // Finalist selected, 7 tracks queued, waiting to start 30s
   | '7x30_active' // 30s timer running

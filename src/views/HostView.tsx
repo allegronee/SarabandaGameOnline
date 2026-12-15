@@ -80,6 +80,7 @@ import { ProfileModal } from '../components/ProfileModal';
 import { QRBadge } from '../components/QRBadge';
 import { Scoreboard } from '../components/Scoreboard';
 import { Stage7x30 } from '../components/Stage7x30';
+import { WrongPopup, type WrongPopupInfo } from '../components/WrongPopup';
 
 interface HostViewProps {
   resumeSavedSession?: boolean;
@@ -122,6 +123,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [answerDeadlineMs, setAnswerDeadlineMs] = useState<number | null>(null);
   const [quizChoices, setQuizChoices] = useState<QuizChoice[] | null>(null);
   const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
+  const [wrongPopupInfo, setWrongPopupInfo] = useState<WrongPopupInfo | null>(null);
 
   // Stage preferences
   const [showTitlesOnHost, setShowTitlesOnHost] = useState(() => restored?.showTitlesOnHost ?? false); // Anti-spoiler default!
@@ -290,7 +292,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       answerDeadlineMs,
       lastOutcome,
       revealedTrack:
-        phase === 'revealed' && currentTrack
+        (phase === 'revealed' || phase === 'all_wrong') && currentTrack
           ? { title: currentTrack.title, artist: currentTrack.artist, source: currentTrack.source }
           : null,
       quizChoices,
@@ -537,6 +539,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setLockedPlayerIds([]);
       setQuizChoices(null);
       setLastOutcome(null);
+      setWrongPopupInfo(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = autoPlay ? performance.now() : null;
@@ -568,11 +571,22 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setBuzzTimings([]);
       setQuizChoices(null);
       setLastOutcome(null);
+      setWrongPopupInfo(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
       engine.loadTrack(tr, true);
+      return;
+    }
+    if (p === 'wrong_pause') {
+      setWrongPopupInfo(null);
+      setLastOutcome(null);
+      playStartPerfRef.current = null;
+      firstBuzzPerfRef.current = null;
+      phaseOpenedPerfRef.current = performance.now();
+      setPhase('playing');
+      engine.play();
       return;
     }
     if (p === 'playing') {
@@ -596,6 +610,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setBuzzTimings([]);
     setQuizChoices(null);
     setLastOutcome(null);
+    setWrongPopupInfo(null);
     playStartPerfRef.current = null;
     firstBuzzPerfRef.current = null;
     phaseOpenedPerfRef.current = performance.now();
@@ -607,6 +622,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     clearAutoTimer();
     setBuzzedPlayerId(null);
     setQuizChoices(null);
+    setWrongPopupInfo(null);
     setPhase('revealed');
     setLastOutcome((prev) => prev ?? { type: 'reveal', message: 'Soluzione rivelata!' });
     // Keep playing softly/continuously so players enjoy the revealed YouTube video or song!
@@ -651,26 +667,74 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     engine.play();
   }, [clearAutoTimer, engine]);
 
+  const handleResumeAfterWrong = useCallback(() => {
+    sfx.unlock();
+    clearAutoTimer();
+    setWrongPopupInfo(null);
+    setBuzzedPlayerId(null);
+    setBuzzedReactionMs(null);
+    setBuzzTimings([]);
+    setQuizChoices(null);
+    setLastOutcome(null);
+    playStartPerfRef.current = null;
+    firstBuzzPerfRef.current = null;
+    phaseOpenedPerfRef.current = performance.now();
+    setPhase('playing');
+    engine.play();
+  }, [clearAutoTimer, engine]);
+
   const handleJudgeWrong = useCallback(
     (isTimeout = false) => {
       clearAutoTimer();
-      const { buzzedPlayerId: pid, players: plist } = liveRef.current;
+      engine.pause();
+      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked } = liveRef.current;
       const culprit = plist.find((p) => p.id === pid);
       sfx.playWrong();
 
+      const nextLocked = culprit
+        ? currentLocked.includes(culprit.id)
+          ? currentLocked
+          : [...currentLocked, culprit.id]
+        : currentLocked;
+
+      const connectedPlayers = plist.filter((p) => p.connected);
+      const activePool = connectedPlayers.length > 0 ? connectedPlayers : plist;
+      const remainingPlayersCount = activePool.filter((p) => !nextLocked.includes(p.id)).length;
+      const allFailed = activePool.length > 0 && remainingPlayersCount === 0;
+
       if (culprit) {
-        setLockedPlayerIds((prev) => (prev.includes(culprit.id) ? prev : [...prev, culprit.id]));
+        setLockedPlayerIds(nextLocked);
         setLastOutcome({
           eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           type: isTimeout ? 'timeout' : 'wrong',
           playerId: culprit.id,
           playerName: culprit.name,
-          message: isTimeout
-            ? `${culprit.name}: tempo scaduto! La musica riparte!`
-            : `${culprit.name} ha sbagliato! La musica riparte per gli altri!`,
+          message: allFailed
+            ? 'NESSUNO HA INDOVINATO!'
+            : isTimeout
+            ? `${culprit.name}: tempo scaduto!`
+            : `${culprit.name} ha sbagliato!`,
         });
         telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, false, culprit.name);
+      } else if (allFailed) {
+        setLastOutcome({
+          eventId: `ev_${Date.now().toString(36)}`,
+          type: 'wrong',
+          message: 'NESSUNO HA INDOVINATO!',
+        });
       }
+
+      if (allFailed) {
+        window.setTimeout(() => sfx.playTimeUp(), 260);
+      }
+
+      setWrongPopupInfo({
+        playerName: culprit?.name,
+        playerAvatar: culprit?.avatar,
+        playerColor: culprit?.color,
+        isTimeout,
+        remainingPlayersCount,
+      });
 
       setBuzzedPlayerId(null);
       setBuzzedReactionMs(null);
@@ -678,9 +742,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setQuizChoices(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
-      phaseOpenedPerfRef.current = performance.now();
-      setPhase('playing');
-      engine.play();
+      setPhase(allFailed ? 'all_wrong' : 'wrong_pause');
     },
     [clearAutoTimer, engine]
   );
@@ -693,8 +755,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setBuzzTimings([]);
     setQuizChoices(null);
     setLastOutcome(null);
+    setWrongPopupInfo(null);
     firstBuzzPerfRef.current = null;
-    if (liveRef.current.phase === 'buzzed') {
+    if (
+      liveRef.current.phase === 'buzzed' ||
+      liveRef.current.phase === 'wrong_pause' ||
+      liveRef.current.phase === 'all_wrong'
+    ) {
       playStartPerfRef.current = null;
       phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
@@ -1068,6 +1135,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         case 'judge_wrong':
           handleJudgeWrong(false);
           break;
+        case 'resume_after_wrong':
+          handleResumeAfterWrong();
+          break;
         case 'unlock_buzzers':
           handleUnlockBuzzers();
           break;
@@ -1110,6 +1180,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       handlePause,
       handlePlay,
       handleRestartTrack,
+      handleResumeAfterWrong,
       handleReveal,
       handleSetup7x30,
       handleStart7x30,
@@ -1245,7 +1316,23 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         }
       }
 
-      if (p === 'ready' || p === 'playing' || p === 'revealed' || p === 'buzzed') {
+      if (p === 'wrong_pause') {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          handleResumeAfterWrong();
+          return;
+        }
+      }
+
+      if (p === 'all_wrong') {
+        if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || (lowerKey === 'n' && noCtrlAlt)) {
+          e.preventDefault();
+          loadClassicTrack(liveRef.current.trackIndex + 1, false);
+          return;
+        }
+      }
+
+      if (p === 'ready' || p === 'playing' || p === 'revealed' || p === 'buzzed' || p === 'wrong_pause') {
         if ((e.key === 'ArrowRight' || (lowerKey === 'n' && noCtrlAlt)) && !e.repeat) {
           e.preventDefault();
           // Shift + → / Shift + N loads next track AND starts playback right away
@@ -1276,7 +1363,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handle7x30Correct, handle7x30Pass, handleJudgeCorrect, handleJudgeWrong, handlePause, handlePlay, handleReveal, loadClassicTrack, toggleFullscreen]);
+  }, [handle7x30Correct, handle7x30Pass, handleJudgeCorrect, handleJudgeWrong, handlePause, handlePlay, handleResumeAfterWrong, handleReveal, loadClassicTrack, toggleFullscreen]);
 
   const playerJoinUrl = buildJoinUrl('play', roomCode);
   const directorJoinUrl = buildJoinUrl('director', roomCode, directorPin);
@@ -2355,6 +2442,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             setTracks(loadedTracks);
             setTrackIndex(0);
           }}
+        />
+      )}
+
+      {(phase === 'wrong_pause' || phase === 'all_wrong') && (
+        <WrongPopup
+          variant={phase === 'all_wrong' ? 'all_wrong' : 'wrong'}
+          info={wrongPopupInfo}
+          revealedTrack={currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null}
+          onResume={handleResumeAfterWrong}
+          onNextTrack={() => loadClassicTrack(trackIndex + 1, false)}
+          onRevealVideo={handleReveal}
         />
       )}
     </div>

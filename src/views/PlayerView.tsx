@@ -816,6 +816,34 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                   <p className="text-xs text-white/65">Se sbaglia, il buzzer si riapre subito...</p>
                 </>
               )}
+              {gameState.phase === 'wrong_pause' && (
+                <div className="rounded-2xl bg-gradient-to-br from-rose-600 to-orange-500 cartoon-card cartoon-halftone animate-cartoon-pop px-5 py-3 text-center">
+                  <div className="font-display text-3xl font-black text-yellow-300 cartoon-title">
+                    !! SBAGLIATO !!
+                  </div>
+                  <p className="text-xs font-extrabold text-white mt-1 drop-shadow-[1px_1px_0_#12081f]">
+                    {gameState.lastOutcome?.message || 'Errore!'} • In attesa di riprendere...
+                  </p>
+                </div>
+              )}
+              {gameState.phase === 'all_wrong' && (
+                <div className="rounded-2xl bg-gradient-to-br from-purple-600 via-rose-600 to-amber-500 cartoon-card cartoon-halftone animate-cartoon-pop px-5 py-3.5 text-center space-y-1.5">
+                  <div className="font-display text-2xl font-black text-yellow-300 cartoon-title leading-tight">
+                    NESSUNO HA INDOVINATO
+                  </div>
+                  {gameState.revealedTrack && (
+                    <div className="rounded-xl bg-[#12081f]/85 border-2 border-yellow-300 px-3 py-2">
+                      <div className="text-[10px] font-black uppercase tracking-widest text-yellow-300">
+                        La canzone era
+                      </div>
+                      <div className="font-display text-base font-extrabold text-white">
+                        {gameState.revealedTrack.title}
+                      </div>
+                      <div className="text-xs font-bold text-amber-300">{gameState.revealedTrack.artist}</div>
+                    </div>
+                  )}
+                </div>
+              )}
               {gameState.phase === 'revealed' && gameState.revealedTrack && (
                 <div className="stage-card rounded-2xl px-4 py-3 text-center">
                   <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">Soluzione</div>

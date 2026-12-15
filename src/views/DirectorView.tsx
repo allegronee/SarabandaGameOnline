@@ -468,6 +468,39 @@ export function DirectorView({
                   </button>
                 )}
 
+                {/* WRONG ANSWER PAUSE / ALL WRONG CONTROLS */}
+                {gameState.phase === 'wrong_pause' && (
+                  <div className="rounded-2xl border-2 border-rose-400 bg-rose-950/60 p-4 space-y-3 text-center">
+                    <div className="font-display text-2xl font-black text-yellow-300">!! SBAGLIATO !!</div>
+                    <p className="text-xs text-white/80">
+                      {gameState.lastOutcome?.message || 'Errore!'} Premi sotto per riprendere la musica.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'resume_after_wrong' })}
+                      className="w-full py-4 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-slate-950 font-display text-xl font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      <Play className="w-6 h-6 fill-current" /> RIPRENDI PARTITA
+                    </button>
+                  </div>
+                )}
+
+                {gameState.phase === 'all_wrong' && (
+                  <div className="rounded-2xl border-2 border-amber-400 bg-purple-950/70 p-4 space-y-3 text-center">
+                    <div className="font-display text-2xl font-black text-yellow-300">NESSUNO HA INDOVINATO</div>
+                    <p className="text-xs text-white/80">
+                      Tutti i giocatori hanno sbagliato questo brano.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => sendAction({ type: 'next_track' })}
+                      className="w-full py-4 rounded-2xl bg-amber-400 active:bg-amber-300 text-slate-950 font-display text-xl font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      PROSSIMO BRANO <SkipForward className="w-6 h-6 fill-current" />
+                    </button>
+                  </div>
+                )}
+
                 {/* BUZZED JUDGMENT */}
                 {gameState.phase === 'buzzed' && buzzedPlayer && (
                   <div className="rounded-2xl border-2 border-fuchsia-400 bg-fuchsia-950/50 p-4 space-y-3">

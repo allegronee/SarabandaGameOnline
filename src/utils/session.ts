@@ -229,7 +229,12 @@ export function loadHostSession(): SavedHostSession | null {
     ) {
       // Restore active transient phases into safe paused equivalents
       let restoredPhase: GamePhase = parsed.phase || 'lobby';
-      if (restoredPhase === 'playing' || restoredPhase === 'buzzed') {
+      if (
+        restoredPhase === 'playing' ||
+        restoredPhase === 'buzzed' ||
+        restoredPhase === 'wrong_pause' ||
+        restoredPhase === 'all_wrong'
+      ) {
         restoredPhase = 'ready';
       } else if (restoredPhase === '7x30_active') {
         restoredPhase = '7x30_ready';
