@@ -470,33 +470,32 @@ export function DirectorView({
 
                 {/* WRONG ANSWER PAUSE / ALL WRONG CONTROLS */}
                 {gameState.phase === 'wrong_pause' && (
-                  <div className="rounded-2xl border-2 border-rose-400 bg-rose-950/60 p-4 space-y-3 text-center">
-                    <div className="font-display text-2xl font-black text-yellow-300">!! SBAGLIATO !!</div>
-                    <p className="text-xs text-white/80">
-                      {gameState.lastOutcome?.message || 'Errore!'} Premi sotto per riprendere la musica.
+                  <div className="rounded-2xl border border-red-500/40 bg-black/50 p-4 space-y-3 text-center">
+                    <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500">ERRORE</div>
+                    <p className="text-xs text-white/70">
+                      {gameState.lastOutcome?.message || 'Risposta errata.'}
                     </p>
                     <button
                       type="button"
                       onClick={() => sendAction({ type: 'resume_after_wrong' })}
-                      className="w-full py-4 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-slate-950 font-display text-xl font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                      className="w-full py-3.5 rounded-2xl bg-white text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow cursor-pointer"
                     >
-                      <Play className="w-6 h-6 fill-current" /> RIPRENDI PARTITA
+                      <Play className="w-5 h-5 fill-current" /> Riprendi partita
                     </button>
                   </div>
                 )}
 
                 {gameState.phase === 'all_wrong' && (
-                  <div className="rounded-2xl border-2 border-amber-400 bg-purple-950/70 p-4 space-y-3 text-center">
-                    <div className="font-display text-2xl font-black text-yellow-300">NESSUNO HA INDOVINATO</div>
-                    <p className="text-xs text-white/80">
-                      Tutti i giocatori hanno sbagliato questo brano.
-                    </p>
+                  <div className="rounded-2xl border border-red-500/40 bg-black/50 p-4 space-y-3 text-center">
+                    <div className="font-display text-xl font-black uppercase tracking-wider text-red-500">
+                      NESSUNO HA INDOVINATO
+                    </div>
                     <button
                       type="button"
                       onClick={() => sendAction({ type: 'next_track' })}
-                      className="w-full py-4 rounded-2xl bg-amber-400 active:bg-amber-300 text-slate-950 font-display text-xl font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                      className="w-full py-3.5 rounded-2xl bg-white text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow cursor-pointer"
                     >
-                      PROSSIMO BRANO <SkipForward className="w-6 h-6 fill-current" />
+                      Prossimo brano <SkipForward className="w-5 h-5 fill-current" />
                     </button>
                   </div>
                 )}

@@ -817,29 +817,21 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                 </>
               )}
               {gameState.phase === 'wrong_pause' && (
-                <div className="rounded-2xl bg-gradient-to-br from-rose-600 to-orange-500 cartoon-card cartoon-halftone animate-cartoon-pop px-5 py-3 text-center">
-                  <div className="font-display text-3xl font-black text-yellow-300 cartoon-title">
-                    !! SBAGLIATO !!
+                <div className="animate-popup-clean text-center space-y-1">
+                  <div className="font-display text-4xl font-black uppercase tracking-wider text-red-500 drop-shadow-[0_2px_16px_rgba(239,68,68,0.55)]">
+                    ERRORE
                   </div>
-                  <p className="text-xs font-extrabold text-white mt-1 drop-shadow-[1px_1px_0_#12081f]">
-                    {gameState.lastOutcome?.message || 'Errore!'} • In attesa di riprendere...
-                  </p>
+                  <p className="text-xs text-white/65">In attesa che il conduttore riprenda la partita...</p>
                 </div>
               )}
               {gameState.phase === 'all_wrong' && (
-                <div className="rounded-2xl bg-gradient-to-br from-purple-600 via-rose-600 to-amber-500 cartoon-card cartoon-halftone animate-cartoon-pop px-5 py-3.5 text-center space-y-1.5">
-                  <div className="font-display text-2xl font-black text-yellow-300 cartoon-title leading-tight">
+                <div className="animate-popup-clean text-center space-y-1.5">
+                  <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500 drop-shadow-[0_2px_16px_rgba(239,68,68,0.55)]">
                     NESSUNO HA INDOVINATO
                   </div>
                   {gameState.revealedTrack && (
-                    <div className="rounded-xl bg-[#12081f]/85 border-2 border-yellow-300 px-3 py-2">
-                      <div className="text-[10px] font-black uppercase tracking-widest text-yellow-300">
-                        La canzone era
-                      </div>
-                      <div className="font-display text-base font-extrabold text-white">
-                        {gameState.revealedTrack.title}
-                      </div>
-                      <div className="text-xs font-bold text-amber-300">{gameState.revealedTrack.artist}</div>
+                    <div className="text-xs text-white/80">
+                      {gameState.revealedTrack.title} — <span className="text-white/60">{gameState.revealedTrack.artist}</span>
                     </div>
                   )}
                 </div>
