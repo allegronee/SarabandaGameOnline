@@ -421,8 +421,8 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
   // === JOIN FORM SCREEN ===
   if (status === 'idle' || status === 'error' || status === 'kicked' || status === 'closed' || !gameState) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center p-4">
-        <div className="stage-card rounded-3xl p-6 max-w-sm w-full space-y-5 relative">
+      <div className="min-h-dvh flex flex-col items-center justify-center p-3 sm:p-6">
+        <div className="stage-card rounded-3xl p-5 sm:p-7 max-w-md w-full space-y-5 relative">
           <button
             type="button"
             onClick={() => {
@@ -723,33 +723,38 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
   return (
     <div className="min-h-dvh flex flex-col select-none touch-manipulation">
       {/* Compact Top Bar */}
-      <header className="px-4 py-3 border-b border-white/10 bg-black/35 backdrop-blur-md flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-black/45 backdrop-blur-md">
+        <div
+          className={`mx-auto px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${
+            viewMode === 'view' ? 'max-w-[1500px]' : 'max-w-2xl'
+          }`}
+        >
+        <div className="flex items-center gap-2 min-w-0">
           <PlayerAvatar
             avatar={me?.avatar || avatar}
             name={me?.name || name}
             color={me?.color || '#ec4899'}
-            className="w-9 h-9 text-xl border-2"
+            className="w-8 h-8 sm:w-9 sm:h-9 text-lg sm:text-xl border-2"
           />
           <div className="min-w-0">
-            <div className="font-bold text-sm leading-tight break-words">{me?.name || name}</div>
-            <div className="flex items-center gap-1.5 text-[11px] text-white/55">
+            <div className="font-bold text-xs sm:text-sm leading-tight break-words">{me?.name || name}</div>
+            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-white/55">
               {status === 'connected' ? (
-                <Wifi className="w-3 h-3 text-emerald-400" />
+                <Wifi className="w-3 h-3 text-emerald-400 shrink-0" />
               ) : (
-                <WifiOff className="w-3 h-3 text-amber-400 animate-pulse" />
+                <WifiOff className="w-3 h-3 text-amber-400 animate-pulse shrink-0" />
               )}
-              <span>Stanza {gameState.roomCode}</span>
-              {rttMs !== null && status === 'connected' && <span>• {rttMs}ms</span>}
+              <span className="truncate">Stanza {gameState.roomCode}</span>
+              {rttMs !== null && status === 'connected' && <span className="hidden sm:inline">• {rttMs}ms</span>}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => handleSetViewMode(viewMode === 'view' ? 'buzzer' : 'view')}
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold cursor-pointer transition ${
+            className={`inline-flex items-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1.5 text-[11px] font-extrabold cursor-pointer transition ${
               viewMode === 'view'
                 ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
                 : 'border-white/15 bg-white/8 text-white/75 hover:text-white'
@@ -762,7 +767,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
               </>
             ) : (
               <>
-                <Tv className="w-3.5 h-3.5 opacity-70" /> <span className="hidden xs:inline">View</span>
+                <Tv className="w-3.5 h-3.5 opacity-70" /> <span className="hidden sm:inline">View</span>
               </>
             )}
           </button>
@@ -770,21 +775,21 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
             <button
               type="button"
               onClick={() => setShowProfileModal(true)}
-              className="rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/35 px-2.5 py-1.5 flex items-center gap-1 text-[11px] font-extrabold text-fuchsia-200 cursor-pointer"
+              className="hidden sm:inline-flex rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/35 px-2.5 py-1.5 items-center gap-1 text-[11px] font-extrabold text-fuchsia-200 cursor-pointer"
               title="Apri il tuo profilo"
             >
               <Crown className="w-3 h-3 text-amber-300" />
               Lv.{computeLevelInfo(account.stats.xp).level}
             </button>
           )}
-          <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3 py-1.5 flex items-center gap-1.5">
+          <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-2.5 sm:px-3 py-1.5 flex items-center gap-1">
             <Trophy className="w-3.5 h-3.5 text-amber-400" />
-            <span className="font-display font-bold text-amber-300 tabular-nums">{me?.score ?? 0}</span>
+            <span className="font-display font-bold text-xs sm:text-sm text-amber-300 tabular-nums">{me?.score ?? 0}</span>
           </div>
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
             title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4 text-fuchsia-300" /> : <Maximize2 className="w-4 h-4" />}
@@ -796,18 +801,19 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
               void exitFullscreen();
               onExitHome();
             }}
-            className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
             title="Esci (potrai riconnetterti dalla Home)"
           >
             <Home className="w-4 h-4" />
           </button>
         </div>
+        </div>
       </header>
 
       {/* Main Mobile / View Interactive Area */}
       <main
-        className={`flex-1 flex flex-col items-center justify-center p-4 sm:p-6 gap-5 w-full mx-auto ${
-          viewMode === 'view' ? 'max-w-6xl justify-start' : 'max-w-md'
+        className={`flex-1 flex flex-col items-center justify-center p-3 sm:p-5 lg:p-6 gap-4 sm:gap-5 w-full mx-auto ${
+          viewMode === 'view' ? 'max-w-[1500px] justify-start' : 'max-w-lg'
         }`}
       >
         {status === 'reconnecting' && (
@@ -1041,7 +1047,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                     handleBuzzPress();
                   }
                 }}
-                className={`buzzer-3d relative w-64 h-64 sm:w-72 sm:h-72 rounded-full border-8 flex flex-col items-center justify-center gap-2 font-display font-extrabold tracking-wider transition cursor-pointer disabled:cursor-not-allowed ${
+                className={`buzzer-3d relative w-[clamp(200px,42vmin,300px)] h-[clamp(200px,42vmin,300px)] rounded-full border-8 flex flex-col items-center justify-center gap-2 font-display font-extrabold tracking-wider transition cursor-pointer disabled:cursor-not-allowed ${
                   isBuzzedByMe
                     ? 'border-amber-200 bg-gradient-to-b from-amber-400 via-amber-500 to-orange-600 text-slate-950 scale-105'
                     : isLocked

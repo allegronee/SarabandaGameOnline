@@ -57,10 +57,10 @@ export function PlayerStageMirror({
   const scoringMeta = getScoringModeMeta(gameState.rules?.scoringMode ?? 'standard');
 
   return (
-    <div className="w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+    <div className="w-full max-w-[1500px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 items-start">
       {/* Main Mirrored Studio Stage + Docked Buzzer */}
-      <div className="lg:col-span-8 space-y-4">
-        <div className="stage-card rounded-3xl p-4 sm:p-6 space-y-4">
+      <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+        <div className="stage-card rounded-3xl p-4 sm:p-5 lg:p-6 space-y-3.5 sm:space-y-4">
           {/* Stage Top Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -117,7 +117,7 @@ export function PlayerStageMirror({
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
                 {gameState.state7x30.slots.map((s, i) => {
                   const isCurrent = gameState.phase === '7x30_active' && i === gameState.state7x30?.currentSlotIndex;
                   return (
@@ -197,7 +197,7 @@ export function PlayerStageMirror({
           ) : (
             /* === MAIN TV VIEWPORT MIRROR === */
             <>
-              <div className="relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden min-h-[240px] sm:min-h-[300px] p-5 flex flex-col items-center justify-between text-center">
+              <div className="relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden min-h-[clamp(210px,36vh,460px)] p-4 sm:p-6 flex flex-col items-center justify-between text-center">
                 {/* Top Status Pill */}
                 <div className="flex items-center gap-2">
                   {gameState.isAudioBuffering && (
@@ -411,7 +411,7 @@ export function PlayerStageMirror({
       </div>
 
       {/* Right Column: Live Room Scoreboard */}
-      <aside className="lg:col-span-4 stage-card rounded-3xl p-4 space-y-3">
+      <aside className="lg:col-span-4 xl:col-span-3 stage-card rounded-3xl p-4 sm:p-5 space-y-3 lg:sticky lg:top-[74px]">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-sm font-bold uppercase tracking-wider flex items-center gap-2 text-amber-300">
             <Users className="w-4 h-4" /> Classifica Live ({gameState.players.length})
@@ -420,12 +420,14 @@ export function PlayerStageMirror({
             {gameState.players.filter((p) => p.connected).length} online
           </span>
         </div>
-        <Scoreboard
-          players={gameState.players}
-          buzzedPlayerId={gameState.buzzedPlayerId}
-          lockedPlayerIds={gameState.lockedPlayerIds}
-          compact
-        />
+        <div className="lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto lg:pr-1">
+          <Scoreboard
+            players={gameState.players}
+            buzzedPlayerId={gameState.buzzedPlayerId}
+            lockedPlayerIds={gameState.lockedPlayerIds}
+            compact
+          />
+        </div>
       </aside>
     </div>
   );

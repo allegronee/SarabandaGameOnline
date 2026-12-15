@@ -70,6 +70,7 @@ export function DirectorView({
   const [gameState, setGameState] = useState<PublicGameState | null>(null);
   const [secret, setSecret] = useState<DirectorSecretState | null>(null);
   const [tab, setTab] = useState<'controls' | 'tracks' | 'players' | 'match'>('controls');
+  const [desktopSideTab, setDesktopSideTab] = useState<'tracks' | 'players' | 'match'>('tracks');
   const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
 
   const clientRef = useRef<ClientPeerManager | null>(null);
@@ -285,11 +286,12 @@ export function DirectorView({
     is7x30 && secret.slots7x30Secret && gameState.state7x30
       ? secret.slots7x30Secret[gameState.state7x30.currentSlotIndex]
       : null;
+  const activeSideTab: 'tracks' | 'players' | 'match' = tab === 'controls' ? desktopSideTab : tab;
 
   return (
-    <div className="min-h-dvh flex flex-col max-w-lg mx-auto">
+    <div className="min-h-dvh flex flex-col w-full max-w-lg lg:max-w-[1440px] mx-auto">
       {/* Top Status Bar */}
-      <header className="sticky top-0 z-20 px-4 py-3 border-b border-white/10 bg-[#08051f]/90 backdrop-blur-md flex items-center justify-between">
+      <header className="sticky top-0 z-20 px-4 lg:px-6 py-3 border-b border-white/10 bg-[#08051f]/90 backdrop-blur-md flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Mic className="w-5 h-5 text-amber-400" />
           <div>
@@ -347,8 +349,8 @@ export function DirectorView({
         </div>
       )}
 
-      {/* Bottom/Top Tab Switcher */}
-      <div className="grid grid-cols-4 gap-1.5 p-3 pb-0">
+      {/* Mobile Tab Switcher (hidden on desktop/tablet landscape where Live + Side Panel sit side-by-side) */}
+      <div className="grid grid-cols-4 gap-1.5 p-3 pb-0 lg:hidden">
         {[
           { id: 'controls', label: 'Live', icon: Mic },
           { id: 'tracks', label: `Brani (${secret.upcomingTracks.length})`, icon: ListMusic },
@@ -358,7 +360,11 @@ export function DirectorView({
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id as typeof tab)}
+            onClick={() => {
+              const next = id as typeof tab;
+              setTab(next);
+              if (next !== 'controls') setDesktopSideTab(next);
+            }}
             className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 px-1 text-[11px] font-bold transition cursor-pointer ${
               tab === id
                 ? 'bg-amber-500 text-slate-950 shadow'
@@ -370,10 +376,12 @@ export function DirectorView({
         ))}
       </div>
 
-      {/* Content */}
-      <main className="flex-1 p-3 space-y-3.5">
-        {tab === 'controls' && (
-          <>
+      {/* Responsive Content Grid: 1-column tabs on mobile, 2-column Pro Dashboard on Desktop/Tablet Landscape */}
+      <main className="flex-1 p-3 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+        {/* Left Main Column: Live Controls (always visible on lg+) */}
+        <section
+          className={`space-y-3.5 lg:col-span-7 ${tab === 'controls' ? 'block' : 'hidden lg:block'}`}
+        >
             {/* SECRET SOLUTION CARD */}
             <div className="rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-500/20 to-fuchsia-950/40 p-4 space-y-1">
               <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
@@ -733,36 +741,67 @@ export function DirectorView({
                 )}
               </>
             )}
-          </>
-        )}
+        </section>
 
-        {tab === 'tracks' && (
-          <DirectorPlaylistTab
-            tracks={secret.upcomingTracks}
-            currentTrackIndex={gameState.trackIndex}
-            onAction={sendAction}
-            onSelectTrackAndGoLive={(index) => {
-              sendAction({ type: 'select_track', index });
-              setTab('controls');
-            }}
-          />
-        )}
-
-        {tab === 'players' && (
-          <div className="stage-card rounded-2xl p-4 space-y-3">
-            <Scoreboard
-              players={gameState.players}
-              buzzedPlayerId={gameState.buzzedPlayerId}
-              lockedPlayerIds={gameState.lockedPlayerIds}
-              editable
-              compact
-              onAdjustScore={(pid, delta) => sendAction({ type: 'adjust_score', playerId: pid, delta })}
-              onKick={(pid) => sendAction({ type: 'kick_player', playerId: pid })}
-            />
+        {/* Right Column: Playlist / Players / Match Rules (always visible side-by-side on lg+) */}
+        <aside
+          className={`space-y-3.5 lg:col-span-5 lg:sticky lg:top-[74px] ${
+            tab === 'controls' ? 'hidden lg:block' : 'block'
+          }`}
+        >
+          {/* Desktop Side Panel Switcher */}
+          <div className="hidden lg:grid grid-cols-3 gap-1.5">
+            {[
+              { id: 'tracks' as const, label: `Brani (${secret.upcomingTracks.length})`, icon: ListMusic },
+              { id: 'players' as const, label: `Punti (${gameState.players.length})`, icon: Users },
+              { id: 'match' as const, label: 'Partita', icon: Sliders },
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setDesktopSideTab(id);
+                  if (tab !== 'controls') setTab(id);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-2 text-xs font-bold transition cursor-pointer ${
+                  activeSideTab === id
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'bg-white/8 text-white/70 hover:bg-white/15'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{label}</span>
+              </button>
+            ))}
           </div>
-        )}
 
-        {tab === 'match' && (
+          <div className="lg:max-h-[calc(100dvh-10.5rem)] lg:overflow-y-auto lg:pr-1 space-y-3.5">
+            {activeSideTab === 'tracks' && (
+              <DirectorPlaylistTab
+                tracks={secret.upcomingTracks}
+                currentTrackIndex={gameState.trackIndex}
+                onAction={sendAction}
+                onSelectTrackAndGoLive={(index) => {
+                  sendAction({ type: 'select_track', index });
+                  setTab('controls');
+                }}
+              />
+            )}
+
+            {activeSideTab === 'players' && (
+              <div className="stage-card rounded-2xl p-4 space-y-3">
+                <Scoreboard
+                  players={gameState.players}
+                  buzzedPlayerId={gameState.buzzedPlayerId}
+                  lockedPlayerIds={gameState.lockedPlayerIds}
+                  editable
+                  compact
+                  onAdjustScore={(pid, delta) => sendAction({ type: 'adjust_score', playerId: pid, delta })}
+                  onKick={(pid) => sendAction({ type: 'kick_player', playerId: pid })}
+                />
+              </div>
+            )}
+
+            {activeSideTab === 'match' && (
           <div className="space-y-3.5">
             {/* Control Mode + Base Points */}
             <div className="stage-card rounded-2xl p-4 space-y-3">
@@ -1016,6 +1055,8 @@ export function DirectorView({
             </div>
           </div>
         )}
+          </div>
+        </aside>
       </main>
     </div>
   );

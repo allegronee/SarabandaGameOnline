@@ -47,7 +47,7 @@ export function Stage7x30({
   const pct = Math.min(100, Math.max(0, (timeRemainingMs / 30000) * 100));
 
   return (
-    <div className="stage-card rounded-3xl p-5 sm:p-8 flex flex-col gap-6 relative overflow-hidden">
+    <div className="stage-card rounded-3xl p-4 sm:p-6 xl:p-8 flex flex-col gap-4 sm:gap-5 relative overflow-hidden">
       {/* Header Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
         <div>
@@ -115,7 +115,11 @@ export function Stage7x30({
       </div>
 
       {/* 7 Song Slots Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+      <div
+        className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3 ${
+          isFullscreen ? 'xl:grid-cols-7' : '2xl:grid-cols-7'
+        }`}
+      >
         {slots.map((slot, idx) => {
           const isCurrent = phase === '7x30_active' && idx === currentSlotIndex;
           const isGuessed = slot.status === 'guessed';
@@ -189,7 +193,7 @@ export function Stage7x30({
       ) : (
         <div
           className={`rounded-2xl bg-black/35 border border-white/10 p-3 flex flex-col justify-center ${
-            isFullscreen ? 'h-44 sm:h-56' : 'h-28'
+            isFullscreen ? 'h-[clamp(130px,22vh,240px)]' : 'h-[clamp(92px,15vh,150px)]'
           }`}
         >
           <Equalizer engine={engine} isPlaying={isAudioPlaying} isBuffering={isBuffering} />

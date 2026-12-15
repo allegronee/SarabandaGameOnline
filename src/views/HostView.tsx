@@ -1793,8 +1793,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       ) : (
         /* Standard Top Studio Control Header */
         <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md">
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3">
+          <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -1809,10 +1809,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               </button>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-display text-lg sm:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
+                <span className="font-display text-base sm:text-lg xl:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
                   SARABANDA
                 </span>
-                <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-display text-sm font-bold tracking-widest text-cyan-200">
+                <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
                   {roomCode}
                 </span>
               </div>
@@ -1861,11 +1861,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
 
           {/* Center Mode Toggle */}
-          <div className="flex items-center rounded-xl bg-white/5 border border-white/10 p-1">
+          <div className="flex items-center rounded-xl bg-white/5 border border-white/10 p-1 shrink-0">
             <button
               type="button"
               onClick={() => setControlMode('host')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`px-2.5 xl:px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 controlMode === 'host'
                   ? 'bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white shadow'
                   : 'text-white/65 hover:text-white'
@@ -1876,7 +1876,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             <button
               type="button"
               onClick={() => setControlMode('auto')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`px-2.5 xl:px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 controlMode === 'auto'
                   ? 'bg-gradient-to-r from-cyan-500 to-indigo-500 text-white shadow'
                   : 'text-white/65 hover:text-white'
@@ -1887,9 +1887,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
 
           {/* Right Quick Actions */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2">
             {/* Volume & SFX */}
-            <div className="hidden md:flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+            <div className="hidden lg:flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -1912,7 +1912,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   setVolume(v);
                   engine.setVolume(v);
                 }}
-                className="w-20 accent-fuchsia-500 cursor-pointer"
+                className="w-16 2xl:w-24 accent-fuchsia-500 cursor-pointer"
                 title={`Volume musica: ${volume}%`}
               />
             </div>
@@ -1920,19 +1920,21 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             <button
               type="button"
               onClick={() => setQrModal('players')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-3 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition whitespace-nowrap"
+              title="Mostra QR Code per far entrare i giocatori"
             >
               <QrCode className="w-4 h-4" />
-              <span className="hidden sm:inline">QR Giocatori</span> ({players.filter((p) => p.connected).length})
+              <span className="hidden xl:inline">QR Giocatori</span> ({players.filter((p) => p.connected).length})
             </button>
 
             <button
               type="button"
               onClick={() => setQrModal('director')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition whitespace-nowrap"
+              title="Apri QR Regia Mobile Conduttore"
             >
               <Smartphone className="w-4 h-4" />
-              <span className="hidden sm:inline">Regia Mobile</span>
+              <span className="hidden xl:inline">Regia Mobile</span>
               {directorCount > 0 && (
                 <span className="rounded-full bg-emerald-400 text-slate-950 px-1.5 text-[10px] font-extrabold">
                   {directorCount}
@@ -1944,10 +1946,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <button
                 type="button"
                 onClick={() => setShowPlaylistDrawer((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-bold cursor-pointer transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-2.5 xl:px-3 py-1.5 text-xs font-bold cursor-pointer transition whitespace-nowrap"
+                title="Apri/chiudi scaletta live"
               >
                 <ListMusic className="w-4 h-4" />
-                <span className="hidden sm:inline">Scaletta</span> ({tracks.length})
+                <span className="hidden xl:inline">Scaletta</span> ({tracks.length})
               </button>
             )}
 
@@ -1955,11 +1958,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/45 px-3 py-1.5 text-xs font-extrabold text-fuchsia-100 cursor-pointer transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/45 px-2.5 xl:px-3 py-1.5 text-xs font-extrabold text-fuchsia-100 cursor-pointer transition whitespace-nowrap"
                 title={isFullscreen ? 'Esci da schermo intero [F]' : 'Modalità Schermo Intero TV [F]'}
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                <span className="hidden sm:inline">{isFullscreen ? 'Riduci' : 'Schermo intero'}</span>
+                <span className="hidden 2xl:inline">{isFullscreen ? 'Riduci' : 'Schermo intero'}</span>
               </button>
             )}
 
@@ -1967,11 +1970,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <button
                 type="button"
                 onClick={() => setShowProfileModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-2.5 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-2.5 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition shrink-0"
                 title={`Profilo di ${account.displayName}`}
               >
                 <PlayerAvatar avatar={account.avatar} name={account.displayName} inline className="w-5 h-5" />
-                <span className="hidden md:inline max-w-[90px] truncate">{account.displayName}</span>
+                <span className="hidden 2xl:inline max-w-[90px] truncate">{account.displayName}</span>
                 <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
                   <Crown className="w-3 h-3" />
                   {computeLevelInfo(account.stats.xp).level}
@@ -1981,7 +1984,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <button
                 type="button"
                 onClick={() => setShowAuthModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 px-3 py-1.5 text-xs font-bold text-white/85 cursor-pointer transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white/85 cursor-pointer transition whitespace-nowrap"
                 title="Accedi o registrati per salvare scalette e progressi"
               >
                 <LogIn className="w-3.5 h-3.5 text-cyan-300" />
@@ -1995,8 +1998,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       {/* Main Layout */}
       <main
-        className={`flex-1 w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start ${
-          isGameFullscreen ? 'max-w-none px-4 sm:px-8 py-4' : 'max-w-7xl px-3 sm:px-6 py-5'
+        className={`flex-1 w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 items-start ${
+          isGameFullscreen ? 'max-w-none px-4 sm:px-8 py-4' : 'max-w-[1600px] px-3 sm:px-5 lg:px-6 py-4 sm:py-5'
         }`}
       >
         {idleWarningSec !== null && (
@@ -2050,8 +2053,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           <div
             className={
               shouldShowYouTubeVideo
-                ? `relative w-full aspect-[16/9] rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black ${
-                    isGameFullscreen ? 'max-h-[68vh]' : 'max-h-[440px]'
+                ? `relative w-full rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black ${
+                    isGameFullscreen ? 'h-[clamp(300px,62vh,760px)]' : 'h-[clamp(240px,44vh,540px)]'
                   }`
                 : 'fixed bottom-0 right-0 w-[320px] h-[180px] opacity-0 pointer-events-none -z-10'
             }
@@ -2097,7 +2100,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 />
               ) : (
                 /* CLASSIC / AUTO STAGE */
-                <div className="stage-card rounded-3xl p-5 sm:p-7 space-y-5 relative overflow-hidden">
+                <div className="stage-card rounded-3xl p-4 sm:p-6 xl:p-7 space-y-4 sm:space-y-5 relative overflow-hidden">
                   {/* Stage Header */}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
@@ -2162,8 +2165,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     <div
                       className={`relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden w-full flex items-center justify-center ${
                         isGameFullscreen
-                          ? 'min-h-[50vh] max-h-[68vh] aspect-[16/9]'
-                          : 'aspect-[16/9] max-h-[420px]'
+                          ? 'h-[clamp(300px,56vh,760px)]'
+                          : 'h-[clamp(240px,42vh,520px)]'
                       }`}
                     >
                       <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-5 sm:p-7">
@@ -2556,7 +2559,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     <div className="text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-300">
                       Modalità di Gioco
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {GAME_MODE_OPTIONS.map((opt) => {
                         const active = gameMode === opt.id;
                         return (
@@ -2589,7 +2592,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     <div className="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">
                       Sistema di Punteggio
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {SCORING_MODE_OPTIONS.map((opt) => {
                         const active = scoringMode === opt.id;
                         return (
@@ -2673,7 +2676,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
         {/* Right Sidebar: Scoreboard & Live Players */}
         {(!isGameFullscreen || showSidebarInFullscreen) && (
-        <aside className="lg:col-span-4 xl:col-span-3 space-y-4">
+        <aside className="lg:col-span-4 xl:col-span-3 space-y-4 lg:sticky lg:top-[74px]">
           <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold uppercase tracking-wider flex items-center gap-2 text-amber-300">
@@ -2694,21 +2697,23 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               )}
             </div>
 
-            <Scoreboard
-              players={players}
-              buzzedPlayerId={buzzedPlayerId}
-              lockedPlayerIds={lockedPlayerIds}
-              editable
-              onAdjustScore={(pid, delta) =>
-                setPlayers((prev) =>
-                  prev.map((p) => (p.id === pid ? { ...p, score: Math.max(0, p.score + delta) } : p))
-                )
-              }
-              onKick={(pid) => {
-                peerRef.current?.kickPlayer(pid);
-                setPlayers((prev) => prev.filter((p) => p.id !== pid));
-              }}
-            />
+            <div className="lg:max-h-[calc(100dvh-18rem)] lg:overflow-y-auto lg:pr-1">
+              <Scoreboard
+                players={players}
+                buzzedPlayerId={buzzedPlayerId}
+                lockedPlayerIds={lockedPlayerIds}
+                editable
+                onAdjustScore={(pid, delta) =>
+                  setPlayers((prev) =>
+                    prev.map((p) => (p.id === pid ? { ...p, score: Math.max(0, p.score + delta) } : p))
+                  )
+                }
+                onKick={(pid) => {
+                  peerRef.current?.kickPlayer(pid);
+                  setPlayers((prev) => prev.filter((p) => p.id !== pid));
+                }}
+              />
+            </div>
           </div>
 
           {/* Mini Director Hint Card (hidden in fullscreen TV mode) */}
@@ -2741,7 +2746,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           onClick={() => setQrModal('none')}
         >
           <div
-            className="stage-card rounded-3xl p-6 max-w-md w-full space-y-4 text-center relative"
+            className="stage-card rounded-3xl p-6 max-w-md w-full max-h-[90dvh] overflow-y-auto space-y-4 text-center relative"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -2790,7 +2795,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           onClick={() => setShow7x30Modal(false)}
         >
           <div
-            className="stage-card rounded-3xl p-6 max-w-md w-full space-y-4 relative"
+            className="stage-card rounded-3xl p-6 max-w-md w-full max-h-[90dvh] overflow-y-auto space-y-4 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <button

@@ -52,8 +52,8 @@ export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeVie
   };
 
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-4 py-8 sm:py-10">
-      <div className="max-w-4xl w-full space-y-8">
+    <div className="min-h-dvh flex flex-col items-center justify-center px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+      <div className="max-w-5xl xl:max-w-6xl w-full space-y-6 sm:space-y-8">
         {/* Top Account Bar */}
         <div className="flex items-center justify-end">
           {account && levelInfo ? (
@@ -96,10 +96,10 @@ export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeVie
             <Music2 className="w-4 h-4 text-amber-300" /> Il Quiz Musicale da Salotto
           </div>
 
-          <h1 className="font-display text-5xl sm:text-7xl font-extrabold tracking-tight bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent drop-shadow-[0_6px_30px_rgba(236,72,153,0.35)]">
+          <h1 className="font-display text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent drop-shadow-[0_6px_30px_rgba(236,72,153,0.35)]">
             SARABANDA
           </h1>
-          <p className="text-base sm:text-lg text-white/75 max-w-xl mx-auto">
+          <p className="text-sm sm:text-base lg:text-lg text-white/75 max-w-2xl mx-auto">
             Trasforma il PC o la TV nel palco di Enrico Papi e usa gli smartphone come{' '}
             <strong className="text-white">buzzer in tempo reale</strong> — con i tuoi MP3 locali e link YouTube!
           </p>
@@ -187,7 +187,7 @@ export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeVie
         )}
 
         {/* 3 Role Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5">
           <button
             type="button"
             onClick={() => onSelectMode('host')}
