@@ -470,32 +470,29 @@ export function DirectorView({
 
                 {/* WRONG ANSWER PAUSE / ALL WRONG CONTROLS */}
                 {gameState.phase === 'wrong_pause' && (
-                  <div className="rounded-2xl border border-red-500/40 bg-black/50 p-4 space-y-3 text-center">
-                    <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500">ERRORE</div>
-                    <p className="text-xs text-white/70">
-                      {gameState.lastOutcome?.message || 'Risposta errata.'}
-                    </p>
+                  <div className="py-4 space-y-3 text-center">
+                    <div className="font-display text-3xl font-black uppercase tracking-wider text-red-500">ERRORE</div>
                     <button
                       type="button"
                       onClick={() => sendAction({ type: 'resume_after_wrong' })}
-                      className="w-full py-3.5 rounded-2xl bg-white text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow cursor-pointer"
+                      className="w-full py-3.5 rounded-xl bg-white text-slate-950 font-extrabold text-base cursor-pointer"
                     >
-                      <Play className="w-5 h-5 fill-current" /> Riprendi partita
+                      Riprendi
                     </button>
                   </div>
                 )}
 
                 {gameState.phase === 'all_wrong' && (
-                  <div className="rounded-2xl border border-red-500/40 bg-black/50 p-4 space-y-3 text-center">
-                    <div className="font-display text-xl font-black uppercase tracking-wider text-red-500">
+                  <div className="py-4 space-y-3 text-center">
+                    <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500">
                       NESSUNO HA INDOVINATO
                     </div>
                     <button
                       type="button"
                       onClick={() => sendAction({ type: 'next_track' })}
-                      className="w-full py-3.5 rounded-2xl bg-white text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow cursor-pointer"
+                      className="w-full py-3.5 rounded-xl bg-white text-slate-950 font-extrabold text-base cursor-pointer"
                     >
-                      Prossimo brano <SkipForward className="w-5 h-5 fill-current" />
+                      Prossimo brano
                     </button>
                   </div>
                 )}

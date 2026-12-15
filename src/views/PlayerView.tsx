@@ -817,23 +817,13 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                 </>
               )}
               {gameState.phase === 'wrong_pause' && (
-                <div className="animate-popup-clean text-center space-y-1">
-                  <div className="font-display text-4xl font-black uppercase tracking-wider text-red-500 drop-shadow-[0_2px_16px_rgba(239,68,68,0.55)]">
-                    ERRORE
-                  </div>
-                  <p className="text-xs text-white/65">In attesa che il conduttore riprenda la partita...</p>
+                <div className="animate-popup-clean font-display text-4xl font-black uppercase tracking-wider text-red-500">
+                  ERRORE
                 </div>
               )}
               {gameState.phase === 'all_wrong' && (
-                <div className="animate-popup-clean text-center space-y-1.5">
-                  <div className="font-display text-2xl font-black uppercase tracking-wider text-red-500 drop-shadow-[0_2px_16px_rgba(239,68,68,0.55)]">
-                    NESSUNO HA INDOVINATO
-                  </div>
-                  {gameState.revealedTrack && (
-                    <div className="text-xs text-white/80">
-                      {gameState.revealedTrack.title} — <span className="text-white/60">{gameState.revealedTrack.artist}</span>
-                    </div>
-                  )}
+                <div className="animate-popup-clean font-display text-3xl font-black uppercase tracking-wider text-red-500">
+                  NESSUNO HA INDOVINATO
                 </div>
               )}
               {gameState.phase === 'revealed' && gameState.revealedTrack && (
@@ -899,7 +889,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
               </button>
             </div>
 
-            {gameState.lastOutcome?.message && (
+            {gameState.lastOutcome?.message && gameState.phase !== 'wrong_pause' && gameState.phase !== 'all_wrong' && (
               <div
                 className={`w-full rounded-2xl border px-4 py-2.5 text-center text-xs font-bold ${
                   gameState.lastOutcome.type === 'correct'

@@ -1976,7 +1976,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   )}
 
                 {/* Outcome Notification Banner */}
-                {lastOutcome?.message && (
+                {lastOutcome?.message && phase !== 'wrong_pause' && phase !== 'all_wrong' && (
                   <div
                     className={`rounded-2xl border px-4 py-3 text-center font-bold text-sm sm:text-base ${
                       lastOutcome.type === 'correct'
