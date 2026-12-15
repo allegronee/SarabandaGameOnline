@@ -13,6 +13,7 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Timer,
   Unlock,
   Users,
   Wifi,
@@ -268,6 +269,16 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
                   <div className="text-[11px] text-white/55 pt-1">
                     Sorgente: {secret.currentTrack.source.toUpperCase()} • Inizio: {secret.currentTrack.startTime}s
                   </div>
+                  {gameState.phase === 'revealed' && secret.buzzedReactionMs !== null && (
+                    <div className="pt-1.5 mt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-cyan-200 font-semibold inline-flex items-center gap-1">
+                        <Timer className="w-3.5 h-3.5 text-amber-300" /> Ultima reazione:
+                      </span>
+                      <span className="font-display font-extrabold text-amber-300 tabular-nums">
+                        {secret.buzzedReactionMs.toLocaleString('it-IT')} ms
+                      </span>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="text-sm text-white/60">Nessun brano selezionato</div>
@@ -339,14 +350,44 @@ export function DirectorView({ initialRoomCode = '', initialPin = '', onExitHome
                 {/* BUZZED JUDGMENT */}
                 {gameState.phase === 'buzzed' && buzzedPlayer && (
                   <div className="rounded-2xl border-2 border-fuchsia-400 bg-fuchsia-950/50 p-4 space-y-3">
-                    <div className="text-center">
+                    <div className="text-center space-y-1">
                       <div className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
                         SI È PRENOTATO
                       </div>
                       <div className="font-display text-3xl font-extrabold text-white mt-0.5">
                         {buzzedPlayer.avatar} {buzzedPlayer.name}
                       </div>
+                      {secret.buzzedReactionMs !== null && (
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 px-3.5 py-1 text-sm font-display font-extrabold text-cyan-200 tabular-nums mt-1">
+                          <Timer className="w-4 h-4 text-amber-300" />
+                          {secret.buzzedReactionMs.toLocaleString('it-IT')} ms
+                          <span className="text-xs font-sans font-semibold text-white/65">
+                            ({(secret.buzzedReactionMs / 1000).toFixed(2).replace('.', ',')} s)
+                          </span>
+                        </div>
+                      )}
                     </div>
+
+                    {secret.buzzTimings.length > 1 && (
+                      <div className="rounded-xl bg-black/35 border border-white/10 p-2.5 space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-widest text-white/55">
+                          Foto-finish prenotazioni
+                        </div>
+                        {secret.buzzTimings.map((entry, idx) => (
+                          <div key={entry.playerId} className="flex items-center justify-between text-xs">
+                            <span className={entry.accepted ? 'font-bold text-amber-200' : 'text-white/75'}>
+                              #{idx + 1} {entry.playerAvatar} {entry.playerName}
+                            </span>
+                            <span className="font-display font-bold tabular-nums text-cyan-300">
+                              {entry.deltaFromFirstMs === 0
+                                ? `${entry.reactionMs.toLocaleString('it-IT')} ms`
+                                : `+${entry.deltaFromFirstMs.toLocaleString('it-IT')} ms`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"

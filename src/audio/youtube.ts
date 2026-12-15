@@ -7,6 +7,54 @@ export interface ParsedYouTubeLink {
   videoId: string;
   startTime: number;
   canonicalUrl: string;
+  playlistId?: string;
+}
+
+/** Extracts a YouTube playlist ID (e.g. PL..., OLAK5uy_..., UU...) from a playlist or watch URL, or bare ID */
+export function parseYouTubePlaylistId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  // Bare playlist ID (typical prefixes: PL, OLAK5uy_, UU, FL, LL)
+  if (/^(PL|OLAK5uy_|UU|FL|LL|RD)[a-zA-Z0-9_-]{10,}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+  } catch {
+    return null;
+  }
+
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  if (
+    host !== 'youtube.com' &&
+    host !== 'm.youtube.com' &&
+    host !== 'music.youtube.com' &&
+    host !== 'youtu.be' &&
+    host !== 'youtube-nocookie.com'
+  ) {
+    return null;
+  }
+
+  const list = url.searchParams.get('list');
+  if (list && /^[a-zA-Z0-9_-]{10,}$/.test(list)) {
+    return list;
+  }
+  return null;
+}
+
+/** Returns true if the URL is explicitly a YouTube playlist page (/playlist?list=...) */
+export function isExplicitPlaylistUrl(input: string): boolean {
+  const trimmed = input.trim();
+  if (/^(PL|OLAK5uy_|UU|FL)[a-zA-Z0-9_-]{10,}$/.test(trimmed)) return true;
+  try {
+    const url = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    return url.pathname.startsWith('/playlist') && Boolean(url.searchParams.get('list'));
+  } catch {
+    return false;
+  }
 }
 
 /** Parses watch?v=, youtu.be/, shorts/, embed/, music.youtube.com/ URLs and optional t= start seconds */
@@ -49,11 +97,13 @@ export function parseYouTubeUrl(input: string): ParsedYouTubeLink | null {
 
   const startParam = url.searchParams.get('t') || url.searchParams.get('start') || '';
   const startTime = parseYouTubeTimeParam(startParam);
+  const playlistId = url.searchParams.get('list') || undefined;
 
   return {
     videoId,
     startTime,
     canonicalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    playlistId,
   };
 }
 
@@ -117,6 +167,8 @@ export async function fetchYouTubeMetadata(videoId: string): Promise<{ artist: s
 export interface YTPlayer {
   loadVideoById(options: { videoId: string; startSeconds?: number } | string): void;
   cueVideoById(options: { videoId: string; startSeconds?: number } | string): void;
+  cuePlaylist(options: { listType: 'playlist'; list: string; index?: number }): void;
+  getPlaylist(): string[] | null;
   playVideo(): void;
   pauseVideo(): void;
   stopVideo(): void;
@@ -216,6 +268,121 @@ export function describeYouTubeError(code: number): string {
     default:
       return `Errore YouTube (${code})`;
   }
+}
+
+/**
+ * Extracts all video IDs from a public/unlisted YouTube playlist directly in the browser
+ * using YouTube's official IFrame Player API (cuePlaylist + getPlaylist) — no backend or API key needed!
+ */
+export async function fetchYouTubePlaylistVideoIds(playlistId: string): Promise<string[]> {
+  const YT = await loadYouTubeIframeAPI();
+  return await new Promise<string[]>((resolve, reject) => {
+    const wrapper = document.createElement('div');
+    wrapper.style.position = 'fixed';
+    wrapper.style.left = '-9999px';
+    wrapper.style.top = '-9999px';
+    wrapper.style.width = '240px';
+    wrapper.style.height = '135px';
+    wrapper.style.opacity = '0.01';
+    wrapper.style.pointerEvents = 'none';
+    const inner = document.createElement('div');
+    wrapper.appendChild(inner);
+    document.body.appendChild(wrapper);
+
+    let settled = false;
+    let player: YTPlayer | null = null;
+    let pollTimer: number | null = null;
+    let cuedCalled = false;
+
+    const cleanup = () => {
+      window.clearTimeout(timeoutTimer);
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      try {
+        player?.stopVideo();
+        player?.destroy();
+      } catch {
+        // ignore
+      }
+      wrapper.remove();
+    };
+
+    const finishOk = (ids: string[]) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      // Deduplicate while preserving playlist order
+      const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.length === 11)));
+      resolve(unique);
+    };
+
+    const finishErr = (msg: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(msg));
+    };
+
+    const tryReadPlaylist = () => {
+      if (!player || settled) return false;
+      try {
+        const list = player.getPlaylist();
+        if (Array.isArray(list) && list.length > 0) {
+          finishOk(list);
+          return true;
+        }
+      } catch {
+        // wait for cue
+      }
+      return false;
+    };
+
+    const timeoutTimer = window.setTimeout(() => {
+      if (!tryReadPlaylist()) {
+        finishErr('Impossibile leggere la playlist YouTube: verifica che sia Pubblica o Non in elenco.');
+      }
+    }, 12000);
+
+    player = new YT.Player(inner, {
+      width: 240,
+      height: 135,
+      playerVars: {
+        listType: 'playlist',
+        list: playlistId,
+        autoplay: 0,
+        mute: 1,
+        controls: 0,
+        playsinline: 1,
+        origin: window.location.origin,
+      },
+      events: {
+        onReady: (e) => {
+          if (tryReadPlaylist()) return;
+          if (!cuedCalled) {
+            cuedCalled = true;
+            try {
+              e.target.cuePlaylist({ listType: 'playlist', list: playlistId, index: 0 });
+            } catch {
+              // ignore
+            }
+          }
+          pollTimer = window.setInterval(() => {
+            tryReadPlaylist();
+          }, 250);
+        },
+        onStateChange: () => {
+          tryReadPlaylist();
+        },
+        onError: (e) => {
+          // Some playlists have 1 blocked/deleted video inside — still try reading the playlist IDs first!
+          if (!tryReadPlaylist()) {
+            finishErr(
+              `Errore caricamento playlist (${describeYouTubeError(e.data)}). Assicurati che sia pubblica o non in elenco.`
+            );
+          }
+        },
+      },
+    });
+  });
 }
 
 /**

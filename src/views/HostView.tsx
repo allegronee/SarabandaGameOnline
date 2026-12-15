@@ -17,6 +17,7 @@ import {
   SkipForward,
   Smartphone,
   Sparkles,
+  Timer,
   Tv,
   Unlock,
   Users,
@@ -28,6 +29,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  BuzzTimingEntry,
   ControlMode,
   DirectorSecretState,
   GamePhase,
@@ -79,6 +81,8 @@ export function HostView({ onExitHome }: HostViewProps) {
   const [controlMode, setControlMode] = useState<ControlMode>('host');
   const [phase, setPhase] = useState<GamePhase>('lobby');
   const [buzzedPlayerId, setBuzzedPlayerId] = useState<string | null>(null);
+  const [buzzedReactionMs, setBuzzedReactionMs] = useState<number | null>(null);
+  const [buzzTimings, setBuzzTimings] = useState<BuzzTimingEntry[]>([]);
   const [lockedPlayerIds, setLockedPlayerIds] = useState<string[]>([]);
   const [answerDeadlineMs, setAnswerDeadlineMs] = useState<number | null>(null);
   const [quizChoices, setQuizChoices] = useState<QuizChoice[] | null>(null);
@@ -114,6 +118,11 @@ export function HostView({ onExitHome }: HostViewProps) {
   const peerRef = useRef<HostPeerManager | null>(null);
   const lastTickSecRef = useRef<number>(30);
   const autoTimeoutRef = useRef<number | null>(null);
+  // High-precision reaction timer refs (performance.now())
+  const playStartPerfRef = useRef<number | null>(null);
+  const phaseOpenedPerfRef = useRef<number | null>(null);
+  const firstBuzzPerfRef = useRef<number | null>(null);
+  const wasPlayingRef = useRef<boolean>(false);
 
   // Persist YouTube tracks automatically
   useEffect(() => {
@@ -127,9 +136,15 @@ export function HostView({ onExitHome }: HostViewProps) {
     }
   }, [tracks.length, trackIndex]);
 
-  // Subscribe to AudioEngine state
+  // Subscribe to AudioEngine state & latch exact audio start timestamp for reaction timing
   useEffect(() => {
-    const unsub = engine.subscribe(setAudioState);
+    const unsub = engine.subscribe((nextAudio) => {
+      if (nextAudio.isPlaying && !wasPlayingRef.current && liveRef.current.phase === 'playing') {
+        playStartPerfRef.current = performance.now();
+      }
+      wasPlayingRef.current = nextAudio.isPlaying;
+      setAudioState(nextAudio);
+    });
     return () => {
       unsub();
     };
@@ -237,8 +252,10 @@ export function HostView({ onExitHome }: HostViewProps) {
       isAudioPlaying: audioState.isPlaying,
       isAudioBuffering: audioState.isBuffering,
       showVideoOnReveal,
+      buzzedReactionMs,
+      buzzTimings,
     };
-  }, [currentTrack, tracks, phase, slots7x30, audioState.isPlaying, audioState.isBuffering, showVideoOnReveal]);
+  }, [currentTrack, tracks, phase, slots7x30, audioState.isPlaying, audioState.isBuffering, showVideoOnReveal, buzzedReactionMs, buzzTimings]);
 
   // Keep latest values in refs so PeerJS callbacks and timers never see stale state
   const liveRef = useRef({
@@ -248,6 +265,8 @@ export function HostView({ onExitHome }: HostViewProps) {
     controlMode,
     phase,
     buzzedPlayerId,
+    buzzedReactionMs,
+    buzzTimings,
     lockedPlayerIds,
     slots7x30,
     currentSlot7x30,
@@ -265,6 +284,8 @@ export function HostView({ onExitHome }: HostViewProps) {
     controlMode,
     phase,
     buzzedPlayerId,
+    buzzedReactionMs,
+    buzzTimings,
     lockedPlayerIds,
     slots7x30,
     currentSlot7x30,
@@ -302,9 +323,14 @@ export function HostView({ onExitHome }: HostViewProps) {
 
       setTrackIndex(safeIdx);
       setBuzzedPlayerId(null);
+      setBuzzedReactionMs(null);
+      setBuzzTimings([]);
       setLockedPlayerIds([]);
       setQuizChoices(null);
       setLastOutcome(null);
+      playStartPerfRef.current = null;
+      firstBuzzPerfRef.current = null;
+      phaseOpenedPerfRef.current = autoPlay ? performance.now() : null;
       setPhase(autoPlay ? 'playing' : 'ready');
       engine.loadTrack(tr, autoPlay);
     },
@@ -329,13 +355,19 @@ export function HostView({ onExitHome }: HostViewProps) {
       const tr = list[idx];
       if (!tr) return;
       setBuzzedPlayerId(null);
+      setBuzzedReactionMs(null);
+      setBuzzTimings([]);
       setQuizChoices(null);
       setLastOutcome(null);
+      playStartPerfRef.current = null;
+      firstBuzzPerfRef.current = null;
+      phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
       engine.loadTrack(tr, true);
       return;
     }
     if (p === 'playing') {
+      phaseOpenedPerfRef.current = performance.now();
       engine.play();
     }
   }, [engine, loadClassicTrack]);
@@ -351,8 +383,13 @@ export function HostView({ onExitHome }: HostViewProps) {
     if (!tr) return;
     clearAutoTimer();
     setBuzzedPlayerId(null);
+    setBuzzedReactionMs(null);
+    setBuzzTimings([]);
     setQuizChoices(null);
     setLastOutcome(null);
+    playStartPerfRef.current = null;
+    firstBuzzPerfRef.current = null;
+    phaseOpenedPerfRef.current = performance.now();
     setPhase('playing');
     engine.loadTrack(tr, true);
   }, [clearAutoTimer, engine]);
@@ -369,7 +406,7 @@ export function HostView({ onExitHome }: HostViewProps) {
 
   const handleJudgeCorrect = useCallback(() => {
     clearAutoTimer();
-    const { buzzedPlayerId: pid, players: plist } = liveRef.current;
+    const { buzzedPlayerId: pid, players: plist, buzzedReactionMs: reactMs } = liveRef.current;
     const winner = plist.find((p) => p.id === pid);
     sfx.playCorrect();
     confetti({ particleCount: 70, spread: 65, origin: { y: 0.65 } });
@@ -378,11 +415,13 @@ export function HostView({ onExitHome }: HostViewProps) {
       setPlayers((prev) =>
         prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + POINTS_CORRECT } : p))
       );
+      const timeSuffix = reactMs !== null ? ` • ${reactMs.toLocaleString('it-IT')} ms` : '';
       setLastOutcome({
         type: 'correct',
         playerName: winner.name,
         pointsDelta: POINTS_CORRECT,
-        message: `${winner.name} INDOVINA! +${POINTS_CORRECT} pt`,
+        reactionMs: reactMs ?? undefined,
+        message: `${winner.name} INDOVINA! +${POINTS_CORRECT} pt${timeSuffix}`,
       });
     } else {
       setLastOutcome({ type: 'correct', message: 'Risposta esatta!' });
@@ -412,7 +451,12 @@ export function HostView({ onExitHome }: HostViewProps) {
       }
 
       setBuzzedPlayerId(null);
+      setBuzzedReactionMs(null);
+      setBuzzTimings([]);
       setQuizChoices(null);
+      playStartPerfRef.current = null;
+      firstBuzzPerfRef.current = null;
+      phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
       engine.play();
     },
@@ -423,9 +467,14 @@ export function HostView({ onExitHome }: HostViewProps) {
     clearAutoTimer();
     setLockedPlayerIds([]);
     setBuzzedPlayerId(null);
+    setBuzzedReactionMs(null);
+    setBuzzTimings([]);
     setQuizChoices(null);
     setLastOutcome(null);
+    firstBuzzPerfRef.current = null;
     if (liveRef.current.phase === 'buzzed') {
+      playStartPerfRef.current = null;
+      phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
       engine.play();
     }
@@ -433,9 +482,11 @@ export function HostView({ onExitHome }: HostViewProps) {
 
   const handleBuzz = useCallback(
     (playerId: string): { accepted: boolean; winnerName?: string } => {
+      const now = performance.now();
       const {
         phase: p,
         buzzedPlayerId: currentBuzzed,
+        buzzedReactionMs: firstReactionMs,
         lockedPlayerIds: locked,
         players: plist,
         controlMode: mode,
@@ -443,22 +494,61 @@ export function HostView({ onExitHome }: HostViewProps) {
         trackIndex: idx,
       } = liveRef.current;
 
-      if (p !== 'playing') {
-        const winner = plist.find((pl) => pl.id === currentBuzzed);
-        return { accepted: false, winnerName: winner?.name };
-      }
-      if (currentBuzzed || locked.includes(playerId)) {
-        const winner = plist.find((pl) => pl.id === currentBuzzed);
+      const player = plist.find((pl) => pl.id === playerId);
+      const winner = plist.find((pl) => pl.id === currentBuzzed);
+
+      // Photo-finish: record late buzzes arriving shortly after the first player so Host/Director sees ms deltas!
+      if (p === 'buzzed' && currentBuzzed && player && playerId !== currentBuzzed && !locked.includes(playerId)) {
+        const firstPerf = firstBuzzPerfRef.current;
+        if (firstPerf !== null && now - firstPerf <= 4000) {
+          const deltaMs = Math.max(1, Math.round(now - firstPerf));
+          const reactionMs = (firstReactionMs ?? 0) + deltaMs;
+          setBuzzTimings((prev) => {
+            if (prev.some((e) => e.playerId === playerId)) return prev;
+            return [
+              ...prev,
+              {
+                playerId: player.id,
+                playerName: player.name,
+                playerAvatar: player.avatar,
+                playerColor: player.color,
+                reactionMs,
+                deltaFromFirstMs: deltaMs,
+                pingMs: player.pingMs,
+                accepted: false,
+              },
+            ];
+          });
+        }
         return { accepted: false, winnerName: winner?.name };
       }
 
-      const player = plist.find((pl) => pl.id === playerId);
-      if (!player) return { accepted: false };
+      if (p !== 'playing' || currentBuzzed || locked.includes(playerId) || !player) {
+        return { accepted: false, winnerName: winner?.name };
+      }
+
+      // Compute exact reaction time from audio start (fallback to round open time)
+      const baseRef = playStartPerfRef.current ?? phaseOpenedPerfRef.current ?? now;
+      const reactionMs = Math.max(0, Math.round(now - baseRef));
+      firstBuzzPerfRef.current = now;
 
       // Lock immediately!
       engine.pause();
       sfx.playBuzzer();
       setBuzzedPlayerId(playerId);
+      setBuzzedReactionMs(reactionMs);
+      setBuzzTimings([
+        {
+          playerId: player.id,
+          playerName: player.name,
+          playerAvatar: player.avatar,
+          playerColor: player.color,
+          reactionMs,
+          deltaFromFirstMs: 0,
+          pingMs: player.pingMs,
+          accepted: true,
+        },
+      ]);
       setPhase('buzzed');
       setLastOutcome(null);
 
@@ -1254,6 +1344,50 @@ export function HostView({ onExitHome }: HostViewProps) {
                     }`}
                   >
                     {lastOutcome.message}
+                  </div>
+                )}
+
+                {/* Admin / Conductor Reaction Time & Photo-Finish Panel */}
+                {buzzTimings.length > 0 && (phase === 'buzzed' || phase === 'revealed') && (
+                  <div className="rounded-2xl border border-cyan-400/35 bg-cyan-950/25 px-4 py-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-cyan-300">
+                        <Timer className="w-4 h-4" /> Tempo di Reazione (Conduttore)
+                      </div>
+                      {buzzedReactionMs !== null && (
+                        <div className="font-display text-lg sm:text-xl font-extrabold text-amber-300 tabular-nums">
+                          ⚡ {buzzedReactionMs.toLocaleString('it-IT')} ms
+                          <span className="text-xs font-sans font-semibold text-white/60 ml-1.5">
+                            ({(buzzedReactionMs / 1000).toFixed(2).replace('.', ',')} s)
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {buzzTimings.map((entry, idx) => (
+                        <div
+                          key={entry.playerId}
+                          className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+                            entry.accepted
+                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-100 font-bold'
+                              : 'border-white/15 bg-white/5 text-white/75'
+                          }`}
+                        >
+                          <span className="font-display font-bold text-white/60">#{idx + 1}</span>
+                          <span>{entry.playerAvatar}</span>
+                          <span>{entry.playerName}</span>
+                          <span className="font-display font-bold tabular-nums text-cyan-200">
+                            {entry.deltaFromFirstMs === 0
+                              ? `${entry.reactionMs.toLocaleString('it-IT')} ms`
+                              : `+${entry.deltaFromFirstMs.toLocaleString('it-IT')} ms`}
+                          </span>
+                          {entry.pingMs !== undefined && (
+                            <span className="text-[10px] text-white/45">(ping {entry.pingMs}ms)</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 

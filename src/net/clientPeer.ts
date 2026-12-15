@@ -21,6 +21,7 @@ export class ClientPeerManager {
   private callbacks: ClientPeerCallbacks;
   private pingTimer: number | null = null;
   private reconnectTimer: number | null = null;
+  private lastRttMs: number | undefined = undefined;
   private destroyed = false;
   private lastJoinConfig:
     | { role: 'player'; roomCode: string; playerId: string; name: string; avatar: string }
@@ -130,6 +131,7 @@ export class ClientPeerManager {
             break;
           case 'pong': {
             const rtt = Math.max(1, Date.now() - msg.sentAt);
+            this.lastRttMs = rtt;
             this.callbacks.onPingUpdate?.(rtt);
             break;
           }
@@ -181,7 +183,7 @@ export class ClientPeerManager {
   private startPingLoop() {
     this.cleanupTimers();
     this.pingTimer = window.setInterval(() => {
-      this.send({ type: 'ping', sentAt: Date.now() });
+      this.send({ type: 'ping', sentAt: Date.now(), lastRttMs: this.lastRttMs });
     }, 4000);
   }
 

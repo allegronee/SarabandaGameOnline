@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Download,
   FileAudio,
+  ListVideo,
   Loader2,
   Music,
   Play,
@@ -19,7 +20,14 @@ import {
   Youtube,
 } from 'lucide-react';
 import type { Track } from '../types/game';
-import { fetchYouTubeMetadata, parseYouTubeUrl, testYouTubeEmbed } from '../audio/youtube';
+import {
+  fetchYouTubeMetadata,
+  fetchYouTubePlaylistVideoIds,
+  isExplicitPlaylistUrl,
+  parseYouTubePlaylistId,
+  parseYouTubeUrl,
+  testYouTubeEmbed,
+} from '../audio/youtube';
 import {
   createTrackId,
   exportPlaylistJson,
@@ -38,6 +46,7 @@ interface PlaylistEditorProps {
 export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTrack }: PlaylistEditorProps) {
   const [ytInput, setYtInput] = useState('');
   const [addingYt, setAddingYt] = useState(false);
+  const [ytProgress, setYtProgress] = useState<string | null>(null);
   const [verifyingAll, setVerifyingAll] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -51,7 +60,46 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
     window.setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 4000);
   };
 
-  const handleAddYouTube = async () => {
+  const importPlaylistById = async (playlistId: string, existingIds: Set<string>): Promise<Track[]> => {
+    setYtProgress('Lettura elenco video della playlist YouTube...');
+    const allIds = await fetchYouTubePlaylistVideoIds(playlistId);
+    const MAX_IMPORT = 100;
+    const filteredIds = allIds.filter((id) => !existingIds.has(id)).slice(0, MAX_IMPORT);
+
+    if (filteredIds.length === 0) {
+      return [];
+    }
+
+    const imported: Track[] = new Array(filteredIds.length);
+    let completed = 0;
+    const BATCH_SIZE = 6;
+
+    for (let i = 0; i < filteredIds.length; i += BATCH_SIZE) {
+      const slice = filteredIds.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        slice.map(async (videoId, offset) => {
+          const meta = await fetchYouTubeMetadata(videoId);
+          existingIds.add(videoId);
+          imported[i + offset] = {
+            id: createTrackId(),
+            title: meta?.title || `Brano YouTube (${videoId})`,
+            artist: meta?.artist || 'YouTube',
+            source: 'youtube',
+            youtubeId: videoId,
+            youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+            startTime: 0,
+            embedStatus: 'untested',
+          };
+          completed++;
+          setYtProgress(`Importazione playlist: ${completed} / ${filteredIds.length} brani...`);
+        })
+      );
+    }
+
+    return imported.filter(Boolean);
+  };
+
+  const handleAddYouTube = async (forcePlaylist = false) => {
     const lines = ytInput
       .split(/[\n\r]+/)
       .map((s) => s.trim())
@@ -59,16 +107,44 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
     if (lines.length === 0) return;
 
     setAddingYt(true);
+    setYtProgress(null);
     const added: Track[] = [];
+    const existingIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
     let invalid = 0;
+    let playlistErrors: string[] = [];
 
     for (const line of lines) {
-      const parsed = parseYouTubeUrl(line);
-      if (!parsed) {
-        invalid++;
+      const playlistId = parseYouTubePlaylistId(line);
+      const shouldImportAsPlaylist = Boolean(playlistId && (forcePlaylist || isExplicitPlaylistUrl(line)));
+
+      if (shouldImportAsPlaylist && playlistId) {
+        try {
+          const plTracks = await importPlaylistById(playlistId, existingIds);
+          added.push(...plTracks);
+        } catch (err) {
+          playlistErrors.push(err instanceof Error ? err.message : 'Errore lettura playlist YouTube.');
+        }
         continue;
       }
+
+      const parsed = parseYouTubeUrl(line);
+      if (!parsed) {
+        if (playlistId) {
+          try {
+            const plTracks = await importPlaylistById(playlistId, existingIds);
+            added.push(...plTracks);
+          } catch (err) {
+            playlistErrors.push(err instanceof Error ? err.message : 'Errore lettura playlist YouTube.');
+          }
+        } else {
+          invalid++;
+        }
+        continue;
+      }
+
+      setYtProgress(`Recupero titolo brano...`);
       const meta = await fetchYouTubeMetadata(parsed.videoId);
+      existingIds.add(parsed.videoId);
       added.push({
         id: createTrackId(),
         title: meta?.title || `Brano YouTube (${parsed.videoId})`,
@@ -82,18 +158,33 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
     }
 
     setAddingYt(false);
+    setYtProgress(null);
+
     if (added.length > 0) {
       onChange([...tracks, ...added]);
       setYtInput('');
       flash(
         `Aggiunt${added.length === 1 ? 'o 1 brano' : `i ${added.length} brani`} YouTube${
           invalid ? ` (${invalid} link non validi ignorati)` : ''
-        }.`
+        }${playlistErrors.length ? ` • ${playlistErrors[0]}` : ''}.`
       );
+    } else if (playlistErrors.length > 0) {
+      flash(playlistErrors[0]);
     } else if (invalid > 0) {
-      flash('Nessun link YouTube valido trovato. Incolla un URL youtube.com/watch?v=... o youtu.be/...');
+      flash('Nessun link o playlist YouTube valido trovato.');
+    } else {
+      flash('Tutti i brani di questa playlist erano già presenti nella scaletta.');
     }
   };
+
+  // Detect if the user pasted a watch?v=...&list=PL... link so we can offer a 1-click "Importa intera playlist" button
+  const detectedMixedPlaylistId = (() => {
+    const firstLine = ytInput.trim().split(/[\n\r]+/)[0]?.trim() || '';
+    if (!firstLine) return null;
+    const plId = parseYouTubePlaylistId(firstLine);
+    if (!plId || isExplicitPlaylistUrl(firstLine)) return null;
+    return plId;
+  })();
 
   const handleLocalFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -266,30 +357,59 @@ export function PlaylistEditor({ tracks, currentTrackIndex, onChange, onSelectTr
     <div className="space-y-4">
       {/* Dual Input Row: YouTube + Local Files */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        {/* YouTube Adder */}
+        {/* YouTube Adder (Single Links & Full Playlists) */}
         <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-4 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-sm text-rose-200">
-              <Youtube className="w-4 h-4 text-rose-400" /> Aggiungi Link YouTube
+              <Youtube className="w-4 h-4 text-rose-400" /> Brani o Playlist YouTube
             </div>
-            <span className="text-[11px] text-white/50">1 o più link (uno per riga)</span>
+            <span className="text-[11px] text-white/50">Link singoli o playlist pubbliche</span>
           </div>
           <textarea
             value={ytInput}
             onChange={(e) => setYtInput(e.target.value)}
             rows={2}
-            placeholder="Incolla link YouTube (es. https://youtu.be/...?t=30)"
+            placeholder="Incolla link YouTube (video o youtube.com/playlist?list=PL...)"
             className="w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-rose-400 resize-none"
           />
-          <button
-            type="button"
-            disabled={addingYt || !ytInput.trim()}
-            onClick={handleAddYouTube}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-4 py-2 text-sm font-bold transition cursor-pointer"
-          >
-            {addingYt ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-            {addingYt ? 'Recupero titoli...' : 'Aggiungi alla Scaletta'}
-          </button>
+          {ytProgress && (
+            <div className="text-[11px] font-semibold text-amber-200 flex items-center gap-1.5">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> {ytProgress}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={addingYt || !ytInput.trim()}
+              onClick={() => handleAddYouTube(false)}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-4 py-2 text-sm font-bold transition cursor-pointer"
+            >
+              {addingYt ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isExplicitPlaylistUrl(ytInput.trim().split(/[\n\r]+/)[0] || '') ? (
+                <ListVideo className="w-4 h-4" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              {addingYt
+                ? 'Importazione...'
+                : isExplicitPlaylistUrl(ytInput.trim().split(/[\n\r]+/)[0] || '')
+                ? 'Importa Playlist YouTube'
+                : 'Aggiungi alla Scaletta'}
+            </button>
+
+            {detectedMixedPlaylistId && (
+              <button
+                type="button"
+                disabled={addingYt}
+                onClick={() => handleAddYouTube(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 disabled:opacity-40 px-3 py-2 text-xs font-extrabold transition cursor-pointer"
+                title="Il link contiene una playlist: importa tutti i brani della playlist!"
+              >
+                <ListVideo className="w-4 h-4" /> Intera Playlist
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Local Audio Dropzone */}

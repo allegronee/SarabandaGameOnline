@@ -29,7 +29,7 @@ export type ClientMessage =
   | { type: 'quiz_answer'; playerId: string; choiceId: string }
   | { type: 'quiz_7x30_pass'; playerId: string }
   | { type: 'director_action'; action: DirectorAction }
-  | { type: 'ping'; sentAt: number };
+  | { type: 'ping'; sentAt: number; lastRttMs?: number };
 
 export type HostMessage =
   | { type: 'welcome_player'; player: Player; state: PublicGameState }

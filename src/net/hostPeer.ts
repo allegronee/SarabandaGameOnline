@@ -155,6 +155,10 @@ export class HostPeerManager {
         }
 
         case 'ping': {
+          const pid = this.connToPlayerId.get(conn.connectionId);
+          if (pid && typeof msg.lastRttMs === 'number' && Number.isFinite(msg.lastRttMs)) {
+            this.callbacks.onPlayerPing(pid, msg.lastRttMs);
+          }
           this.send(conn, {
             type: 'pong',
             sentAt: msg.sentAt,

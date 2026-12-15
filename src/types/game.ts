@@ -59,6 +59,19 @@ export interface Slot7x30 {
   status: 'pending' | 'active' | 'guessed' | 'passed';
 }
 
+export interface BuzzTimingEntry {
+  playerId: string;
+  playerName: string;
+  playerAvatar: string;
+  playerColor: string;
+  /** Milliseconds elapsed from actual audio start (or resume) to buzz */
+  reactionMs: number;
+  /** Milliseconds behind the first player who buzzed (0 for the winner) */
+  deltaFromFirstMs: number;
+  pingMs?: number;
+  accepted: boolean;
+}
+
 /** Public state broadcasted to smartphones (NO SPOILERS while playing!) */
 export interface PublicGameState {
   roomCode: string;
@@ -75,6 +88,7 @@ export interface PublicGameState {
     type: 'correct' | 'wrong' | 'timeout' | 'reveal';
     playerName?: string;
     pointsDelta?: number;
+    reactionMs?: number;
     message?: string;
   } | null;
   /** Only populated in phase === 'revealed' */
@@ -121,4 +135,8 @@ export interface DirectorSecretState {
   isAudioPlaying: boolean;
   isAudioBuffering: boolean;
   showVideoOnReveal: boolean;
+  /** Reaction time in ms of the currently buzzed player */
+  buzzedReactionMs: number | null;
+  /** Ordered buzz timings for the current turn (photo-finish in ms) */
+  buzzTimings: BuzzTimingEntry[];
 }
