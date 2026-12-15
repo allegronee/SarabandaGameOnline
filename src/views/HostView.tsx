@@ -10,7 +10,9 @@ import {
   ListMusic,
   Loader2,
   LogIn,
+  Maximize2,
   Mic,
+  Minimize2,
   Pause,
   Play,
   QrCode,
@@ -54,6 +56,7 @@ import {
 } from '../utils/playlist';
 import { buildJoinUrl, generatePin, generateRoomCode, PLAYER_AVATARS, PLAYER_COLORS } from '../utils/room';
 import { clearHostSession, loadHostSession, saveHostSession } from '../utils/session';
+import { useFullscreen } from '../utils/useFullscreen';
 import {
   computeLevelInfo,
   getActiveAccount,
@@ -120,6 +123,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [account, setAccount] = useState<UserProfile | null>(() => getActiveAccount());
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
+  const [showSidebarInFullscreen, setShowSidebarInFullscreen] = useState(true);
 
   useEffect(() => {
     return subscribeAccountChanges(() => setAccount(getActiveAccount()));
@@ -1040,6 +1045,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       }
 
       const { phase: p, audioState: a } = liveRef.current;
+
+      if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
       if (p === '7x30_active') {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -1082,32 +1094,105 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handle7x30Correct, handle7x30Pass, handleJudgeCorrect, handleJudgeWrong, handlePause, handlePlay, handleReveal, loadClassicTrack]);
+  }, [handle7x30Correct, handle7x30Pass, handleJudgeCorrect, handleJudgeWrong, handlePause, handlePlay, handleReveal, loadClassicTrack, toggleFullscreen]);
 
   const playerJoinUrl = buildJoinUrl('play', roomCode);
   const directorJoinUrl = buildJoinUrl('director', roomCode, directorPin);
   const buzzedPlayer = players.find((p) => p.id === buzzedPlayerId) ?? null;
   const is7x30Phase = phase.startsWith('7x30_');
+  const isGameFullscreen = isFullscreen && phase !== 'lobby';
   const shouldShowYouTubeVideo =
     phase === 'revealed' && currentTrack?.source === 'youtube' && showVideoOnReveal;
 
   return (
-    <div className="min-h-dvh flex flex-col">
-      {/* Top Studio Control Header */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                engine.stopAll();
-                onExitHome();
-              }}
-              className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
-              title="Torna alla Home"
-            >
-              <Home className="w-4 h-4" />
-            </button>
+    <div className={`min-h-dvh flex flex-col ${isGameFullscreen ? 'bg-[#050314]' : ''}`}>
+      {/* Compact Floating TV HUD when in Fullscreen Gameplay Mode */}
+      {isGameFullscreen ? (
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#060417]/90 backdrop-blur-md">
+          <div className="w-full px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="font-display text-base sm:text-lg font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
+                SARABANDA
+              </span>
+              <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
+                STANZA {roomCode}
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-white/60">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    peerStatus === 'open' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                {players.filter((p) => p.connected).length} online
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !sfxMuted;
+                  setSfxMuted(next);
+                  sfx.muted = next;
+                }}
+                className="p-2 rounded-xl bg-white/8 hover:bg-white/15 text-white/80 cursor-pointer transition"
+                title={sfxMuted ? 'Attiva effetti sonori' : 'Silenzia effetti sonori'}
+              >
+                {sfxMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setQrModal('players')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-2.5 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition"
+                title="Mostra QR Giocatori"
+              >
+                <QrCode className="w-4 h-4" />
+                <span className="hidden md:inline">QR</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSidebarInFullscreen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition ${
+                  showSidebarInFullscreen
+                    ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                    : 'border-white/15 bg-white/8 text-white/70 hover:text-white'
+                }`}
+                title={showSidebarInFullscreen ? 'Nascondi classifica laterale' : 'Mostra classifica laterale'}
+              >
+                <Users className="w-4 h-4" />
+                <span className="hidden sm:inline">Classifica</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600/30 hover:bg-fuchsia-600/45 border border-fuchsia-400/50 px-3 py-1.5 text-xs font-extrabold text-fuchsia-100 cursor-pointer transition"
+                title="Esci da schermo intero [F / Esc]"
+              >
+                <Minimize2 className="w-4 h-4" /> Esci [F]
+              </button>
+            </div>
+          </div>
+        </header>
+      ) : (
+        /* Standard Top Studio Control Header */
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  engine.stopAll();
+                  void exitFullscreen();
+                  onExitHome();
+                }}
+                className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
+                title="Torna alla Home"
+              >
+                <Home className="w-4 h-4" />
+              </button>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-display text-lg sm:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
@@ -1252,6 +1337,18 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               </button>
             )}
 
+            {phase !== 'lobby' && (
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/45 px-3 py-1.5 text-xs font-extrabold text-fuchsia-100 cursor-pointer transition"
+                title={isFullscreen ? 'Esci da schermo intero [F]' : 'Modalità Schermo Intero TV [F]'}
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                <span className="hidden sm:inline">{isFullscreen ? 'Riduci' : 'Schermo intero'}</span>
+              </button>
+            )}
+
             {account ? (
               <button
                 type="button"
@@ -1280,9 +1377,14 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
         </div>
       </header>
+      )}
 
       {/* Main Layout */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <main
+        className={`flex-1 w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start ${
+          isGameFullscreen ? 'max-w-none px-4 sm:px-8 py-4' : 'max-w-7xl px-3 sm:px-6 py-5'
+        }`}
+      >
         {showRestoredBanner && (
           <div className="lg:col-span-12 rounded-2xl border border-emerald-400/45 bg-emerald-500/15 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-emerald-100">
             <div className="flex items-center gap-2.5">
@@ -1303,12 +1405,18 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
         )}
         {/* Left / Center Stage Column */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-5">
+        <div
+          className={`space-y-5 ${
+            isGameFullscreen && !showSidebarInFullscreen ? 'lg:col-span-12' : 'lg:col-span-8 xl:col-span-9'
+          }`}
+        >
           {/* Persistent YouTube Player Container — NEVER unmounts across Lobby / Classic / 7x30! */}
           <div
             className={
               shouldShowYouTubeVideo
-                ? 'relative w-full aspect-[16/9] max-h-[440px] rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black'
+                ? `relative w-full aspect-[16/9] rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black ${
+                    isGameFullscreen ? 'max-h-[68vh]' : 'max-h-[440px]'
+                  }`
                 : 'fixed bottom-0 right-0 w-[320px] h-[180px] opacity-0 pointer-events-none -z-10'
             }
           >
@@ -1344,6 +1452,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   currentSlotIndex={currentSlot7x30}
                   engine={engine}
                   showSecretTitles={showTitlesOnHost}
+                  isFullscreen={isFullscreen}
+                  onToggleFullscreen={toggleFullscreen}
                   onStart={handleStart7x30}
                   onCorrect={handle7x30Correct}
                   onPass={handle7x30Pass}
@@ -1392,12 +1502,32 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         {showVideoOnReveal ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
                         Video al reveal
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={toggleFullscreen}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer transition ${
+                          isFullscreen
+                            ? 'border-fuchsia-400/60 bg-fuchsia-500/25 text-fuchsia-100'
+                            : 'border-white/10 bg-white/5 text-white/75 hover:text-white'
+                        }`}
+                        title={isFullscreen ? 'Esci da schermo intero [F]' : 'Attiva schermo intero [F]'}
+                      >
+                        {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                        {isFullscreen ? 'Esci' : 'Schermo intero'}
+                      </button>
                     </div>
                   </div>
 
                   {/* Central TV Viewport (Equalizer + Buzzed Spotlight — hidden while YouTube video is revealed above) */}
                   {!shouldShowYouTubeVideo && (
-                    <div className="relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden aspect-[16/9] max-h-[420px] w-full flex items-center justify-center">
+                    <div
+                      className={`relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden w-full flex items-center justify-center ${
+                        isGameFullscreen
+                          ? 'min-h-[50vh] max-h-[68vh] aspect-[16/9]'
+                          : 'aspect-[16/9] max-h-[420px]'
+                      }`}
+                    >
                       <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-5 sm:p-7">
                         {/* Top Status Pill */}
                         <div className="flex items-center gap-2">
@@ -1428,7 +1558,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           {phase === 'buzzed' && buzzedPlayer ? (
                             <div className="flex flex-col items-center gap-3">
                               <div
-                                className="w-24 h-24 rounded-full flex items-center justify-center text-5xl border-4 shadow-2xl"
+                                className={`rounded-full flex items-center justify-center border-4 shadow-2xl ${
+                                  isGameFullscreen ? 'w-32 h-32 text-6xl' : 'w-24 h-24 text-5xl'
+                                }`}
                                 style={{
                                   borderColor: buzzedPlayer.color,
                                   backgroundColor: `${buzzedPlayer.color}30`,
@@ -1440,7 +1572,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               <div className="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-300">
                                 SI È PRENOTATO
                               </div>
-                              <div className="font-display text-4xl sm:text-5xl font-extrabold text-white neon-gold">
+                              <div
+                                className={`font-display font-extrabold text-white neon-gold ${
+                                  isGameFullscreen ? 'text-5xl sm:text-7xl' : 'text-4xl sm:text-5xl'
+                                }`}
+                              >
                                 {buzzedPlayer.name}
                               </div>
                               {controlMode === 'auto' && (
@@ -1454,15 +1590,27 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               <div className="text-xs font-bold uppercase tracking-[0.25em] text-emerald-300">
                                 LA CANZONE ERA
                               </div>
-                              <div className="font-display text-3xl sm:text-5xl font-extrabold text-white neon-pink">
+                              <div
+                                className={`font-display font-extrabold text-white neon-pink ${
+                                  isGameFullscreen ? 'text-4xl sm:text-6xl' : 'text-3xl sm:text-5xl'
+                                }`}
+                              >
                                 {currentTrack.title}
                               </div>
-                              <div className="text-xl sm:text-2xl font-semibold text-amber-300">
+                              <div
+                                className={`font-semibold text-amber-300 ${
+                                  isGameFullscreen ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
+                                }`}
+                              >
                                 {currentTrack.artist}
                               </div>
                             </div>
                           ) : (
-                            <div className="w-full h-36 sm:h-48 max-w-2xl">
+                            <div
+                              className={`w-full max-w-3xl ${
+                                isGameFullscreen ? 'h-52 sm:h-72' : 'h-36 sm:h-48 max-w-2xl'
+                              }`}
+                            >
                               <Equalizer
                                 engine={engine}
                                 isPlaying={audioState.isPlaying}
@@ -1771,6 +1919,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         </div>
 
         {/* Right Sidebar: Scoreboard & Live Players */}
+        {(!isGameFullscreen || showSidebarInFullscreen) && (
         <aside className="lg:col-span-4 xl:col-span-3 space-y-4">
           <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center justify-between">
@@ -1809,21 +1958,25 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             />
           </div>
 
-          {/* Mini Director Hint Card */}
-          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs text-white/65 space-y-2">
-            <div className="font-bold text-white/90 flex items-center gap-1.5">
-              <Mic className="w-3.5 h-3.5 text-amber-400" /> Scorciatoie Tastiera PC
+          {/* Mini Director Hint Card (hidden in fullscreen TV mode) */}
+          {!isGameFullscreen && (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs text-white/65 space-y-2">
+              <div className="font-bold text-white/90 flex items-center gap-1.5">
+                <Mic className="w-3.5 h-3.5 text-amber-400" /> Scorciatoie Tastiera PC
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Spazio</kbd> Play / Pausa</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / 7x30 OK</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">X</kbd> Errore</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">R</kbd> Rivela brano</div>
+                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">← / →</kbd> Cambia brano</div>
+                <div className="col-span-2"><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">F</kbd> Schermo intero TV</div>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Spazio</kbd> Play / Pausa</div>
-              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / 7x30 OK</div>
-              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">X</kbd> Errore</div>
-              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
-              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">R</kbd> Rivela brano</div>
-              <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">← / →</kbd> Cambia brano</div>
-            </div>
-          </div>
+          )}
         </aside>
+        )}
       </main>
 
       {/* QR Code Modal (Players or Director) */}

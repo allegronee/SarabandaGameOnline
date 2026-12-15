@@ -625,3 +625,4 @@ export function importAccountBackup(jsonText: string): UserProfile {
   writeAccounts(accounts);
   return normalized;
 }
+

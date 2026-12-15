@@ -1,4 +1,4 @@
-import { CheckCircle2, Flame, Loader2, Play, RotateCcw, SkipForward, Trophy, XCircle } from 'lucide-react';
+import { CheckCircle2, Flame, Loader2, Maximize2, Minimize2, Play, RotateCcw, SkipForward, Trophy, XCircle } from 'lucide-react';
 import type { ControlMode, GamePhase, Slot7x30 } from '../types/game';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { Equalizer } from './Equalizer';
@@ -14,6 +14,8 @@ interface Stage7x30Props {
   currentSlotIndex: number;
   engine: AudioEngine;
   showSecretTitles: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onStart: () => void;
   onCorrect: () => void;
   onPass: () => void;
@@ -31,6 +33,8 @@ export function Stage7x30({
   currentSlotIndex,
   engine,
   showSecretTitles,
+  isFullscreen = false,
+  onToggleFullscreen,
   onStart,
   onCorrect,
   onPass,
@@ -58,8 +62,18 @@ export function Stage7x30({
           </p>
         </div>
 
-        {/* Big Countdown Clock */}
-        <div className="flex items-center gap-4">
+        {/* Big Countdown Clock & Fullscreen Toggle */}
+        <div className="flex items-center gap-3">
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="p-2.5 rounded-xl border border-white/15 bg-white/8 hover:bg-white/15 text-white/85 hover:text-white cursor-pointer transition"
+              title={isFullscreen ? 'Esci da schermo intero [F]' : 'Schermo intero [F]'}
+            >
+              {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+            </button>
+          )}
           <div
             className={`relative rounded-2xl border-2 px-6 py-3 text-center transition-all ${
               phase === '7x30_won'
@@ -73,7 +87,9 @@ export function Stage7x30({
           >
             <div className="text-[11px] uppercase tracking-widest text-white/60 font-semibold">Tempo</div>
             <div
-              className={`font-display text-4xl sm:text-5xl font-bold tabular-nums ${
+              className={`font-display font-bold tabular-nums ${
+                isFullscreen ? 'text-5xl sm:text-7xl' : 'text-4xl sm:text-5xl'
+              } ${
                 urgent ? 'text-rose-300' : phase === '7x30_won' ? 'text-emerald-300' : 'text-white'
               }`}
             >
@@ -171,7 +187,11 @@ export function Stage7x30({
           </p>
         </div>
       ) : (
-        <div className="h-28 rounded-2xl bg-black/35 border border-white/10 p-3 flex flex-col justify-center">
+        <div
+          className={`rounded-2xl bg-black/35 border border-white/10 p-3 flex flex-col justify-center ${
+            isFullscreen ? 'h-44 sm:h-56' : 'h-28'
+          }`}
+        >
           <Equalizer engine={engine} isPlaying={isAudioPlaying} isBuffering={isBuffering} />
         </div>
       )}

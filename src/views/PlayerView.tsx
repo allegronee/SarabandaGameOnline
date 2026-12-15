@@ -7,6 +7,8 @@ import {
   Loader2,
   Lock,
   LogIn,
+  Maximize2,
+  Minimize2,
   Radio,
   RefreshCw,
   SkipForward,
@@ -36,6 +38,7 @@ import {
 } from '../utils/accounts';
 import { AuthModal } from '../components/AuthModal';
 import { ProfileModal } from '../components/ProfileModal';
+import { useFullscreen } from '../utils/useFullscreen';
 
 interface PlayerViewProps {
   initialRoomCode?: string;
@@ -62,6 +65,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [xpToast, setXpToast] = useState<string | null>(null);
+  const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
 
   const [roomCode, setRoomCode] = useState(cleanInitialRoom || savedSession.current?.roomCode || '');
   const [name, setName] = useState(
@@ -605,8 +609,17 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
           </div>
           <button
             type="button"
+            onClick={toggleFullscreen}
+            className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+            title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4 text-fuchsia-300" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               clientRef.current?.disconnect();
+              void exitFullscreen();
               onExitHome();
             }}
             className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"

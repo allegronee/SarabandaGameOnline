@@ -426,3 +426,4 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
     </div>
   );
 }
+

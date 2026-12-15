@@ -7,7 +7,9 @@ import {
   KeyRound,
   ListMusic,
   Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   Pause,
   Play,
   RefreshCw,
@@ -26,6 +28,7 @@ import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPee
 import type { DirectorAction } from '../net/protocol';
 import { Scoreboard } from '../components/Scoreboard';
 import { clearDirectorSession, loadDirectorSession, saveDirectorSession } from '../utils/session';
+import { useFullscreen } from '../utils/useFullscreen';
 
 interface DirectorViewProps {
   initialRoomCode?: string;
@@ -57,6 +60,7 @@ export function DirectorView({
   const [gameState, setGameState] = useState<PublicGameState | null>(null);
   const [secret, setSecret] = useState<DirectorSecretState | null>(null);
   const [tab, setTab] = useState<'controls' | 'tracks' | 'players'>('controls');
+  const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
 
   const clientRef = useRef<ClientPeerManager | null>(null);
   const activePinRef = useRef(pin);
@@ -287,17 +291,28 @@ export function DirectorView({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            clientRef.current?.disconnect();
-            onExitHome();
-          }}
-          className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
-          title="Esci (potrai riconnetterti dalla Home)"
-        >
-          <Home className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+            title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4 text-amber-300" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clientRef.current?.disconnect();
+              void exitFullscreen();
+              onExitHome();
+            }}
+            className="p-2 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer"
+            title="Esci (potrai riconnetterti dalla Home)"
+          >
+            <Home className="w-4 h-4" />
+          </button>
+        </div>
       </header>
 
       {status === 'reconnecting' && (

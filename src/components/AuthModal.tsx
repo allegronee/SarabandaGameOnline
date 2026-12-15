@@ -274,3 +274,4 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
     </div>
   );
 }
+
