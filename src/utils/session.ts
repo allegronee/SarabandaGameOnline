@@ -1,4 +1,4 @@
-import type { ControlMode, GamePhase, Player, Slot7x30 } from '../types/game';
+import type { ControlMode, GameModeId, GamePhase, Player, ScoringModeId, Slot7x30 } from '../types/game';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 
@@ -31,6 +31,9 @@ export interface SavedHostSession {
   players: Player[];
   trackIndex: number;
   controlMode: ControlMode;
+  gameMode?: GameModeId;
+  scoringMode?: ScoringModeId;
+  basePoints?: number;
   phase: GamePhase;
   lockedPlayerIds: string[];
   finalistId: string | null;
@@ -247,6 +250,17 @@ export function loadHostSession(): SavedHostSession | null {
         players: parsed.players.map((p) => ({ ...p, connected: false, pingMs: undefined })),
         trackIndex: typeof parsed.trackIndex === 'number' && parsed.trackIndex >= 0 ? parsed.trackIndex : 0,
         controlMode: parsed.controlMode === 'auto' ? 'auto' : 'host',
+        gameMode:
+          parsed.gameMode === 'speed' || parsed.gameMode === 'hardcore' || parsed.gameMode === 'blitz'
+            ? parsed.gameMode
+            : 'classic',
+        scoringMode:
+          parsed.scoringMode === 'penalty' ||
+          parsed.scoringMode === 'speed_bonus' ||
+          parsed.scoringMode === 'streak'
+            ? parsed.scoringMode
+            : 'standard',
+        basePoints: typeof parsed.basePoints === 'number' && parsed.basePoints >= 25 ? parsed.basePoints : 100,
         phase: restoredPhase,
         lockedPlayerIds: Array.isArray(parsed.lockedPlayerIds) ? parsed.lockedPlayerIds : [],
         finalistId: typeof parsed.finalistId === 'string' ? parsed.finalistId : null,

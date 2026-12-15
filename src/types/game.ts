@@ -26,6 +26,15 @@ export interface Track {
 
 export type ControlMode = 'host' | 'auto';
 export type RoundType = 'classic' | '7x30';
+export type GameModeId = 'classic' | 'speed' | 'hardcore' | 'blitz';
+export type ScoringModeId = 'standard' | 'penalty' | 'speed_bonus' | 'streak';
+
+export interface RoomRules {
+  gameMode: GameModeId;
+  scoringMode: ScoringModeId;
+  basePoints: number;
+  blitzSeconds: number;
+}
 
 export type GamePhase =
   | 'lobby'
@@ -80,14 +89,20 @@ export interface BuzzTimingEntry {
 export interface PublicGameState {
   roomCode: string;
   controlMode: ControlMode;
+  rules: RoomRules;
   roundType: RoundType;
   phase: GamePhase;
   players: Player[];
+  playerStreaks: Record<string, number>;
   trackIndex: number;
   totalTracks: number;
+  isAudioPlaying: boolean;
+  isAudioBuffering: boolean;
   buzzedPlayerId: string | null;
+  buzzedReactionMs: number | null;
   lockedPlayerIds: string[];
   answerDeadlineMs: number | null;
+  blitzDeadlineMs: number | null;
   lastOutcome: {
     eventId?: string;
     type: 'correct' | 'wrong' | 'timeout' | 'reveal';
@@ -97,11 +112,12 @@ export interface PublicGameState {
     reactionMs?: number;
     message?: string;
   } | null;
-  /** Only populated in phase === 'revealed' */
+  /** Only populated in phase === 'revealed' or 'all_wrong' */
   revealedTrack: {
     title: string;
     artist: string;
     source: TrackSource;
+    youtubeId?: string;
   } | null;
   /** Auto mode multiple-choice options sent when buzzed or active in 7x30 */
   quizChoices: QuizChoice[] | null;

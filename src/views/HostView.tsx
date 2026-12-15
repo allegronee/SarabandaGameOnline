@@ -38,13 +38,24 @@ import type {
   BuzzTimingEntry,
   ControlMode,
   DirectorSecretState,
+  GameModeId,
   GamePhase,
   Player,
   PublicGameState,
   QuizChoice,
+  RoomRules,
+  ScoringModeId,
   Slot7x30,
   Track,
 } from '../types/game';
+import {
+  calculateCorrectPoints,
+  calculateWrongPenalty,
+  GAME_MODE_OPTIONS,
+  getGameModeMeta,
+  getScoringModeMeta,
+  SCORING_MODE_OPTIONS,
+} from '../utils/gameModes';
 import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
 import { sfx } from '../audio/sfx';
 import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
@@ -88,7 +99,7 @@ interface HostViewProps {
 }
 
 const AUTO_ANSWER_MS = 9000;
-const POINTS_CORRECT = 100;
+const BLITZ_SECONDS = 15;
 const POINTS_7X30_WIN = 500;
 const POINTS_7X30_PER_SONG = 50;
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minuti
@@ -114,16 +125,33 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   });
   const [trackIndex, setTrackIndex] = useState(() => restored?.trackIndex ?? 0);
   const [players, setPlayers] = useState<Player[]>(() => restored?.players ?? []);
+  const [playerStreaks, setPlayerStreaks] = useState<Record<string, number>>({});
   const [controlMode, setControlMode] = useState<ControlMode>(() => restored?.controlMode ?? 'host');
+  const [gameMode, setGameMode] = useState<GameModeId>(() => restored?.gameMode ?? 'classic');
+  const [scoringMode, setScoringMode] = useState<ScoringModeId>(() => restored?.scoringMode ?? 'standard');
+  const [basePoints, setBasePoints] = useState<number>(() => restored?.basePoints ?? 100);
   const [phase, setPhase] = useState<GamePhase>(() => restored?.phase ?? 'lobby');
   const [buzzedPlayerId, setBuzzedPlayerId] = useState<string | null>(null);
   const [buzzedReactionMs, setBuzzedReactionMs] = useState<number | null>(null);
   const [buzzTimings, setBuzzTimings] = useState<BuzzTimingEntry[]>([]);
   const [lockedPlayerIds, setLockedPlayerIds] = useState<string[]>(() => restored?.lockedPlayerIds ?? []);
   const [answerDeadlineMs, setAnswerDeadlineMs] = useState<number | null>(null);
+  const [blitzDeadlineMs, setBlitzDeadlineMs] = useState<number | null>(null);
+  const [blitzNowMs, setBlitzNowMs] = useState<number>(() => Date.now());
+  const blitzRemainingMsRef = useRef<number>(BLITZ_SECONDS * 1000);
   const [quizChoices, setQuizChoices] = useState<QuizChoice[] | null>(null);
   const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
   const [wrongPopupInfo, setWrongPopupInfo] = useState<WrongPopupInfo | null>(null);
+
+  const rules: RoomRules = useMemo(
+    () => ({
+      gameMode,
+      scoringMode,
+      basePoints,
+      blitzSeconds: BLITZ_SECONDS,
+    }),
+    [gameMode, scoringMode, basePoints]
+  );
 
   // Stage preferences
   const [showTitlesOnHost, setShowTitlesOnHost] = useState(() => restored?.showTitlesOnHost ?? false); // Anti-spoiler default!
@@ -195,6 +223,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       players,
       trackIndex,
       controlMode,
+      gameMode,
+      scoringMode,
+      basePoints,
       phase,
       lockedPlayerIds,
       finalistId,
@@ -212,6 +243,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     players,
     trackIndex,
     controlMode,
+    gameMode,
+    scoringMode,
+    basePoints,
     phase,
     lockedPlayerIds,
     finalistId,
@@ -282,18 +316,29 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     return {
       roomCode,
       controlMode,
+      rules,
       roundType: is7x30 ? '7x30' : 'classic',
       phase,
       players,
+      playerStreaks,
       trackIndex,
       totalTracks: tracks.length,
+      isAudioPlaying: audioState.isPlaying,
+      isAudioBuffering: audioState.isBuffering,
       buzzedPlayerId,
+      buzzedReactionMs,
       lockedPlayerIds,
       answerDeadlineMs,
+      blitzDeadlineMs,
       lastOutcome,
       revealedTrack:
         (phase === 'revealed' || phase === 'all_wrong') && currentTrack
-          ? { title: currentTrack.title, artist: currentTrack.artist, source: currentTrack.source }
+          ? {
+              title: currentTrack.title,
+              artist: currentTrack.artist,
+              source: currentTrack.source,
+              youtubeId: currentTrack.youtubeId,
+            }
           : null,
       quizChoices,
       state7x30: is7x30
@@ -317,20 +362,25 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   }, [
     roomCode,
     controlMode,
+    rules,
     phase,
     players,
+    playerStreaks,
     trackIndex,
     tracks.length,
+    audioState.isPlaying,
+    audioState.isBuffering,
     buzzedPlayerId,
+    buzzedReactionMs,
     lockedPlayerIds,
     answerDeadlineMs,
+    blitzDeadlineMs,
     lastOutcome,
     currentTrack,
     quizChoices,
     finalistId,
     finalistName,
     time7x30Ms,
-    audioState.isBuffering,
     currentSlot7x30,
     slots7x30,
   ]);
@@ -368,7 +418,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     tracks,
     trackIndex,
     players,
+    playerStreaks,
     controlMode,
+    rules,
     phase,
     buzzedPlayerId,
     buzzedReactionMs,
@@ -387,7 +439,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     tracks,
     trackIndex,
     players,
+    playerStreaks,
     controlMode,
+    rules,
     phase,
     buzzedPlayerId,
     buzzedReactionMs,
@@ -468,6 +522,46 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     touchActivity();
   }, [phase, trackIndex, touchActivity]);
 
+  // Blitz 15s countdown timer (runs only during 'playing' while audio is actually playing!)
+  useEffect(() => {
+    if (gameMode !== 'blitz' || phase !== 'playing' || !audioState.isPlaying) {
+      setBlitzDeadlineMs(null);
+      return;
+    }
+
+    const rem = Math.max(1000, blitzRemainingMsRef.current);
+    const deadline = Date.now() + rem;
+    setBlitzDeadlineMs(deadline);
+    setBlitzNowMs(Date.now());
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const left = Math.max(0, deadline - now);
+      blitzRemainingMsRef.current = left;
+      setBlitzNowMs(now);
+
+      if (left <= 0) {
+        window.clearInterval(timer);
+        engine.pause();
+        sfx.playTimeUp();
+        setBlitzDeadlineMs(null);
+        setBuzzedPlayerId(null);
+        setQuizChoices(null);
+        setWrongPopupInfo({ remainingPlayersCount: 0, isTimeout: true });
+        setLastOutcome({
+          eventId: `ev_${Date.now().toString(36)}`,
+          type: 'timeout',
+          message: 'NESSUNO HA INDOVINATO!',
+        });
+        setPhase('all_wrong');
+      }
+    }, 100);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [gameMode, phase, audioState.isPlaying, engine]);
+
   // Register room & send periodic live heartbeat to Admin Telemetry
   useEffect(() => {
     if (roomAutoClosed) return;
@@ -540,6 +634,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setQuizChoices(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
+      blitzRemainingMsRef.current = BLITZ_SECONDS * 1000;
+      setBlitzDeadlineMs(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = autoPlay ? performance.now() : null;
@@ -572,6 +668,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setQuizChoices(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
+      blitzRemainingMsRef.current = BLITZ_SECONDS * 1000;
+      setBlitzDeadlineMs(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = performance.now();
@@ -611,6 +709,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setQuizChoices(null);
     setLastOutcome(null);
     setWrongPopupInfo(null);
+    blitzRemainingMsRef.current = BLITZ_SECONDS * 1000;
+    setBlitzDeadlineMs(null);
     playStartPerfRef.current = null;
     firstBuzzPerfRef.current = null;
     phaseOpenedPerfRef.current = performance.now();
@@ -631,26 +731,38 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
   const handleJudgeCorrect = useCallback(() => {
     clearAutoTimer();
-    const { buzzedPlayerId: pid, players: plist, buzzedReactionMs: reactMs } = liveRef.current;
+    const {
+      buzzedPlayerId: pid,
+      players: plist,
+      buzzedReactionMs: reactMs,
+      rules: activeRules,
+      playerStreaks: streaks,
+    } = liveRef.current;
     const winner = plist.find((p) => p.id === pid);
     sfx.playCorrect();
     confetti({ particleCount: 70, spread: 65, origin: { y: 0.65 } });
 
     if (winner) {
+      const prevStreak = streaks[winner.id] ?? 0;
+      const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, reactMs, prevStreak);
+
       setPlayers((prev) =>
-        prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + POINTS_CORRECT } : p))
+        prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + earnedPts } : p))
       );
+      setPlayerStreaks((prev) => ({ ...prev, [winner.id]: prevStreak + 1 }));
+
       const timeSuffix = reactMs !== null ? ` • ${reactMs.toLocaleString('it-IT')} ms` : '';
+      const bonusSuffix = bonusLabel ? ` (${bonusLabel})` : '';
       setLastOutcome({
         eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'correct',
         playerId: winner.id,
         playerName: winner.name,
-        pointsDelta: POINTS_CORRECT,
+        pointsDelta: earnedPts,
         reactionMs: reactMs ?? undefined,
-        message: `${winner.name} INDOVINA! +${POINTS_CORRECT} pt${timeSuffix}`,
+        message: `${winner.name} INDOVINA! +${earnedPts} pt${bonusSuffix}${timeSuffix}`,
       });
-      const topScore = Math.max(winner.score + POINTS_CORRECT, ...plist.map((p) => p.score));
+      const topScore = Math.max(winner.score + earnedPts, ...plist.map((p) => p.score));
       recordHostSessionActivity({ roomCode: liveRef.current.publicState.roomCode, totalPlayers: plist.length, topScore });
       telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true, winner.name);
     } else {
@@ -663,6 +775,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }
     setBuzzedPlayerId(null);
     setQuizChoices(null);
+    setBlitzDeadlineMs(null);
     setPhase('revealed');
     engine.play();
   }, [clearAutoTimer, engine]);
@@ -687,8 +800,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     (isTimeout = false) => {
       clearAutoTimer();
       engine.pause();
-      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked } = liveRef.current;
+      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked, rules: activeRules } = liveRef.current;
       const culprit = plist.find((p) => p.id === pid);
+      const penalty = calculateWrongPenalty(activeRules);
       sfx.playWrong();
 
       const nextLocked = culprit
@@ -704,16 +818,24 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       if (culprit) {
         setLockedPlayerIds(nextLocked);
+        setPlayerStreaks((prev) => ({ ...prev, [culprit.id]: 0 }));
+        if (penalty > 0) {
+          setPlayers((prev) =>
+            prev.map((p) => (p.id === culprit.id ? { ...p, score: Math.max(0, p.score - penalty) } : p))
+          );
+        }
+        const penaltyTag = penalty > 0 ? ` (-${penalty} pt)` : '';
         setLastOutcome({
           eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           type: isTimeout ? 'timeout' : 'wrong',
           playerId: culprit.id,
           playerName: culprit.name,
+          pointsDelta: penalty > 0 ? -penalty : 0,
           message: allFailed
             ? 'NESSUNO HA INDOVINATO!'
             : isTimeout
-            ? `${culprit.name}: tempo scaduto!`
-            : `${culprit.name} ha sbagliato!`,
+            ? `${culprit.name}: tempo scaduto!${penaltyTag}`
+            : `${culprit.name} ha sbagliato!${penaltyTag}`,
         });
         telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, false, culprit.name);
       } else if (allFailed) {
@@ -1773,7 +1895,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 </div>
                 {lastOutcome?.playerName && lastOutcome.type === 'correct' && (
                   <span className="shrink-0 rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-xs font-extrabold text-emerald-200">
-                    {lastOutcome.playerName} +{POINTS_CORRECT}
+                    {lastOutcome.playerName} +{lastOutcome.pointsDelta ?? basePoints}
                   </span>
                 )}
               </div>
@@ -1812,7 +1934,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         Brano {tracks.length > 0 ? trackIndex + 1 : 0} / {tracks.length}
                       </span>
                       <span className="text-xs text-white/55">
-                        {controlMode === 'host' ? 'Modalità Conduttore' : 'Modalità Automatica (4 opzioni)'}
+                        {controlMode === 'host' ? 'Conduttore' : 'Quiz Auto'} • {getGameModeMeta(gameMode).emoji}{' '}
+                        {getGameModeMeta(gameMode).label} • {getScoringModeMeta(scoringMode).emoji}{' '}
+                        {getScoringModeMeta(scoringMode).label}
                       </span>
                     </div>
 
@@ -1886,6 +2010,18 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           {!audioState.isBuffering && !audioState.error && phase === 'playing' && (
                             <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-emerald-300">
                               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" /> BUZZER APERTI!
+                            </span>
+                          )}
+                          {gameMode === 'blitz' && blitzDeadlineMs && phase === 'playing' && (
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 font-display text-sm font-extrabold tabular-nums ${
+                                blitzDeadlineMs - blitzNowMs <= 5000
+                                  ? 'bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse'
+                                  : 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                              }`}
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                              {Math.max(0, (blitzDeadlineMs - blitzNowMs) / 1000).toFixed(1)}s
                             </span>
                           )}
                           {phase === 'ready' && (
@@ -2042,14 +2178,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       onClick={handleJudgeCorrect}
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
                     >
-                      <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{POINTS_CORRECT}) [Invio]
+                      <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints}
+                      {scoringMode === 'speed_bonus' || gameMode === 'speed' || scoringMode === 'streak' ? '+' : ''})
+                      [Invio]
                     </button>
                     <button
                       type="button"
                       onClick={() => handleJudgeWrong(false)}
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white px-5 py-3.5 font-extrabold text-base shadow-lg shadow-rose-500/30 cursor-pointer transition"
                     >
-                      <XCircle className="w-5 h-5" /> ERRORE (Continua) [X]
+                      <XCircle className="w-5 h-5" /> ERRORE
+                      {calculateWrongPenalty(rules) > 0 ? ` (-${calculateWrongPenalty(rules)})` : ''} [X]
                     </button>
                     <button
                       type="button"
@@ -2202,6 +2341,104 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       size={176}
                       accent="cyan"
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* Room Game Mode & Scoring Rules Card */}
+              <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-xl font-bold flex items-center gap-2 text-white">
+                      <Sparkles className="w-5 h-5 text-amber-400" /> Modalità di Gioco & Punteggio
+                    </h2>
+                    <p className="text-xs text-white/55 mt-0.5">
+                      Personalizza le regole della partita prima di iniziare (modificabili in qualsiasi momento).
+                    </p>
+                  </div>
+
+                  {/* Base Points Selector */}
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/35 border border-white/10 px-2.5 py-1.5">
+                    <span className="text-[11px] font-bold text-white/60 mr-1">Punti base:</span>
+                    {[50, 100, 200].map((pts) => (
+                      <button
+                        key={pts}
+                        type="button"
+                        onClick={() => setBasePoints(pts)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                          basePoints === pts
+                            ? 'bg-amber-400 text-slate-950 shadow'
+                            : 'bg-white/8 text-white/75 hover:bg-white/15'
+                        }`}
+                      >
+                        {pts}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {/* Game Modes */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-300">
+                      Modalità di Gioco
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {GAME_MODE_OPTIONS.map((opt) => {
+                        const active = gameMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setGameMode(opt.id);
+                              setScoringMode(opt.suggestedScoring);
+                            }}
+                            className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
+                              active
+                                ? 'border-fuchsia-400 bg-fuchsia-500/20 shadow-lg shadow-fuchsia-500/15'
+                                : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 font-bold text-sm text-white">
+                              <span>{opt.emoji}</span>
+                              <span>{opt.label}</span>
+                            </div>
+                            <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Scoring Modes */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">
+                      Sistema di Punteggio
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {SCORING_MODE_OPTIONS.map((opt) => {
+                        const active = scoringMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setScoringMode(opt.id)}
+                            className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
+                              active
+                                ? 'border-cyan-400 bg-cyan-500/20 shadow-lg shadow-cyan-500/15'
+                                : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 font-bold text-sm text-white">
+                              <span>{opt.emoji}</span>
+                              <span>{opt.label}</span>
+                            </div>
+                            <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>

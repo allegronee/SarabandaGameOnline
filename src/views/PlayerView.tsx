@@ -14,6 +14,7 @@ import {
   SkipForward,
   Sparkles,
   Trophy,
+  Tv,
   Wifi,
   WifiOff,
   Zap,
@@ -37,6 +38,7 @@ import {
   type UserProfile,
 } from '../utils/accounts';
 import { AuthModal } from '../components/AuthModal';
+import { PlayerStageMirror } from '../components/PlayerStageMirror';
 import { ProfileModal } from '../components/ProfileModal';
 import { useFullscreen } from '../utils/useFullscreen';
 
@@ -65,7 +67,23 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [xpToast, setXpToast] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'buzzer' | 'view'>(() => {
+    try {
+      return localStorage.getItem('sarabanda_player_view_mode') === 'view' ? 'view' : 'buzzer';
+    } catch {
+      return 'buzzer';
+    }
+  });
   const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
+
+  const handleSetViewMode = (mode: 'buzzer' | 'view') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('sarabanda_player_view_mode', mode);
+    } catch {
+      // ignore
+    }
+  };
 
   const [roomCode, setRoomCode] = useState(cleanInitialRoom || savedSession.current?.roomCode || '');
   const [name, setName] = useState(
@@ -193,12 +211,12 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
     };
   }, [status]);
 
-  // Update countdown smoothly when auto-mode answer deadline is active
+  // Update countdown smoothly when auto-mode answer deadline OR blitz timer is active
   useEffect(() => {
-    if (!gameState?.answerDeadlineMs) return;
+    if (!gameState?.answerDeadlineMs && !gameState?.blitzDeadlineMs) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 100);
     return () => window.clearInterval(timer);
-  }, [gameState?.answerDeadlineMs]);
+  }, [gameState?.answerDeadlineMs, gameState?.blitzDeadlineMs]);
 
   const connectToRoom = (
     targetRoom: string,
@@ -489,6 +507,42 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1.5">
+                Modalità Schermo
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSetViewMode('buzzer')}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                    viewMode === 'buzzer'
+                      ? 'border-fuchsia-400 bg-fuchsia-500/20 text-white'
+                      : 'border-white/10 bg-white/5 text-white/65 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold text-xs">
+                    <Radio className="w-3.5 h-3.5 text-fuchsia-300" /> Solo Buzzer
+                  </div>
+                  <div className="text-[10px] text-white/55 mt-0.5">Tasto gigante classico</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetViewMode('view')}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                    viewMode === 'view'
+                      ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                      : 'border-white/10 bg-white/5 text-white/65 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold text-xs">
+                    <Tv className="w-3.5 h-3.5 text-cyan-300" /> Modalità View
+                  </div>
+                  <div className="text-[10px] text-white/55 mt-0.5">Schermo TV + Buzzer</div>
+                </button>
+              </div>
+            </div>
+
             {statusMsg && (
               <div
                 className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold text-center ${
@@ -595,6 +649,26 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleSetViewMode(viewMode === 'view' ? 'buzzer' : 'view')}
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold cursor-pointer transition ${
+              viewMode === 'view'
+                ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                : 'border-white/15 bg-white/8 text-white/75 hover:text-white'
+            }`}
+            title={viewMode === 'view' ? 'Passa a Solo Buzzer' : 'Attiva Modalità View (Schermata principale + Buzzer)'}
+          >
+            {viewMode === 'view' ? (
+              <>
+                <Tv className="w-3.5 h-3.5" /> View
+              </>
+            ) : (
+              <>
+                <Tv className="w-3.5 h-3.5 opacity-70" /> <span className="hidden xs:inline">View</span>
+              </>
+            )}
+          </button>
           {account && (
             <button
               type="button"
@@ -633,8 +707,12 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
         </div>
       </header>
 
-      {/* Main Mobile Interactive Area */}
-      <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 gap-5 max-w-md w-full mx-auto">
+      {/* Main Mobile / View Interactive Area */}
+      <main
+        className={`flex-1 flex flex-col items-center justify-center p-4 sm:p-6 gap-5 w-full mx-auto ${
+          viewMode === 'view' ? 'max-w-6xl justify-start' : 'max-w-md'
+        }`}
+      >
         {status === 'reconnecting' && (
           <div className="w-full rounded-2xl bg-amber-500/20 border border-amber-400/50 px-4 py-3 text-xs font-bold text-amber-100 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -657,8 +735,22 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
           </div>
         )}
 
-        {/* === 7x30 MODE === */}
-        {is7x30 && gameState.state7x30 ? (
+        {/* === MODALITÀ VIEW (SCHERMATA PRINCIPALE + BUZZER ANNESSO) === */}
+        {viewMode === 'view' ? (
+          <PlayerStageMirror
+            gameState={gameState}
+            playerId={activePlayerId}
+            nowMs={nowMs}
+            canBuzz={canBuzz}
+            isBuzzedByMe={isBuzzedByMe}
+            isLocked={isLocked}
+            isFinalist={isFinalist}
+            onBuzz={handleBuzzPress}
+            onQuizChoice={handleQuizChoice}
+            onPass7x30={handlePass7x30}
+          />
+        ) : /* === 7x30 MODE === */
+        is7x30 && gameState.state7x30 ? (
           <div className="w-full space-y-5 text-center">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-amber-300">
               <Flame className="w-3.5 h-3.5" /> Finale 7x30
