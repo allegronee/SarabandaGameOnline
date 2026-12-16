@@ -325,10 +325,18 @@ export function buildQuizChoices(correctTrack: Track, allTracks: Track[]): QuizC
 
 export function savePlaylistToStorage(tracks: Track[]) {
   try {
-    // Persist YouTube tracks cleanly; local ObjectURLs don't survive page reloads
+    // Persist YouTube tracks cleanly (keep cached instrumentalYoutubeId, strip volatile runtime fields)
     const serializable = tracks
       .filter((t) => t.source === 'youtube')
-      .map(({ localUrl: _l, embedStatus: _s, embedError: _e, ...rest }) => rest);
+      .map(
+        ({
+          localUrl: _l,
+          embedStatus: _s,
+          embedError: _e,
+          instrumentalStatus: _ist,
+          ...rest
+        }) => rest
+      );
     localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
   } catch {
     // ignore quota errors
@@ -348,6 +356,7 @@ export function loadPlaylistFromStorage(): Track[] {
         id: t.id || createTrackId(),
         startTime: Number.isFinite(t.startTime) ? t.startTime : 0,
         embedStatus: 'untested',
+        instrumentalStatus: t.instrumentalYoutubeId ? 'ready' : undefined,
       }));
   } catch {
     return [];

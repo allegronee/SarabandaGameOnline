@@ -214,6 +214,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [extractingInstrumental, setExtractingInstrumental] = useState(false);
   const manualSeekPendingRef = useRef<number | null>(null);
   const instrumentalInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
+  const loadSeqRef = useRef(0);
+  const prevGameModeRef = useRef<GameModeId>(gameMode);
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
 
   const peerRef = useRef<HostPeerManager | null>(null);
@@ -717,7 +719,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     // Already cached or already checked
     if (
       track.instrumentalYoutubeId ||
-      track.instrumentalStreamUrl ||
       track.instrumentalStatus === 'unavailable'
     ) {
       return track;
@@ -738,8 +739,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         const patch: Partial<Track> =
           res.mode === 'youtube_instrumental' && res.youtubeId
             ? { instrumentalYoutubeId: res.youtubeId, instrumentalStatus: 'ready' }
-            : res.mode === 'dsp_stream' && res.streamUrl
-            ? { instrumentalStreamUrl: res.streamUrl, instrumentalStatus: 'dsp' }
             : { instrumentalStatus: 'unavailable' };
         setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t)));
         return { ...track, ...patch };
@@ -759,6 +758,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   /** Loads a track into AudioEngine, automatically extracting & using its instrumental if Modalità Strumentale is active */
   const loadEngineForMode = useCallback(
     (tr: Track, autoPlay: boolean, startOverrideSec?: number) => {
+      const mySeq = ++loadSeqRef.current;
       const isInstr = liveRef.current.rules.gameMode === 'instrumental';
       if (!isInstr) {
         setExtractingInstrumental(false);
@@ -766,11 +766,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         return;
       }
 
-      // Already ready (local DSP, cached instrumental YouTube ID, cached DSP stream, or known unavailable)
+      // Already ready (local DSP, cached instrumental YouTube ID, or known unavailable)
       if (
         tr.source === 'local' ||
         tr.instrumentalYoutubeId ||
-        tr.instrumentalStreamUrl ||
         tr.instrumentalStatus === 'unavailable'
       ) {
         setExtractingInstrumental(false);
@@ -778,20 +777,23 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         return;
       }
 
-      // Auto-extract instrumental on demand before playback starts
+      // Pause any previous vocal track immediately while extracting the new instrumental
+      engine.pause();
       setExtractingInstrumental(true);
       const targetId = tr.id;
       void ensureTrackInstrumental(tr).then((resolved) => {
+        // Ignore stale requests if user clicked Play / Next / switched mode in the meantime!
+        if (mySeq !== loadSeqRef.current) return;
         setExtractingInstrumental(false);
-        // Ensure we are still on the same track & still in instrumental mode & not revealed
         const cur = liveRef.current;
         if (cur.rules.gameMode !== 'instrumental' || cur.phase === 'revealed') return;
         const activeId = cur.phase.startsWith('7x30_')
           ? cur.slots7x30[cur.currentSlot7x30]?.trackId
           : cur.tracks[cur.trackIndex]?.id;
         if (activeId !== targetId) return;
+        const shouldPlayNow = autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active');
         setPlaybackSeq((s) => s + 1);
-        engine.loadTrack(resolved, autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active'), {
+        engine.loadTrack(resolved, shouldPlayNow, {
           instrumental: true,
           startOverrideSec,
         });
@@ -799,6 +801,44 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     },
     [engine, ensureTrackInstrumental]
   );
+
+  // When switching INTO or OUT OF Modalità Strumentale mid-match, immediately reload the active track!
+  useEffect(() => {
+    const prev = prevGameModeRef.current;
+    prevGameModeRef.current = gameMode;
+    if (prev === gameMode) return;
+    if (prev !== 'instrumental' && gameMode !== 'instrumental') return;
+
+    const cur = liveRef.current;
+    if (cur.phase !== 'ready' && cur.phase !== 'playing') return;
+    const activeTr = cur.tracks[cur.trackIndex];
+    if (!activeTr) return;
+    const curPos = cur.phase === 'playing' ? Math.floor(engine.getCurrentTime()) : undefined;
+    setPlaybackSeq((s) => s + 1);
+    loadEngineForMode(activeTr, cur.phase === 'playing' && cur.audioState.isPlaying, curPos);
+  }, [gameMode, engine, loadEngineForMode]);
+
+  // Pre-extract all tracks on demand (1-click button in Lobby)
+  const handlePreExtractAllInstrumentals = useCallback(() => {
+    const list = liveRef.current.tracks;
+    for (const tr of list) {
+      if (
+        tr.source === 'youtube' &&
+        !tr.instrumentalYoutubeId &&
+        tr.instrumentalStatus !== 'searching'
+      ) {
+        // Reset previous 'unavailable' on explicit manual retry too
+        if (tr.instrumentalStatus === 'unavailable') {
+          setTracks((prev) =>
+            prev.map((t) => (t.id === tr.id ? { ...t, instrumentalStatus: undefined } : t))
+          );
+          void ensureTrackInstrumental({ ...tr, instrumentalStatus: undefined });
+        } else {
+          void ensureTrackInstrumental(tr);
+        }
+      }
+    }
+  }, [ensureTrackInstrumental]);
 
   // Auto pre-extract current + next 2 tracks in background whenever Modalità Strumentale is active!
   useEffect(() => {
@@ -811,7 +851,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         t &&
         t.source === 'youtube' &&
         !t.instrumentalYoutubeId &&
-        !t.instrumentalStreamUrl &&
         t.instrumentalStatus !== 'searching' &&
         t.instrumentalStatus !== 'unavailable'
       ) {
@@ -2877,12 +2916,35 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     </div>
 
                     {gameMode === 'instrumental' && (
-                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
                           <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
-                          YouTube o MP3 normale nella scaletta — il programma ricava automaticamente la base senza voce
+                          YouTube o MP3 normale nella scaletta — il programma estrae automaticamente la base senza voce
                           (e mostra il video originale al reveal!).
                         </span>
+                        {tracks.length > 0 && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="rounded-lg bg-black/35 border border-pink-400/30 px-2.5 py-1 text-[11px] font-bold text-pink-200 tabular-nums">
+                              {
+                                tracks.filter(
+                                  (t) =>
+                                    t.source === 'local' ||
+                                    Boolean(t.instrumentalYoutubeId) ||
+                                    t.instrumentalStatus === 'ready' ||
+                                    t.instrumentalStatus === 'dsp'
+                                ).length
+                              }
+                              /{tracks.length} basi pronte
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handlePreExtractAllInstrumentals}
+                              className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
+                            >
+                              Pre-estrai tutte
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2929,12 +2991,35 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     </div>
 
                     {gameMode === 'instrumental' && (
-                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
                           <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
-                          YouTube o MP3 normale nella scaletta — il programma ricava automaticamente la base senza voce
+                          YouTube o MP3 normale nella scaletta — il programma estrae automaticamente la base senza voce
                           (e mostra il video originale al reveal!).
                         </span>
+                        {tracks.length > 0 && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="rounded-lg bg-black/35 border border-pink-400/30 px-2.5 py-1 text-[11px] font-bold text-pink-200 tabular-nums">
+                              {
+                                tracks.filter(
+                                  (t) =>
+                                    t.source === 'local' ||
+                                    Boolean(t.instrumentalYoutubeId) ||
+                                    t.instrumentalStatus === 'ready' ||
+                                    t.instrumentalStatus === 'dsp'
+                                ).length
+                              }
+                              /{tracks.length} basi pronte
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handlePreExtractAllInstrumentals}
+                              className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
+                            >
+                              Pre-estrai tutte
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

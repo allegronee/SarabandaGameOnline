@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { HomeView } from './views/HomeView';
-import { HostView } from './views/HostView';
-import { PlayerView } from './views/PlayerView';
-import { DirectorView } from './views/DirectorView';
-import { AdminView } from './views/AdminView';
 import { clearHostSession } from './utils/session';
+
+// Route-level code splitting so smartphones scanning QR for Buzzer only download the lightweight Player bundle!
+const HostView = lazy(() => import('./views/HostView').then((m) => ({ default: m.HostView })));
+const PlayerView = lazy(() => import('./views/PlayerView').then((m) => ({ default: m.PlayerView })));
+const DirectorView = lazy(() => import('./views/DirectorView').then((m) => ({ default: m.DirectorView })));
+const AdminView = lazy(() => import('./views/AdminView').then((m) => ({ default: m.AdminView })));
 
 type AppRoute =
   | { view: 'home' }
@@ -29,6 +32,15 @@ function parseRouteFromLocation(isInitialLoad: boolean): AppRoute {
   if (mode === 'director') return { view: 'director', room, pin, autoResume: isInitialLoad };
   if (mode === 'admin') return { view: 'admin' };
   return { view: 'home' };
+}
+
+function ViewLoader({ label }: { label: string }) {
+  return (
+    <div className="min-h-dvh flex flex-col items-center justify-center gap-3 p-6 text-center">
+      <Loader2 className="w-8 h-8 text-fuchsia-400 animate-spin" />
+      <div className="font-display text-sm font-bold uppercase tracking-widest text-white/70">{label}</div>
+    </div>
+  );
 }
 
 export function App() {
@@ -60,36 +72,46 @@ export function App() {
   };
 
   if (route.view === 'admin') {
-    return <AdminView onExitHome={() => navigate({ view: 'home' })} />;
+    return (
+      <Suspense fallback={<ViewLoader label="Apertura Area Admin..." />}>
+        <AdminView onExitHome={() => navigate({ view: 'home' })} />
+      </Suspense>
+    );
   }
 
   if (route.view === 'host') {
     return (
-      <HostView
-        resumeSavedSession={Boolean(route.resumeSession)}
-        onExitHome={() => navigate({ view: 'home' })}
-      />
+      <Suspense fallback={<ViewLoader label="Caricamento Studio TV..." />}>
+        <HostView
+          resumeSavedSession={Boolean(route.resumeSession)}
+          onExitHome={() => navigate({ view: 'home' })}
+        />
+      </Suspense>
     );
   }
 
   if (route.view === 'play') {
     return (
-      <PlayerView
-        initialRoomCode={route.room}
-        autoResume={Boolean(route.autoResume)}
-        onExitHome={() => navigate({ view: 'home' })}
-      />
+      <Suspense fallback={<ViewLoader label="Caricamento Buzzer..." />}>
+        <PlayerView
+          initialRoomCode={route.room}
+          autoResume={Boolean(route.autoResume)}
+          onExitHome={() => navigate({ view: 'home' })}
+        />
+      </Suspense>
     );
   }
 
   if (route.view === 'director') {
     return (
-      <DirectorView
-        initialRoomCode={route.room}
-        initialPin={route.pin}
-        autoResume={Boolean(route.autoResume)}
-        onExitHome={() => navigate({ view: 'home' })}
-      />
+      <Suspense fallback={<ViewLoader label="Caricamento Regia Mobile..." />}>
+        <DirectorView
+          initialRoomCode={route.room}
+          initialPin={route.pin}
+          autoResume={Boolean(route.autoResume)}
+          onExitHome={() => navigate({ view: 'home' })}
+        />
+      </Suspense>
     );
   }
 

@@ -401,16 +401,10 @@ export class AudioEngine {
       return;
     }
 
-    // YouTube track: in Instrumental mode, prefer auto-extracted instrumental YouTube ID, then DSP stream, else original
-    if (useInstrumental) {
-      if (track.instrumentalYoutubeId) {
-        this.loadYouTubeById(track.instrumentalYoutubeId, startSec, autoPlay);
-        return;
-      }
-      if (track.instrumentalStreamUrl) {
-        this.loadLocalUrl(track.instrumentalStreamUrl, startSec, autoPlay, true);
-        return;
-      }
+    // YouTube track: in Instrumental mode, play the auto-extracted instrumental YouTube ID (fallback to original)
+    if (useInstrumental && track.instrumentalYoutubeId) {
+      this.loadYouTubeById(track.instrumentalYoutubeId, startSec, autoPlay);
+      return;
     }
 
     if (!track.youtubeId) {

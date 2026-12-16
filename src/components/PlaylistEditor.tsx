@@ -1673,18 +1673,44 @@ export function PlaylistEditor({
                     </span>
                   )}
 
+                  {track.instrumentalStatus === 'searching' && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 border border-amber-400/35 text-amber-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                      <Loader2 className="w-2.5 h-2.5 animate-spin" /> 🎹
+                    </span>
+                  )}
+                  {(track.instrumentalYoutubeId || track.instrumentalStatus === 'ready') && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md bg-pink-500/20 border border-pink-400/35 text-pink-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0"
+                      title="Base strumentale estratta e pronta"
+                    >
+                      🎹 Base
+                    </span>
+                  )}
+
                   {/* Editable Title & Artist */}
                   <input
                     type="text"
                     value={track.title}
-                    onChange={(e) => updateTrack(track.id, { title: e.target.value })}
+                    onChange={(e) =>
+                      updateTrack(track.id, {
+                        title: e.target.value,
+                        instrumentalYoutubeId: undefined,
+                        instrumentalStatus: undefined,
+                      })
+                    }
                     placeholder="Titolo canzone"
                     className="flex-1 min-w-[140px] rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-fuchsia-400"
                   />
                   <input
                     type="text"
                     value={track.artist}
-                    onChange={(e) => updateTrack(track.id, { artist: e.target.value })}
+                    onChange={(e) =>
+                      updateTrack(track.id, {
+                        artist: e.target.value,
+                        instrumentalYoutubeId: undefined,
+                        instrumentalStatus: undefined,
+                      })
+                    }
                     placeholder="Artista"
                     className="w-36 sm:w-44 rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm text-white/85 focus:outline-none focus:border-fuchsia-400"
                   />
