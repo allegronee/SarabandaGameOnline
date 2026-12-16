@@ -825,6 +825,189 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
   return selected;
 }
 
+// === AUTOMATIC INSTRUMENTAL EXTRACTOR FOR ANY YOUTUBE SONG ===
+
+export interface InstrumentalExtractionResult {
+  mode: 'youtube_instrumental' | 'dsp_stream' | 'unavailable';
+  youtubeId?: string;
+  streamUrl?: string;
+}
+
+function tokenizeComparable(str: string): string[] {
+  return normalizeSongFingerprint(str)
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !['the', 'and', 'con', 'per', 'una', 'uno', 'del', 'che', 'non', 'di', 'la', 'il', 'le', 'lo'].includes(w));
+}
+
+/**
+ * Attempts to fetch a CORS-accessible direct audio stream URL from public Piped/Invidious instances
+ * so AudioEngine can run real-time Web Audio vocal-removal DSP as fallback when no studio instrumental exists.
+ */
+export async function fetchYouTubeDirectAudioStream(
+  videoId: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const pipedProviders = DEFAULT_SEARCH_PROVIDERS.filter((p) => p.kind === 'piped');
+  for (const p of pipedProviders) {
+    try {
+      const res = await fetchWithTimeout(`${p.baseUrl}/streams/${encodeURIComponent(videoId)}`, 4500, signal);
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        audioStreams?: Array<{ url?: string; mimeType?: string; bitrate?: number }>;
+      };
+      const streams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
+      // Prefer stereo m4a/mp4 or webm/opus audio streams
+      const sorted = [...streams]
+        .filter((s) => typeof s.url === 'string' && s.url.startsWith('http'))
+        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+      const best = sorted.find((s) => /mp4|m4a|webm/i.test(s.mimeType || '')) ?? sorted[0];
+      if (best?.url) return best.url;
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Automatically finds the best studio instrumental / karaoke backing track on YouTube for ANY given song.
+ * Falls back to a direct audio stream for real-time Web Audio vocal-removal DSP if no instrumental upload exists.
+ */
+export async function extractInstrumentalForTrack(params: {
+  title: string;
+  artist: string;
+  originalYoutubeId?: string;
+  durationSec?: number;
+  signal?: AbortSignal;
+}): Promise<InstrumentalExtractionResult> {
+  const cleanTitle = params.title.trim();
+  const cleanArtist =
+    params.artist && !/^(youtube|artista sconosciuto|brano locale)$/i.test(params.artist.trim())
+      ? params.artist.trim()
+      : '';
+
+  // If the original track title itself already indicates it's instrumental/karaoke, reuse it directly!
+  if (params.originalYoutubeId && INSTRUMENTAL_POSITIVE_RX.test(cleanTitle)) {
+    return { mode: 'youtube_instrumental', youtubeId: params.originalYoutubeId };
+  }
+
+  const baseQuery = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
+  const titleTokens = tokenizeComparable(cleanTitle);
+  const artistTokens = tokenizeComparable(cleanArtist);
+
+  if (baseQuery.trim().length >= 2) {
+    const searchQueries = [
+      `${baseQuery} instrumental`,
+      `${baseQuery} karaoke base musicale`,
+    ];
+
+    const candidates: YouTubeSearchResult[] = [];
+    const settled = await Promise.allSettled(
+      searchQueries.map((q) =>
+        searchYouTubeVideos(q, {
+          signal: params.signal,
+          maxResults: 12,
+          musicOnly: false,
+        })
+      )
+    );
+    for (const r of settled) {
+      if (r.status === 'fulfilled') candidates.push(...r.value);
+    }
+
+    const seen = new Set<string>();
+    let bestCandidate: { videoId: string; score: number } | null = null;
+
+    for (const item of candidates) {
+      if (seen.has(item.videoId)) continue;
+      seen.add(item.videoId);
+      // Never pick the exact same vocal video
+      if (params.originalYoutubeId && item.videoId === params.originalYoutubeId) continue;
+      // Reject shorts & compilations
+      if (item.durationSec > 0 && (item.durationSec < 50 || item.durationSec > 450)) continue;
+      if (ALWAYS_REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+
+      // Must genuinely be an instrumental / karaoke / backing version
+      const isInstrumentalUpload =
+        INSTRUMENTAL_POSITIVE_RX.test(item.rawTitle) || INSTRUMENTAL_POSITIVE_RX.test(item.channel);
+      if (!isInstrumentalUpload) continue;
+
+      const candTitleLower = normalizeSongFingerprint(item.rawTitle);
+      const candAllLower = `${candTitleLower} ${normalizeSongFingerprint(item.channel)}`;
+
+      // Verify title match so we never substitute a completely different song!
+      let matchedTitleWords = 0;
+      for (const tok of titleTokens) {
+        if (candTitleLower.includes(tok)) matchedTitleWords += 1;
+      }
+      const titleRatio = titleTokens.length > 0 ? matchedTitleWords / titleTokens.length : 0;
+      if (titleTokens.length > 0 && titleRatio < 0.5) continue;
+
+      let score = 50 + Math.round(titleRatio * 60);
+
+      // Artist match bonus
+      if (artistTokens.length > 0) {
+        let matchedArtistWords = 0;
+        for (const tok of artistTokens) {
+          if (candAllLower.includes(tok)) matchedArtistWords += 1;
+        }
+        score += Math.round((matchedArtistWords / artistTokens.length) * 45);
+      }
+
+      // Strongly prefer true official instrumental / karaoke backing tracks over solo guitar tutorials
+      if (/\b(official instrumental|instrumental|base musicale|backing track|senza voce|no vocals)\b/i.test(item.rawTitle)) {
+        score += 30;
+      } else if (/\b(karaoke)\b/i.test(item.rawTitle)) {
+        score += 24;
+      }
+      if (/(sing king|karafun|karaoke|instrumental|backing|base)/i.test(item.channel)) {
+        score += 14;
+      }
+
+      // Duration similarity with original track
+      if (params.durationSec && params.durationSec > 40 && item.durationSec > 40) {
+        const diffRatio = Math.abs(item.durationSec - params.durationSec) / params.durationSec;
+        if (diffRatio <= 0.15) score += 20;
+        else if (diffRatio <= 0.35) score += 8;
+        else score -= 15;
+      }
+
+      // Penalize slowed/sped up/8d/remix/live
+      const rawLower = item.rawTitle.toLowerCase();
+      if (/\b(slowed|reverb|sped up|nightcore|8d|remix|mashup|medley|tutorial|lesson)\b/i.test(rawLower)) {
+        score -= 45;
+      }
+      if (/\b(with lyrics|con testo|vocal|vocals included)\b/i.test(rawLower) && !/\b(no vocals|senza voce)\b/i.test(rawLower)) {
+        score -= 10;
+      }
+
+      if (!bestCandidate || score > bestCandidate.score) {
+        bestCandidate = { videoId: item.videoId, score };
+      }
+    }
+
+    if (bestCandidate && bestCandidate.score >= 85) {
+      return {
+        mode: 'youtube_instrumental',
+        youtubeId: bestCandidate.videoId,
+      };
+    }
+  }
+
+  // Fallback Tier 2: fetch direct audio stream for live Web Audio vocal-cancellation DSP
+  if (params.originalYoutubeId) {
+    const streamUrl = await fetchYouTubeDirectAudioStream(params.originalYoutubeId, params.signal);
+    if (streamUrl) {
+      return {
+        mode: 'dsp_stream',
+        streamUrl,
+      };
+    }
+  }
+
+  return { mode: 'unavailable' };
+}
+
 // Global YouTube IFrame API types
 export interface YTPlayer {
   loadVideoById(options: { videoId: string; startSeconds?: number } | string): void;

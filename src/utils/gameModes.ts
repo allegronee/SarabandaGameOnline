@@ -31,7 +31,7 @@ export const GAME_MODE_OPTIONS: GameModeOption[] = [
     id: 'instrumental',
     label: 'Strumentale',
     emoji: '🎹',
-    shortDesc: 'Solo basi musicali e karaoke senza voce! Ricerca auto su basi',
+    shortDesc: 'Estrae in automatico la base strumentale senza voce da qualsiasi brano YouTube o MP3!',
     suggestedScoringModes: ['first_try'],
     isInstrumental: true,
   },

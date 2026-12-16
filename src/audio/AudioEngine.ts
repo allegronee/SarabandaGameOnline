@@ -16,6 +16,9 @@ export class AudioEngine {
   private localAudio: HTMLAudioElement;
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private normalGain: GainNode | null = null;
+  private vocalCancelGain: GainNode | null = null;
+  private vocalRemovalEnabled = false;
   private localSourceConnected = false;
 
   private ytPlayer: YTPlayer | null = null;
@@ -25,6 +28,9 @@ export class AudioEngine {
   private ytContainer: HTMLElement | null = null;
 
   private currentTrack: Track | null = null;
+  private activeBackend: 'local' | 'youtube' | null = null;
+  private activeYoutubeVideoId: string | null = null;
+  private activeInstrumentalMode = false;
   private volume = 85;
   private state: AudioEngineState = {
     isPlaying: false,
@@ -43,12 +49,12 @@ export class AudioEngine {
     this.localAudio.volume = this.volume / 100;
 
     this.localAudio.addEventListener('loadedmetadata', () => {
-      if (this.currentTrack?.source !== 'local') return;
+      if (this.activeBackend !== 'local') return;
       const dur = this.getDuration();
       if (dur > 0) this.emit({ duration: dur });
     });
     this.localAudio.addEventListener('playing', () => {
-      if (this.currentTrack?.source !== 'local') return;
+      if (this.activeBackend !== 'local') return;
       this.emit({
         isPlaying: true,
         isBuffering: false,
@@ -58,7 +64,7 @@ export class AudioEngine {
       });
     });
     this.localAudio.addEventListener('pause', () => {
-      if (this.currentTrack?.source !== 'local') return;
+      if (this.activeBackend !== 'local') return;
       this.emit({
         isPlaying: false,
         isBuffering: false,
@@ -67,15 +73,21 @@ export class AudioEngine {
       });
     });
     this.localAudio.addEventListener('waiting', () => {
-      if (this.currentTrack?.source !== 'local') return;
+      if (this.activeBackend !== 'local') return;
       this.emit({ isBuffering: true });
     });
     this.localAudio.addEventListener('ended', () => {
-      if (this.currentTrack?.source !== 'local') return;
+      if (this.activeBackend !== 'local') return;
       this.emit({ isPlaying: false, isBuffering: false });
     });
     this.localAudio.addEventListener('error', () => {
-      if (this.currentTrack?.source !== 'local') return;
+      if (this.activeBackend !== 'local') return;
+      // If a remote DSP audio stream for a YouTube track fails (e.g. CORS/expired), cleanly fall back to YouTube iframe!
+      const fallbackYtId = this.currentTrack?.source === 'youtube' ? this.currentTrack.youtubeId : undefined;
+      if (fallbackYtId) {
+        this.loadYouTubeById(fallbackYtId, Math.max(0, this.currentTrack?.startTime || 0), true);
+        return;
+      }
       this.emit({
         isPlaying: false,
         isBuffering: false,
@@ -99,11 +111,29 @@ export class AudioEngine {
     this.listeners.forEach((l) => l(this.state));
   }
 
+  public setVocalRemoval(enabled: boolean) {
+    this.vocalRemovalEnabled = enabled;
+    if (!this.audioCtx || !this.normalGain || !this.vocalCancelGain) return;
+    const now = this.audioCtx.currentTime;
+    try {
+      this.normalGain.gain.setTargetAtTime(enabled ? 0 : 1, now, 0.02);
+      this.vocalCancelGain.gain.setTargetAtTime(enabled ? 1 : 0, now, 0.02);
+    } catch {
+      this.normalGain.gain.value = enabled ? 0 : 1;
+      this.vocalCancelGain.gain.value = enabled ? 1 : 0;
+    }
+  }
+
+  public isVocalRemovalEnabled(): boolean {
+    return this.vocalRemovalEnabled;
+  }
+
   private ensureLocalAnalyser() {
     if (this.localSourceConnected) {
       if (this.audioCtx?.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
       }
+      this.setVocalRemoval(this.vocalRemovalEnabled);
       return;
     }
     try {
@@ -114,11 +144,52 @@ export class AudioEngine {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 64;
       this.analyser.smoothingTimeConstant = 0.78;
-      src.connect(this.analyser);
+
+      // Path 1: Normal untouched stereo playback
+      this.normalGain = this.audioCtx.createGain();
+      this.normalGain.gain.value = this.vocalRemovalEnabled ? 0 : 1;
+      src.connect(this.normalGain);
+      this.normalGain.connect(this.analyser);
+
+      // Path 2: Real-time Bass-Preserved Mid-Side Vocal Remover DSP (L - R above 170Hz + low-passed bass below 165Hz)
+      this.vocalCancelGain = this.audioCtx.createGain();
+      this.vocalCancelGain.gain.value = this.vocalRemovalEnabled ? 1 : 0;
+
+      const splitter = this.audioCtx.createChannelSplitter(2);
+      src.connect(splitter);
+
+      const leftGain = this.audioCtx.createGain();
+      leftGain.gain.value = 0.92;
+      const rightInvertGain = this.audioCtx.createGain();
+      rightInvertGain.gain.value = -0.92;
+
+      const sideBus = this.audioCtx.createGain();
+      splitter.connect(leftGain, 0);
+      splitter.connect(rightInvertGain, 1);
+      leftGain.connect(sideBus);
+      rightInvertGain.connect(sideBus);
+
+      const sideHighPass = this.audioCtx.createBiquadFilter();
+      sideHighPass.type = 'highpass';
+      sideHighPass.frequency.value = 170;
+      sideBus.connect(sideHighPass);
+      sideHighPass.connect(this.vocalCancelGain);
+
+      // Preserve kick & bassline below 165Hz so the instrumental stays punchy
+      const bassLowPass = this.audioCtx.createBiquadFilter();
+      bassLowPass.type = 'lowpass';
+      bassLowPass.frequency.value = 165;
+      const bassGain = this.audioCtx.createGain();
+      bassGain.gain.value = 0.78;
+      src.connect(bassLowPass);
+      bassLowPass.connect(bassGain);
+      bassGain.connect(this.vocalCancelGain);
+
+      this.vocalCancelGain.connect(this.analyser);
       this.analyser.connect(this.audioCtx.destination);
       this.localSourceConnected = true;
     } catch {
-      // Fallback gracefully without FFT analyser
+      // Fallback gracefully without FFT/DSP graph
     }
   }
 
@@ -166,7 +237,7 @@ export class AudioEngine {
               }
             },
             onStateChange: (e) => {
-              if (this.currentTrack?.source !== 'youtube') return;
+              if (this.activeBackend !== 'youtube') return;
               const S = YT.PlayerState;
               const dur = this.getDuration();
               if (e.data === S.PLAYING) {
@@ -189,7 +260,21 @@ export class AudioEngine {
               }
             },
             onError: (e) => {
-              if (this.currentTrack?.source !== 'youtube') return;
+              if (this.activeBackend !== 'youtube') return;
+              // If an auto-extracted instrumental YouTube video has embed blocked, fall back smoothly to original YouTube video!
+              if (
+                this.activeInstrumentalMode &&
+                this.currentTrack?.youtubeId &&
+                this.activeYoutubeVideoId &&
+                this.activeYoutubeVideoId !== this.currentTrack.youtubeId
+              ) {
+                this.loadYouTubeById(
+                  this.currentTrack.youtubeId,
+                  Math.max(0, this.currentTrack.startTime || 0),
+                  true
+                );
+                return;
+              }
               this.emit({
                 isPlaying: false,
                 isBuffering: false,
@@ -219,84 +304,62 @@ export class AudioEngine {
     }
   }
 
-  public loadTrack(track: Track, autoPlay: boolean) {
-    this.currentTrack = track;
-    this.emit({
-      error: null,
-      source: track.source,
-      isBuffering: autoPlay,
-      currentTime: Math.max(0, track.startTime || 0),
-      duration: track.durationSec && track.durationSec > 0 ? track.durationSec : 0,
-    });
+  private loadLocalUrl(url: string, startSec: number, autoPlay: boolean, vocalRemoval: boolean) {
+    this.activeBackend = 'local';
+    this.activeYoutubeVideoId = null;
+    // Silence YouTube
+    try {
+      if (this.ytReady && this.ytPlayer) {
+        this.ytPlayer.pauseVideo();
+      }
+    } catch {
+      // ignore
+    }
 
-    if (track.source === 'local') {
-      // Silence YouTube
+    this.setVocalRemoval(vocalRemoval);
+    this.ensureLocalAnalyser();
+    const needsLoad = this.localAudio.src !== url;
+    if (needsLoad) {
+      this.localAudio.src = url;
+      this.localAudio.load();
+    }
+
+    const seekAndPlay = () => {
       try {
-        if (this.ytReady && this.ytPlayer) {
-          this.ytPlayer.pauseVideo();
-        }
+        this.localAudio.currentTime = startSec;
       } catch {
-        // ignore
+        // ignore if duration unknown
       }
-
-      if (!track.localUrl) {
-        this.emit({
-          isPlaying: false,
-          isBuffering: false,
-          error: 'File locale mancante (ricarica il file dal PC nella scaletta).',
-        });
-        return;
-      }
-
-      this.ensureLocalAnalyser();
-      const needsLoad = this.localAudio.src !== track.localUrl;
-      if (needsLoad) {
-        this.localAudio.src = track.localUrl;
-        this.localAudio.load();
-      }
-
-      const startSec = Math.max(0, track.startTime || 0);
-      const seekAndPlay = () => {
-        try {
-          this.localAudio.currentTime = startSec;
-        } catch {
-          // ignore if duration unknown
-        }
-        if (autoPlay) {
-          this.localAudio.play().catch(() => {
-            this.emit({
-              isPlaying: false,
-              isBuffering: false,
-              error: 'Clicca Play sull’Host per sbloccare l’audio del browser.',
-            });
+      if (autoPlay) {
+        this.localAudio.play().catch(() => {
+          this.emit({
+            isPlaying: false,
+            isBuffering: false,
+            error: 'Clicca Play sull’Host per sbloccare l’audio del browser.',
           });
-        } else {
-          this.localAudio.pause();
-          this.emit({ isPlaying: false, isBuffering: false });
-        }
-      };
-
-      if (this.localAudio.readyState >= 1) {
-        seekAndPlay();
+        });
       } else {
-        const onMeta = () => {
-          this.localAudio.removeEventListener('loadedmetadata', onMeta);
-          seekAndPlay();
-        };
-        this.localAudio.addEventListener('loadedmetadata', onMeta);
+        this.localAudio.pause();
+        this.emit({ isPlaying: false, isBuffering: false });
       }
-      return;
-    }
+    };
 
-    // YouTube track
+    if (this.localAudio.readyState >= 1 && !needsLoad) {
+      seekAndPlay();
+    } else {
+      const onMeta = () => {
+        this.localAudio.removeEventListener('loadedmetadata', onMeta);
+        seekAndPlay();
+      };
+      this.localAudio.addEventListener('loadedmetadata', onMeta);
+    }
+  }
+
+  private loadYouTubeById(videoId: string, startSeconds: number, autoPlay: boolean) {
+    this.activeBackend = 'youtube';
+    this.activeYoutubeVideoId = videoId;
     this.localAudio.pause();
-    if (!track.youtubeId) {
-      this.emit({ isPlaying: false, isBuffering: false, error: 'ID YouTube mancante.' });
-      return;
-    }
-
-    const videoId = track.youtubeId;
-    const startSeconds = Math.max(0, track.startTime || 0);
+    this.setVocalRemoval(false);
 
     this.runWhenYtReady(() => {
       if (!this.ytPlayer) return;
@@ -311,9 +374,55 @@ export class AudioEngine {
     });
   }
 
+  public loadTrack(track: Track, autoPlay: boolean, options?: { instrumental?: boolean; startOverrideSec?: number }) {
+    this.currentTrack = track;
+    const useInstrumental = Boolean(options?.instrumental);
+    this.activeInstrumentalMode = useInstrumental;
+    const startSec = Math.max(0, options?.startOverrideSec ?? track.startTime ?? 0);
+
+    this.emit({
+      error: null,
+      source: track.source,
+      isBuffering: autoPlay,
+      currentTime: startSec,
+      duration: track.durationSec && track.durationSec > 0 ? track.durationSec : 0,
+    });
+
+    if (track.source === 'local') {
+      if (!track.localUrl) {
+        this.emit({
+          isPlaying: false,
+          isBuffering: false,
+          error: 'File locale mancante (ricarica il file dal PC nella scaletta).',
+        });
+        return;
+      }
+      this.loadLocalUrl(track.localUrl, startSec, autoPlay, useInstrumental);
+      return;
+    }
+
+    // YouTube track: in Instrumental mode, prefer auto-extracted instrumental YouTube ID, then DSP stream, else original
+    if (useInstrumental) {
+      if (track.instrumentalYoutubeId) {
+        this.loadYouTubeById(track.instrumentalYoutubeId, startSec, autoPlay);
+        return;
+      }
+      if (track.instrumentalStreamUrl) {
+        this.loadLocalUrl(track.instrumentalStreamUrl, startSec, autoPlay, true);
+        return;
+      }
+    }
+
+    if (!track.youtubeId) {
+      this.emit({ isPlaying: false, isBuffering: false, error: 'ID YouTube mancante.' });
+      return;
+    }
+    this.loadYouTubeById(track.youtubeId, startSec, autoPlay);
+  }
+
   public play() {
     if (!this.currentTrack) return;
-    if (this.currentTrack.source === 'local') {
+    if (this.activeBackend === 'local') {
       this.ensureLocalAnalyser();
       this.localAudio.play().catch(() => {
         this.emit({ error: 'Interazione richiesta dal browser: ripremi Play.' });
@@ -329,7 +438,7 @@ export class AudioEngine {
 
   public pause() {
     const pos = this.getCurrentTime();
-    if (this.currentTrack?.source === 'local') {
+    if (this.activeBackend === 'local') {
       this.localAudio.pause();
     } else if (this.ytReady && this.ytPlayer) {
       try {
@@ -342,12 +451,12 @@ export class AudioEngine {
   }
 
   public getDuration(): number {
-    if (this.currentTrack?.source === 'local') {
+    if (this.activeBackend === 'local') {
       return Number.isFinite(this.localAudio.duration) && this.localAudio.duration > 0
         ? this.localAudio.duration
-        : this.currentTrack.durationSec || 0;
+        : this.currentTrack?.durationSec || 0;
     }
-    if (this.currentTrack?.source === 'youtube' && this.ytReady && this.ytPlayer) {
+    if (this.activeBackend === 'youtube' && this.ytReady && this.ytPlayer) {
       try {
         const d = this.ytPlayer.getDuration?.();
         if (typeof d === 'number' && Number.isFinite(d) && d > 0) return d;
@@ -358,9 +467,9 @@ export class AudioEngine {
     return this.currentTrack?.durationSec || 0;
   }
 
-  public seekTo(seconds: number, fallbackTrack?: Track | null) {
+  public seekTo(seconds: number, fallbackTrack?: Track | null, options?: { instrumental?: boolean }) {
     if (!this.currentTrack && fallbackTrack) {
-      this.loadTrack(fallbackTrack, false);
+      this.loadTrack(fallbackTrack, false, { instrumental: options?.instrumental });
     }
     const track = this.currentTrack;
     if (!track) return;
@@ -370,7 +479,7 @@ export class AudioEngine {
     const safeSec = Math.max(0, Math.min(maxSec, seconds));
     const wasPlaying = this.state.isPlaying;
 
-    if (track.source === 'local') {
+    if (this.activeBackend === 'local') {
       try {
         this.localAudio.currentTime = safeSec;
       } catch {
@@ -380,8 +489,8 @@ export class AudioEngine {
       return;
     }
 
-    if (track.source === 'youtube' && track.youtubeId) {
-      const videoId = track.youtubeId;
+    const activeVid = this.activeYoutubeVideoId || track.youtubeId;
+    if (activeVid) {
       this.runWhenYtReady(() => {
         if (!this.ytPlayer) return;
         try {
@@ -389,7 +498,7 @@ export class AudioEngine {
             this.ytPlayer.seekTo(safeSec, true);
           } else {
             // Re-cue at the new timestamp when paused so YouTube never accidentally auto-resumes during buzz/pause
-            this.ytPlayer.cueVideoById({ videoId, startSeconds: Math.floor(safeSec) });
+            this.ytPlayer.cueVideoById({ videoId: activeVid, startSeconds: Math.floor(safeSec) });
           }
         } catch {
           // ignore
@@ -400,10 +509,10 @@ export class AudioEngine {
   }
 
   public getCurrentTime(): number {
-    if (this.currentTrack?.source === 'local') {
+    if (this.activeBackend === 'local') {
       return Number.isFinite(this.localAudio.currentTime) ? this.localAudio.currentTime : 0;
     }
-    if (this.currentTrack?.source === 'youtube' && this.ytReady && this.ytPlayer) {
+    if (this.activeBackend === 'youtube' && this.ytReady && this.ytPlayer) {
       try {
         const t = this.ytPlayer.getCurrentTime();
         return Number.isFinite(t) ? t : 0;
@@ -416,7 +525,7 @@ export class AudioEngine {
 
   public restart() {
     if (!this.currentTrack) return;
-    this.loadTrack(this.currentTrack, true);
+    this.loadTrack(this.currentTrack, true, { instrumental: this.activeInstrumentalMode });
   }
 
   public stopAll() {
@@ -447,9 +556,9 @@ export class AudioEngine {
     return this.volume;
   }
 
-  /** Populates frequency bins when playing local audio; returns false for YouTube/idle */
+  /** Populates frequency bins when playing local/DSP audio; returns false for YouTube/idle */
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
-    if (this.currentTrack?.source === 'local' && this.analyser && this.state.isPlaying) {
+    if (this.activeBackend === 'local' && this.analyser && this.state.isPlaying) {
       this.analyser.getByteFrequencyData(target);
       return true;
     }

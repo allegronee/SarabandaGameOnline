@@ -62,6 +62,7 @@ import {
 } from '../utils/gameModes';
 import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
 import { sfx } from '../audio/sfx';
+import { extractInstrumentalForTrack } from '../audio/youtube';
 import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
 import type { DirectorAction } from '../net/protocol';
 import {
@@ -210,7 +211,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const engine = engineRef.current;
   const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
   const [playbackSeq, setPlaybackSeq] = useState(0);
+  const [extractingInstrumental, setExtractingInstrumental] = useState(false);
   const manualSeekPendingRef = useRef<number | null>(null);
+  const instrumentalInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
 
   const peerRef = useRef<HostPeerManager | null>(null);
@@ -342,6 +345,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         ? Math.round(syncTrack.durationSec)
         : undefined;
 
+    const isInstrPlayback = gameMode === 'instrumental' && phase !== 'revealed';
+    const effectiveYoutubeId =
+      syncTrack && isInstrPlayback && syncTrack.instrumentalYoutubeId
+        ? syncTrack.instrumentalYoutubeId
+        : syncTrack?.youtubeId;
+
     return {
       roomCode,
       controlMode,
@@ -353,12 +362,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       trackIndex,
       totalTracks: tracks.length,
       isAudioPlaying: audioState.isPlaying,
-      isAudioBuffering: audioState.isBuffering,
+      isAudioBuffering: audioState.isBuffering || extractingInstrumental,
       playbackSync: syncTrack
         ? {
             trackId: syncTrack.id,
             source: syncTrack.source,
-            youtubeId: syncTrack.youtubeId,
+            youtubeId: effectiveYoutubeId,
             startTime: syncStart,
             durationSec: syncDur,
             positionSec: syncPos,
@@ -413,6 +422,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     audioState.isBuffering,
     audioState.currentTime,
     audioState.duration,
+    extractingInstrumental,
+    gameMode,
     playbackSeq,
     buzzedPlayerId,
     buzzedReactionMs,
@@ -441,6 +452,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             startTime: currentTrack.startTime,
             youtubeId: currentTrack.youtubeId,
             durationSec: currentTrack.durationSec,
+            instrumentalStatus: currentTrack.instrumentalStatus,
           }
         : null,
       upcomingTracks: tracks.map((t, index) => ({
@@ -693,6 +705,121 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     };
   }, []);
 
+  // === AUTOMATIC INSTRUMENTAL EXTRACTION (for ANY YouTube or local track when gameMode === 'instrumental') ===
+  const ensureTrackInstrumental = useCallback(async (track: Track): Promise<Track> => {
+    if (track.source === 'local') {
+      if (track.instrumentalStatus !== 'dsp') {
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'dsp' } : t)));
+      }
+      return { ...track, instrumentalStatus: 'dsp' };
+    }
+
+    // Already cached or already checked
+    if (
+      track.instrumentalYoutubeId ||
+      track.instrumentalStreamUrl ||
+      track.instrumentalStatus === 'unavailable'
+    ) {
+      return track;
+    }
+
+    const existing = instrumentalInFlightRef.current.get(track.id);
+    if (existing) return existing;
+
+    setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'searching' } : t)));
+
+    const promise = extractInstrumentalForTrack({
+      title: track.title,
+      artist: track.artist,
+      originalYoutubeId: track.youtubeId,
+      durationSec: track.durationSec,
+    })
+      .then((res): Track => {
+        const patch: Partial<Track> =
+          res.mode === 'youtube_instrumental' && res.youtubeId
+            ? { instrumentalYoutubeId: res.youtubeId, instrumentalStatus: 'ready' }
+            : res.mode === 'dsp_stream' && res.streamUrl
+            ? { instrumentalStreamUrl: res.streamUrl, instrumentalStatus: 'dsp' }
+            : { instrumentalStatus: 'unavailable' };
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t)));
+        return { ...track, ...patch };
+      })
+      .catch((): Track => {
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'unavailable' } : t)));
+        return { ...track, instrumentalStatus: 'unavailable' };
+      })
+      .finally(() => {
+        instrumentalInFlightRef.current.delete(track.id);
+      });
+
+    instrumentalInFlightRef.current.set(track.id, promise);
+    return promise;
+  }, []);
+
+  /** Loads a track into AudioEngine, automatically extracting & using its instrumental if Modalità Strumentale is active */
+  const loadEngineForMode = useCallback(
+    (tr: Track, autoPlay: boolean, startOverrideSec?: number) => {
+      const isInstr = liveRef.current.rules.gameMode === 'instrumental';
+      if (!isInstr) {
+        setExtractingInstrumental(false);
+        engine.loadTrack(tr, autoPlay, { instrumental: false, startOverrideSec });
+        return;
+      }
+
+      // Already ready (local DSP, cached instrumental YouTube ID, cached DSP stream, or known unavailable)
+      if (
+        tr.source === 'local' ||
+        tr.instrumentalYoutubeId ||
+        tr.instrumentalStreamUrl ||
+        tr.instrumentalStatus === 'unavailable'
+      ) {
+        setExtractingInstrumental(false);
+        engine.loadTrack(tr, autoPlay, { instrumental: true, startOverrideSec });
+        return;
+      }
+
+      // Auto-extract instrumental on demand before playback starts
+      setExtractingInstrumental(true);
+      const targetId = tr.id;
+      void ensureTrackInstrumental(tr).then((resolved) => {
+        setExtractingInstrumental(false);
+        // Ensure we are still on the same track & still in instrumental mode & not revealed
+        const cur = liveRef.current;
+        if (cur.rules.gameMode !== 'instrumental' || cur.phase === 'revealed') return;
+        const activeId = cur.phase.startsWith('7x30_')
+          ? cur.slots7x30[cur.currentSlot7x30]?.trackId
+          : cur.tracks[cur.trackIndex]?.id;
+        if (activeId !== targetId) return;
+        setPlaybackSeq((s) => s + 1);
+        engine.loadTrack(resolved, autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active'), {
+          instrumental: true,
+          startOverrideSec,
+        });
+      });
+    },
+    [engine, ensureTrackInstrumental]
+  );
+
+  // Auto pre-extract current + next 2 tracks in background whenever Modalità Strumentale is active!
+  useEffect(() => {
+    if (gameMode !== 'instrumental' || tracks.length === 0) return;
+    const indices = [trackIndex, trackIndex + 1, trackIndex + 2]
+      .filter((i) => i >= 0 && i < tracks.length);
+    for (const idx of indices) {
+      const t = tracks[idx];
+      if (
+        t &&
+        t.source === 'youtube' &&
+        !t.instrumentalYoutubeId &&
+        !t.instrumentalStreamUrl &&
+        t.instrumentalStatus !== 'searching' &&
+        t.instrumentalStatus !== 'unavailable'
+      ) {
+        void ensureTrackInstrumental(t);
+      }
+    }
+  }, [gameMode, trackIndex, tracks, ensureTrackInstrumental]);
+
   // === GAME ACTIONS ===
 
   const loadClassicTrack = useCallback(
@@ -719,9 +846,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setPhase(autoPlay ? 'playing' : 'ready');
       manualSeekPendingRef.current = null;
       setPlaybackSeq((s) => s + 1);
-      engine.loadTrack(tr, autoPlay);
+      loadEngineForMode(tr, autoPlay);
     },
-    [clearAutoTimer, engine]
+    [clearAutoTimer, loadEngineForMode]
   );
 
   const handleStartGame = useCallback(() => {
@@ -756,7 +883,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const seekOverride = manualSeekPendingRef.current;
       manualSeekPendingRef.current = null;
       setPlaybackSeq((s) => s + 1);
-      engine.loadTrack(seekOverride !== null ? { ...tr, startTime: seekOverride } : tr, true);
+      loadEngineForMode(tr, true, seekOverride ?? undefined);
       return;
     }
     if (p === 'wrong_pause') {
@@ -775,7 +902,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       manualSeekPendingRef.current = null;
       engine.play();
     }
-  }, [engine, loadClassicTrack]);
+  }, [engine, loadClassicTrack, loadEngineForMode]);
 
   const handlePause = useCallback(() => {
     engine.pause();
@@ -801,8 +928,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setPhase('playing');
     manualSeekPendingRef.current = null;
     setPlaybackSeq((s) => s + 1);
-    engine.loadTrack(tr, true);
-  }, [clearAutoTimer, engine]);
+    loadEngineForMode(tr, true);
+  }, [clearAutoTimer, loadEngineForMode]);
 
   const handleSeekAudio = useCallback(
     (seconds: number) => {
@@ -815,25 +942,47 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       if (!activeTrack) return;
       const safeSec = Math.max(0, Math.round(seconds * 10) / 10);
       manualSeekPendingRef.current = a.isPlaying ? null : safeSec;
-      engine.seekTo(safeSec, activeTrack);
+      engine.seekTo(safeSec, activeTrack, {
+        instrumental: liveRef.current.rules.gameMode === 'instrumental' && p !== 'revealed',
+      });
       setPlaybackSeq((s) => s + 1);
     },
     [engine]
   );
 
-  const handleReveal = useCallback((forceVideo = false) => {
-    clearAutoTimer();
-    if (forceVideo) {
-      setShowVideoOnReveal(true);
+  const playOriginalForReveal = useCallback(() => {
+    const { tracks: list, trackIndex: idx, rules: activeRules } = liveRef.current;
+    const tr = list[idx];
+    if (activeRules.gameMode === 'instrumental' && tr) {
+      const curPos = Math.max(tr.startTime || 0, Math.floor(engine.getCurrentTime()));
+      if (tr.source === 'local') {
+        engine.setVocalRemoval(false);
+        engine.play();
+      } else {
+        setPlaybackSeq((s) => s + 1);
+        engine.loadTrack(tr, true, { instrumental: false, startOverrideSec: curPos });
+      }
+      return;
     }
-    setBuzzedPlayerId(null);
-    setQuizChoices(null);
-    setWrongPopupInfo(null);
-    setPhase('revealed');
-    setLastOutcome((prev) => prev ?? { type: 'reveal', message: 'Soluzione rivelata!' });
-    // Keep playing softly/continuously so players enjoy the revealed YouTube video or song!
     engine.play();
-  }, [clearAutoTimer, engine]);
+  }, [engine]);
+
+  const handleReveal = useCallback(
+    (forceVideo = false) => {
+      clearAutoTimer();
+      if (forceVideo) {
+        setShowVideoOnReveal(true);
+      }
+      setBuzzedPlayerId(null);
+      setQuizChoices(null);
+      setWrongPopupInfo(null);
+      setPhase('revealed');
+      setLastOutcome((prev) => prev ?? { type: 'reveal', message: 'Soluzione rivelata!' });
+      // On reveal, seamlessly play the original official video & vocals!
+      playOriginalForReveal();
+    },
+    [clearAutoTimer, playOriginalForReveal]
+  );
 
   const handleJudgeCorrect = useCallback(() => {
     clearAutoTimer();
@@ -890,8 +1039,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setQuizChoices(null);
     setBlitzDeadlineMs(null);
     setPhase('revealed');
-    engine.play();
-  }, [clearAutoTimer, engine]);
+    playOriginalForReveal();
+  }, [clearAutoTimer, playOriginalForReveal]);
 
   const handleResumeAfterWrong = useCallback(() => {
     sfx.unlock();
@@ -1109,7 +1258,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setCurrentSlot7x30(slotIdx);
       manualSeekPendingRef.current = null;
       setPlaybackSeq((s) => s + 1);
-      engine.loadTrack(tr, autoPlay);
+      loadEngineForMode(tr, autoPlay);
 
       if (liveRef.current.controlMode === 'auto') {
         setQuizChoices(buildQuizChoices(tr, liveRef.current.tracks));
@@ -1117,7 +1266,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         setQuizChoices(null);
       }
     },
-    [engine]
+    [loadEngineForMode]
   );
 
   const handleSetup7x30 = useCallback(
@@ -1161,9 +1310,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       // Cue first track without playing yet
       const firstTrack = list.find((t) => t.id === slots[0].trackId);
-      if (firstTrack) engine.loadTrack(firstTrack, false);
+      if (firstTrack) loadEngineForMode(firstTrack, false);
     },
-    [clearAutoTimer, engine]
+    [clearAutoTimer, engine, loadEngineForMode]
   );
 
   const handleStart7x30 = useCallback(() => {
@@ -2216,8 +2365,22 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         {getGameModeMeta(gameMode).label} • {formatScoringComboLabel(rules)}
                       </span>
                       {gameMode === 'instrumental' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-pink-500/20 border border-pink-400/45 px-2.5 py-0.5 text-[11px] font-extrabold text-pink-200">
-                          🎹 Strumentale
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                            extractingInstrumental || currentTrack?.instrumentalStatus === 'searching'
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 animate-pulse'
+                              : currentTrack?.instrumentalStatus === 'unavailable'
+                              ? 'bg-white/10 border-white/20 text-white/70'
+                              : 'bg-pink-500/20 border-pink-400/45 text-pink-200'
+                          }`}
+                        >
+                          {extractingInstrumental || currentTrack?.instrumentalStatus === 'searching'
+                            ? '🎹 Estrazione base...'
+                            : currentTrack?.instrumentalStatus === 'dsp'
+                            ? '🎹 Strumentale (DSP)'
+                            : currentTrack?.instrumentalStatus === 'unavailable'
+                            ? '🎹 Base N/D (originale)'
+                            : '🎹 Strumentale attiva'}
                         </span>
                       )}
                     </div>
@@ -2279,7 +2442,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-5 sm:p-7">
                         {/* Top Status Pill */}
                         <div className="flex items-center gap-2">
-                          {audioState.isBuffering && (
+                          {extractingInstrumental && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-500/25 border border-pink-400/50 px-3 py-1 text-xs font-bold text-pink-100">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Estrazione base strumentale...
+                            </span>
+                          )}
+                          {!extractingInstrumental && audioState.isBuffering && (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/25 border border-amber-400/50 px-3 py-1 text-xs font-bold text-amber-200">
                               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Caricamento audio...
                             </span>
@@ -2707,6 +2875,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         );
                       })}
                     </div>
+
+                    {gameMode === 'instrumental' && (
+                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
+                          YouTube o MP3 normale nella scaletta — il programma ricava automaticamente la base senza voce
+                          (e mostra il video originale al reveal!).
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Combinable Scoring Systems (multi-select!) */}
@@ -2749,6 +2927,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         );
                       })}
                     </div>
+
+                    {gameMode === 'instrumental' && (
+                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
+                          YouTube o MP3 normale nella scaletta — il programma ricava automaticamente la base senza voce
+                          (e mostra il video originale al reveal!).
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2773,7 +2961,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   onSelectTrack={(i) => setTrackIndex(i)}
                   account={account}
                   onRequestLogin={() => setShowAuthModal(true)}
-                  defaultInstrumental={gameMode === 'instrumental'}
                   defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
                 />
               </div>
@@ -2805,7 +2992,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 }}
                 account={account}
                 onRequestLogin={() => setShowAuthModal(true)}
-                defaultInstrumental={gameMode === 'instrumental'}
                 defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
               />
             </div>

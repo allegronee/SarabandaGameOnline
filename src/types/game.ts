@@ -20,6 +20,12 @@ export interface Track {
   /** Optional embed verification state for YouTube */
   embedStatus?: EmbedStatus;
   embedError?: string;
+  /** Auto-extracted instrumental/karaoke YouTube ID for Modalità Strumentale */
+  instrumentalYoutubeId?: string;
+  /** Optional direct CORS audio stream URL for real-time Web Audio vocal-removal DSP fallback */
+  instrumentalStreamUrl?: string;
+  /** Auto-extraction status for Modalità Strumentale */
+  instrumentalStatus?: 'idle' | 'searching' | 'ready' | 'dsp' | 'unavailable';
   /** Optional custom year or hint */
   year?: string;
 }
@@ -182,6 +188,7 @@ export interface DirectorSecretState {
     startTime: number;
     youtubeId?: string;
     durationSec?: number;
+    instrumentalStatus?: Track['instrumentalStatus'];
   } | null;
   upcomingTracks: Array<{
     index: number;

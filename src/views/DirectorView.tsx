@@ -416,8 +416,21 @@ export function DirectorView({
                     {secret.currentTrack.title}
                   </div>
                   <div className="text-base font-semibold text-amber-200">{secret.currentTrack.artist}</div>
-                  <div className="text-[11px] text-white/55 pt-1">
-                    Sorgente: {secret.currentTrack.source.toUpperCase()} • Inizio: {secret.currentTrack.startTime}s
+                  <div className="text-[11px] text-white/55 pt-1 flex flex-wrap items-center gap-2">
+                    <span>
+                      Sorgente: {secret.currentTrack.source.toUpperCase()} • Inizio: {secret.currentTrack.startTime}s
+                    </span>
+                    {gameState.rules?.gameMode === 'instrumental' && (
+                      <span className="rounded bg-pink-500/20 border border-pink-400/40 px-1.5 py-0.5 text-[10px] font-bold text-pink-200">
+                        {secret.currentTrack.instrumentalStatus === 'searching'
+                          ? '🎹 Estrazione base...'
+                          : secret.currentTrack.instrumentalStatus === 'dsp'
+                          ? '🎹 Base DSP attiva'
+                          : secret.currentTrack.instrumentalStatus === 'unavailable'
+                          ? '🎹 Base N/D (originale)'
+                          : '🎹 Base strumentale pronta'}
+                      </span>
+                    )}
                   </div>
                   {gameState.phase === 'revealed' && secret.buzzedReactionMs !== null && (
                     <div className="pt-1.5 mt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -802,7 +815,6 @@ export function DirectorView({
               <DirectorPlaylistTab
                 tracks={secret.upcomingTracks}
                 currentTrackIndex={gameState.trackIndex}
-                defaultInstrumental={gameState.rules?.gameMode === 'instrumental'}
                 onAction={sendAction}
                 onSelectTrackAndGoLive={(index) => {
                   sendAction({ type: 'select_track', index });
