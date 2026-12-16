@@ -32,7 +32,13 @@ import {
 import type { DirectorSecretState, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import type { DirectorAction } from '../net/protocol';
-import { GAME_MODE_OPTIONS, SCORING_MODE_OPTIONS } from '../utils/gameModes';
+import {
+  formatScoringComboLabel,
+  GAME_MODE_OPTIONS,
+  getActiveScoringModes,
+  SCORING_MODE_OPTIONS,
+  toggleScoringModeInList,
+} from '../utils/gameModes';
 import { DirectorPlaylistTab } from '../components/DirectorPlaylistTab';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { Scoreboard } from '../components/Scoreboard';
@@ -796,6 +802,7 @@ export function DirectorView({
               <DirectorPlaylistTab
                 tracks={secret.upcomingTracks}
                 currentTrackIndex={gameState.trackIndex}
+                defaultInstrumental={gameState.rules?.gameMode === 'instrumental'}
                 onAction={sendAction}
                 onSelectTrackAndGoLive={(index) => {
                   sendAction({ type: 'select_track', index });
@@ -874,7 +881,7 @@ export function DirectorView({
             {/* Game Mode */}
             <div className="stage-card rounded-2xl p-4 space-y-2.5">
               <div className="text-xs font-extrabold uppercase tracking-wider text-fuchsia-300">
-                Modalità di Gioco
+                Modalità di Gioco ({GAME_MODE_OPTIONS.length})
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {GAME_MODE_OPTIONS.map((opt) => {
@@ -887,7 +894,7 @@ export function DirectorView({
                         sendAction({
                           type: 'set_room_rules',
                           gameMode: opt.id,
-                          scoringMode: opt.suggestedScoring,
+                          scoringModes: opt.suggestedScoringModes,
                         })
                       }
                       className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
@@ -896,8 +903,13 @@ export function DirectorView({
                           : 'border-white/10 bg-white/5 text-white/75'
                       }`}
                     >
-                      <div className="text-xs font-extrabold">
-                        {opt.emoji} {opt.label}
+                      <div className="flex items-center justify-between gap-1 text-xs font-extrabold">
+                        <span>
+                          {opt.emoji} {opt.label}
+                        </span>
+                        {opt.timeLimitSec && (
+                          <span className="text-[10px] font-mono text-amber-300">{opt.timeLimitSec}s</span>
+                        )}
                       </div>
                       <div className="text-[10px] text-white/60 mt-0.5 leading-snug">{opt.shortDesc}</div>
                     </button>
@@ -906,27 +918,49 @@ export function DirectorView({
               </div>
             </div>
 
-            {/* Scoring System */}
+            {/* Combinable Scoring Systems */}
             <div className="stage-card rounded-2xl p-4 space-y-2.5">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
-                Sistema di Punteggio
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                  Sistemi di Punteggio Combinabili
+                </div>
+                <span className="text-[10px] font-bold text-cyan-200 bg-cyan-500/15 border border-cyan-400/35 rounded px-2 py-0.5">
+                  {formatScoringComboLabel(
+                    gameState.rules ?? { scoringMode: 'standard', scoringModes: ['standard'] }
+                  )}
+                </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {SCORING_MODE_OPTIONS.map((opt) => {
-                  const active = (gameState.rules?.scoringMode ?? 'standard') === opt.id;
+                  const activeList = getActiveScoringModes(
+                    gameState.rules ?? { scoringMode: 'standard', scoringModes: ['standard'] }
+                  );
+                  const active = activeList.includes(opt.id);
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => sendAction({ type: 'set_room_rules', scoringMode: opt.id })}
+                      onClick={() =>
+                        sendAction({
+                          type: 'set_room_rules',
+                          scoringModes: toggleScoringModeInList(activeList, opt.id),
+                        })
+                      }
                       className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
                         active
                           ? 'border-cyan-400 bg-cyan-500/25 text-white'
                           : 'border-white/10 bg-white/5 text-white/75'
                       }`}
                     >
-                      <div className="text-xs font-extrabold">
-                        {opt.emoji} {opt.label}
+                      <div className="flex items-center justify-between gap-1 text-xs font-extrabold">
+                        <span>
+                          {opt.emoji} {opt.label}
+                        </span>
+                        {active && (
+                          <span className="rounded-full bg-cyan-400 text-slate-950 px-1.5 text-[9px] font-black">
+                            ✓
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10px] text-white/60 mt-0.5 leading-snug">{opt.shortDesc}</div>
                     </button>

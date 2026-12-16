@@ -51,10 +51,14 @@ import type {
 import {
   calculateCorrectPoints,
   calculateWrongPenalty,
+  formatScoringComboLabel,
   GAME_MODE_OPTIONS,
+  getActiveScoringModes,
   getGameModeMeta,
-  getScoringModeMeta,
+  getModeTimeLimitSec,
+  normalizeScoringModes,
   SCORING_MODE_OPTIONS,
+  toggleScoringModeInList,
 } from '../utils/gameModes';
 import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
 import { sfx } from '../audio/sfx';
@@ -131,7 +135,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [playerStreaks, setPlayerStreaks] = useState<Record<string, number>>({});
   const [controlMode, setControlMode] = useState<ControlMode>(() => restored?.controlMode ?? 'host');
   const [gameMode, setGameMode] = useState<GameModeId>(() => restored?.gameMode ?? 'classic');
-  const [scoringMode, setScoringMode] = useState<ScoringModeId>(() => restored?.scoringMode ?? 'standard');
+  const [scoringModes, setScoringModes] = useState<ScoringModeId[]>(() =>
+    normalizeScoringModes(restored?.scoringModes, restored?.scoringMode)
+  );
   const [basePoints, setBasePoints] = useState<number>(() => restored?.basePoints ?? 100);
   const [phase, setPhase] = useState<GamePhase>(() => restored?.phase ?? 'lobby');
   const [buzzedPlayerId, setBuzzedPlayerId] = useState<string | null>(null);
@@ -146,15 +152,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
   const [wrongPopupInfo, setWrongPopupInfo] = useState<WrongPopupInfo | null>(null);
 
-  const rules: RoomRules = useMemo(
-    () => ({
+  const rules: RoomRules = useMemo(() => {
+    const normalized = normalizeScoringModes(scoringModes);
+    return {
       gameMode,
-      scoringMode,
+      scoringMode: normalized[0] ?? 'standard',
+      scoringModes: normalized,
       basePoints,
-      blitzSeconds: BLITZ_SECONDS,
-    }),
-    [gameMode, scoringMode, basePoints]
-  );
+      blitzSeconds: getModeTimeLimitSec(gameMode) ?? BLITZ_SECONDS,
+    };
+  }, [gameMode, scoringModes, basePoints]);
 
   // Stage preferences
   const [showTitlesOnHost, setShowTitlesOnHost] = useState(() => restored?.showTitlesOnHost ?? false); // Anti-spoiler default!
@@ -230,7 +237,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       trackIndex,
       controlMode,
       gameMode,
-      scoringMode,
+      scoringMode: scoringModes[0] ?? 'standard',
+      scoringModes,
       basePoints,
       phase,
       lockedPlayerIds,
@@ -250,7 +258,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     trackIndex,
     controlMode,
     gameMode,
-    scoringMode,
+    scoringModes,
     basePoints,
     phase,
     lockedPlayerIds,
@@ -589,14 +597,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     touchActivity();
   }, [phase, trackIndex, touchActivity]);
 
-  // Blitz 15s countdown timer (runs only during 'playing' while audio is actually playing!)
+  // Timed round countdown (Blitz 15s / Flash 5s / Chorus Rush 12s — runs only while audio is actually playing!)
   useEffect(() => {
-    if (gameMode !== 'blitz' || phase !== 'playing' || !audioState.isPlaying) {
+    const limitSec = getModeTimeLimitSec(gameMode);
+    if (!limitSec || phase !== 'playing' || !audioState.isPlaying) {
       setBlitzDeadlineMs(null);
       return;
     }
 
-    const rem = Math.max(1000, blitzRemainingMsRef.current);
+    const maxMs = limitSec * 1000;
+    const rem = Math.min(maxMs, Math.max(800, blitzRemainingMsRef.current));
     const deadline = Date.now() + rem;
     setBlitzDeadlineMs(deadline);
     setBlitzNowMs(Date.now());
@@ -701,7 +711,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setQuizChoices(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
-      blitzRemainingMsRef.current = BLITZ_SECONDS * 1000;
+      blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
       setBlitzDeadlineMs(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
@@ -737,7 +747,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setQuizChoices(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
-      blitzRemainingMsRef.current = BLITZ_SECONDS * 1000;
+      blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
       setBlitzDeadlineMs(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
@@ -783,7 +793,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setQuizChoices(null);
     setLastOutcome(null);
     setWrongPopupInfo(null);
-    blitzRemainingMsRef.current = BLITZ_SECONDS * 1000;
+    blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
     setBlitzDeadlineMs(null);
     playStartPerfRef.current = null;
     firstBuzzPerfRef.current = null;
@@ -833,6 +843,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       buzzedReactionMs: reactMs,
       rules: activeRules,
       playerStreaks: streaks,
+      lockedPlayerIds: currentLocked,
     } = liveRef.current;
     const winner = plist.find((p) => p.id === pid);
     sfx.playCorrect();
@@ -840,7 +851,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     if (winner) {
       const prevStreak = streaks[winner.id] ?? 0;
-      const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, reactMs, prevStreak);
+      const highestScore = Math.max(0, ...plist.map((p) => p.score));
+      const isUnderdog = highestScore > 0 && winner.score < highestScore;
+      const isFirstTryOfRound = currentLocked.length === 0;
+      const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, reactMs, prevStreak, {
+        isUnderdog,
+        isFirstTryOfRound,
+      });
 
       setPlayers((prev) =>
         prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + earnedPts } : p))
@@ -910,7 +927,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const connectedPlayers = plist.filter((p) => p.connected);
       const activePool = connectedPlayers.length > 0 ? connectedPlayers : plist;
       const remainingPlayersCount = activePool.filter((p) => !nextLocked.includes(p.id)).length;
-      const allFailed = activePool.length > 0 && remainingPlayersCount === 0;
+      const allFailed =
+        activeRules.gameMode === 'one_shot' || (activePool.length > 0 && remainingPlayersCount === 0);
 
       if (culprit) {
         setLockedPlayerIds(nextLocked);
@@ -1471,8 +1489,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           setControlMode(action.mode);
           break;
         case 'set_room_rules':
-          if (action.gameMode) setGameMode(action.gameMode);
-          if (action.scoringMode) setScoringMode(action.scoringMode);
+          if (action.gameMode) {
+            setGameMode(action.gameMode);
+            const limit = getModeTimeLimitSec(action.gameMode);
+            if (limit) blitzRemainingMsRef.current = limit * 1000;
+          }
+          if (action.scoringModes && action.scoringModes.length > 0) {
+            setScoringModes(normalizeScoringModes(action.scoringModes));
+          } else if (action.scoringMode) {
+            setScoringModes(normalizeScoringModes([action.scoringMode]));
+          }
           if (typeof action.basePoints === 'number' && action.basePoints >= 25) {
             setBasePoints(Math.round(action.basePoints));
           }
@@ -2185,11 +2211,15 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         <Tv className="w-3.5 h-3.5" />
                         Brano {tracks.length > 0 ? trackIndex + 1 : 0} / {tracks.length}
                       </span>
-                      <span className="text-xs text-white/55">
+                      <span className="text-xs text-white/60">
                         {controlMode === 'host' ? 'Conduttore' : 'Quiz Auto'} • {getGameModeMeta(gameMode).emoji}{' '}
-                        {getGameModeMeta(gameMode).label} • {getScoringModeMeta(scoringMode).emoji}{' '}
-                        {getScoringModeMeta(scoringMode).label}
+                        {getGameModeMeta(gameMode).label} • {formatScoringComboLabel(rules)}
                       </span>
+                      {gameMode === 'instrumental' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-pink-500/20 border border-pink-400/45 px-2.5 py-0.5 text-[11px] font-extrabold text-pink-200">
+                          🎹 Strumentale
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -2264,10 +2294,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" /> BUZZER APERTI!
                             </span>
                           )}
-                          {gameMode === 'blitz' && blitzDeadlineMs && phase === 'playing' && (
+                          {getModeTimeLimitSec(gameMode) && blitzDeadlineMs && phase === 'playing' && (
                             <span
                               className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 font-display text-sm font-extrabold tabular-nums ${
-                                blitzDeadlineMs - blitzNowMs <= 5000
+                                blitzDeadlineMs - blitzNowMs <= 3500
                                   ? 'bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse'
                                   : 'bg-amber-500/20 border-amber-400/50 text-amber-200'
                               }`}
@@ -2434,8 +2464,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
                     >
                       <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints}
-                      {scoringMode === 'speed_bonus' || gameMode === 'speed' || scoringMode === 'streak' ? '+' : ''})
-                      [Invio]
+                      {getActiveScoringModes(rules).some((m) => m !== 'standard' && m !== 'penalty') ||
+                      gameMode === 'speed'
+                        ? '+'
+                        : ''}
+                      ) [Invio]
                     </button>
                     <button
                       type="button"
@@ -2632,13 +2665,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                  {/* Game Modes */}
+                <div className="space-y-4">
+                  {/* Game Modes (8 distinct modes incl. Instrumental, Flash 5s, One-Shot, Chorus Rush) */}
                   <div className="space-y-2">
                     <div className="text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-300">
-                      Modalità di Gioco
+                      Modalità di Gioco ({GAME_MODE_OPTIONS.length})
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       {GAME_MODE_OPTIONS.map((opt) => {
                         const active = gameMode === opt.id;
                         return (
@@ -2647,7 +2680,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             type="button"
                             onClick={() => {
                               setGameMode(opt.id);
-                              setScoringMode(opt.suggestedScoring);
+                              setScoringModes(normalizeScoringModes(opt.suggestedScoringModes));
+                              if (opt.timeLimitSec) {
+                                blitzRemainingMsRef.current = opt.timeLimitSec * 1000;
+                              }
                             }}
                             className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
                               active
@@ -2655,9 +2691,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                 : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
                             }`}
                           >
-                            <div className="flex items-center gap-1.5 font-bold text-sm text-white">
-                              <span>{opt.emoji}</span>
-                              <span>{opt.label}</span>
+                            <div className="flex items-center justify-between gap-1.5 font-bold text-sm text-white">
+                              <span className="flex items-center gap-1.5">
+                                <span>{opt.emoji}</span>
+                                <span>{opt.label}</span>
+                              </span>
+                              {opt.timeLimitSec && (
+                                <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-mono text-amber-300">
+                                  {opt.timeLimitSec}s
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
                           </button>
@@ -2666,28 +2709,40 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     </div>
                   </div>
 
-                  {/* Scoring Modes */}
+                  {/* Combinable Scoring Systems (multi-select!) */}
                   <div className="space-y-2">
-                    <div className="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">
-                      Sistema di Punteggio
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">
+                        Sistemi di Punteggio Combinabili (selezionane uno o più)
+                      </div>
+                      <span className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-bold text-cyan-200">
+                        Attivi: {formatScoringComboLabel(rules)}
+                      </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                       {SCORING_MODE_OPTIONS.map((opt) => {
-                        const active = scoringMode === opt.id;
+                        const active = getActiveScoringModes(rules).includes(opt.id);
                         return (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => setScoringMode(opt.id)}
+                            onClick={() => setScoringModes((prev) => toggleScoringModeInList(prev, opt.id))}
                             className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
                               active
                                 ? 'border-cyan-400 bg-cyan-500/20 shadow-lg shadow-cyan-500/15'
                                 : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
                             }`}
                           >
-                            <div className="flex items-center gap-1.5 font-bold text-sm text-white">
-                              <span>{opt.emoji}</span>
-                              <span>{opt.label}</span>
+                            <div className="flex items-center justify-between gap-1.5 font-bold text-sm text-white">
+                              <span className="flex items-center gap-1.5">
+                                <span>{opt.emoji}</span>
+                                <span>{opt.label}</span>
+                              </span>
+                              {active && (
+                                <span className="rounded-full bg-cyan-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-extrabold">
+                                  ✓ Attivo
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
                           </button>
@@ -2718,6 +2773,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   onSelectTrack={(i) => setTrackIndex(i)}
                   account={account}
                   onRequestLogin={() => setShowAuthModal(true)}
+                  defaultInstrumental={gameMode === 'instrumental'}
+                  defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
                 />
               </div>
             </div>
@@ -2748,6 +2805,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 }}
                 account={account}
                 onRequestLogin={() => setShowAuthModal(true)}
+                defaultInstrumental={gameMode === 'instrumental'}
+                defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
               />
             </div>
           )}

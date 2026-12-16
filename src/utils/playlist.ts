@@ -15,6 +15,7 @@ export interface CategoryPreset {
   accentClass: string;
   queries: string[];
   defaultKeywords: string;
+  instrumentalOnly?: boolean;
 }
 
 export const CATEGORY_PRESETS: CategoryPreset[] = [
@@ -127,6 +128,34 @@ export const CATEGORY_PRESETS: CategoryPreset[] = [
       'sirenetta bella e la bestia mulan italiano',
     ],
     defaultKeywords: 'canzoni disney italiano',
+  },
+  {
+    id: 'indie_italia',
+    name: 'Indie & Cantautori',
+    emoji: '🌟',
+    description: 'Pinguini Tattici Nucleari, Calcutta, Gazzelle, Cremonini',
+    accentClass: 'border-teal-400/40 bg-teal-950/25 hover:border-teal-400/75',
+    queries: [
+      'pinguini tattici nucleari calcutta gazzelle',
+      'cesare cremonini brunori sas coez',
+      'indie italiano hit famose official',
+    ],
+    defaultKeywords: 'indie italiano cantautori',
+  },
+  {
+    id: 'strumentali_karaoke',
+    name: 'Basi Strumentali & Karaoke',
+    emoji: '🎹',
+    description: 'Grandi hit italiane e internazionali solo strumentali senza voce',
+    accentClass: 'border-pink-400/50 bg-pink-950/30 hover:border-pink-400/80',
+    queries: [
+      'canzoni italiane famose karaoke base musicale',
+      'pop hits instrumental karaoke sing king',
+      'rock classics instrumental backing track',
+      'sanremo karaoke base musicale senza voce',
+    ],
+    defaultKeywords: 'hit famose karaoke instrumental',
+    instrumentalOnly: true,
   },
 ];
 

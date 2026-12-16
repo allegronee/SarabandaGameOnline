@@ -34,7 +34,13 @@ export type DirectorAction =
   | { type: 'resume_after_wrong' }
   | { type: 'unlock_buzzers' }
   | { type: 'set_control_mode'; mode: ControlMode }
-  | { type: 'set_room_rules'; gameMode?: GameModeId; scoringMode?: ScoringModeId; basePoints?: number }
+  | {
+      type: 'set_room_rules';
+      gameMode?: GameModeId;
+      scoringMode?: ScoringModeId;
+      scoringModes?: ScoringModeId[];
+      basePoints?: number;
+    }
   | { type: 'toggle_video_reveal' }
   | { type: 'toggle_titles_on_host' }
   | { type: 'set_volume'; volume: number }

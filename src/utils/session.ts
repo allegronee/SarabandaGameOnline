@@ -33,6 +33,7 @@ export interface SavedHostSession {
   controlMode: ControlMode;
   gameMode?: GameModeId;
   scoringMode?: ScoringModeId;
+  scoringModes?: ScoringModeId[];
   basePoints?: number;
   phase: GamePhase;
   lockedPlayerIds: string[];

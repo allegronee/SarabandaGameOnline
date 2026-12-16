@@ -34,6 +34,7 @@ import { TrackWaveformCue } from './TrackWaveformCue';
 interface DirectorPlaylistTabProps {
   tracks: DirectorSecretState['upcomingTracks'];
   currentTrackIndex: number;
+  defaultInstrumental?: boolean;
   onAction: (action: DirectorAction) => void;
   onSelectTrackAndGoLive: (index: number) => void;
 }
@@ -41,6 +42,7 @@ interface DirectorPlaylistTabProps {
 export function DirectorPlaylistTab({
   tracks,
   currentTrackIndex,
+  defaultInstrumental = false,
   onAction,
   onSelectTrackAndGoLive,
 }: DirectorPlaylistTabProps) {
@@ -51,7 +53,13 @@ export function DirectorPlaylistTab({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
   const [presetCount, setPresetCount] = useState(10);
+  const [genKeywords, setGenKeywords] = useState('');
+  const [instrumentalMode, setInstrumentalMode] = useState(defaultInstrumental);
   const [generatingPresetId, setGeneratingPresetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setInstrumentalMode(defaultInstrumental);
+  }, [defaultInstrumental]);
 
   // Inline track edit state
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
@@ -106,7 +114,7 @@ export function DirectorPlaylistTab({
         debounceRef.current = null;
       }
     };
-  }, [query]);
+  }, [query, instrumentalMode]);
 
   const runSearch = async (q: string) => {
     abortRef.current?.abort();
@@ -115,7 +123,11 @@ export function DirectorPlaylistTab({
     setSearching(true);
     setErrorNote(null);
     try {
-      const found = await searchYouTubeVideos(q, { signal: ctrl.signal, maxResults: 8 });
+      const found = await searchYouTubeVideos(q, {
+        signal: ctrl.signal,
+        maxResults: 8,
+        instrumental: instrumentalMode,
+      });
       if (ctrl.signal.aborted) return;
       setResults(found);
       if (found.length === 0) setErrorNote('Nessun risultato trovato.');
@@ -222,19 +234,25 @@ export function DirectorPlaylistTab({
     flash(`Aggiunto "${item.title}" alla scaletta TV!`);
   };
 
-  const handleGeneratePreset = async (preset: CategoryPreset) => {
-    setGeneratingPresetId(preset.id);
+  const handleGenerateSmart = async (params: { preset?: CategoryPreset; keywords?: string }) => {
+    const busyKey = params.preset?.id ?? '__keywords__';
+    const kw = (params.keywords ?? genKeywords).trim();
+    if (!params.preset && !kw) return;
+
+    setGeneratingPresetId(busyKey);
     setErrorNote(null);
     try {
       const existingIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
+      const useInstrumental = Boolean(instrumentalMode || params.preset?.instrumentalOnly);
       const picked = await generateSmartYouTubeTracks({
-        keywords: preset.defaultKeywords,
-        seedQueries: preset.queries,
+        keywords: params.preset ? params.preset.defaultKeywords : kw,
+        seedQueries: params.preset?.queries,
         count: presetCount,
+        instrumental: useInstrumental,
         excludeVideoIds: existingIds,
       });
       if (picked.length === 0) {
-        setErrorNote('Nessun nuovo brano trovato per questa categoria.');
+        setErrorNote('Nessun nuovo brano trovato per questa ricerca.');
         return;
       }
       const prepared = await Promise.all(
@@ -262,7 +280,11 @@ export function DirectorPlaylistTab({
         })
       );
       onAction({ type: 'add_tracks', tracks: prepared });
-      flash(`Aggiunti ${prepared.length} brani (${preset.name})!`);
+      flash(
+        `Aggiunti ${prepared.length} brani${useInstrumental ? ' strumentali' : ''} (${
+          params.preset ? params.preset.name : kw
+        })!`
+      );
     } catch (err) {
       setErrorNote(err instanceof Error ? err.message : 'Errore generazione brani.');
     } finally {
@@ -416,13 +438,25 @@ export function DirectorPlaylistTab({
             </div>
           )}
 
-          {/* Quick Category Presets */}
-          <div className="pt-2 border-t border-white/10 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
+          {/* Quick Category Presets & Smart Keyword Auto-Generator */}
+          <div className="pt-2 border-t border-white/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="font-bold text-amber-200 inline-flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Preset Rapidi
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Generatore Auto & Preset
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setInstrumentalMode((v) => !v)}
+                  className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer transition ${
+                    instrumentalMode
+                      ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
+                      : 'border-white/15 bg-white/8 text-white/65'
+                  }`}
+                  title="Cerca solo basi strumentali / karaoke"
+                >
+                  🎹 Strumentali {instrumentalMode ? 'ON' : 'OFF'}
+                </button>
                 {[5, 10, 15].map((n) => (
                   <button
                     key={n}
@@ -437,6 +471,39 @@ export function DirectorPlaylistTab({
                 ))}
               </div>
             </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleGenerateSmart({ keywords: genKeywords });
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                type="text"
+                value={genKeywords}
+                onChange={(e) => setGenKeywords(e.target.value)}
+                placeholder={
+                  instrumentalMode
+                    ? 'Genera basi strumentali (es. rock anni 80, sanremo...)'
+                    : 'Genera per parole chiave (es. pop 2000, vasco...)'
+                }
+                className="flex-1 rounded-xl bg-black/45 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-amber-400"
+              />
+              <button
+                type="submit"
+                disabled={generatingPresetId !== null || !genKeywords.trim()}
+                className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-slate-950 px-3 py-2 text-xs font-extrabold cursor-pointer shrink-0 inline-flex items-center gap-1"
+              >
+                {generatingPresetId === '__keywords__' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                +{presetCount}
+              </button>
+            </form>
+
             <div className="flex flex-wrap gap-1.5">
               {CATEGORY_PRESETS.map((preset) => {
                 const busy = generatingPresetId === preset.id;
@@ -445,7 +512,7 @@ export function DirectorPlaylistTab({
                     key={preset.id}
                     type="button"
                     disabled={generatingPresetId !== null}
-                    onClick={() => void handleGeneratePreset(preset)}
+                    onClick={() => void handleGenerateSmart({ preset })}
                     className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/8 hover:bg-white/15 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer transition"
                   >
                     {busy ? <Loader2 className="w-3 h-3 animate-spin text-amber-300" /> : <span>{preset.emoji}</span>}

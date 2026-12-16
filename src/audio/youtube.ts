@@ -145,11 +145,21 @@ function parseYouTubeTimeParam(raw: string): number {
 
 /** Splits a typical YouTube video title like "Vasco Rossi - Albachiara (Official Video)" into artist & title */
 export function guessArtistAndTitle(rawTitle: string, channelName = ''): { artist: string; title: string } {
-  // Strip common YouTube noise tags
+  // Strip common YouTube noise tags (including instrumental/karaoke tags so revealed solutions stay clean)
   const cleaned = rawTitle
-    .replace(/\((official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^)]*\)/gi, '')
-    .replace(/\[(official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^\]]*\]/gi, '')
+    .replace(
+      /\((official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip|karaoke|instrumental|base musicale|backing track|no vocals|senza voce|piano version|originally performed by)[^)]*\)/gi,
+      ''
+    )
+    .replace(
+      /\[(official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip|karaoke|instrumental|base musicale|backing track|no vocals|senza voce)[^\]]*\]/gi,
+      ''
+    )
+    .replace(/\b(official\s+(music\s+)?video|official\s+audio|karaoke\s+version|base\s+musicale|instrumental\s+version|backing\s+track|senza\s+voce|no\s+vocals)\b/gi, '')
+    .replace(/\s*[|•]\s*(karaoke|instrumental|base musicale|sing king|karafun).*$/i, '')
+    .replace(/\s*[-–—]\s*(karaoke|instrumental|base musicale|sing king|karafun)\s*$/i, '')
     .replace(/\s{2,}/g, ' ')
+    .replace(/^[-–—|\s]+|[-–—|\s]+$/g, '')
     .trim();
 
   const separators = [' - ', ' – ', ' — ', ' | '];
@@ -164,7 +174,11 @@ export function guessArtistAndTitle(rawTitle: string, channelName = ''): { artis
     }
   }
 
-  const cleanChannel = channelName.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
+  const cleanChannel = channelName
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/VEVO$/i, '')
+    .replace(/\b(karaoke|instrumental|sing king|karafun)\b/gi, '')
+    .trim();
   return {
     artist: cleanChannel || 'Artista sconosciuto',
     title: cleaned || rawTitle,
@@ -455,10 +469,14 @@ async function raceProviders(
  */
 export async function searchYouTubeVideos(
   query: string,
-  options?: { signal?: AbortSignal; maxResults?: number; musicOnly?: boolean }
+  options?: { signal?: AbortSignal; maxResults?: number; musicOnly?: boolean; instrumental?: boolean }
 ): Promise<YouTubeSearchResult[]> {
-  const cleanQuery = query.trim();
+  let cleanQuery = query.trim();
   if (!cleanQuery) return [];
+
+  if (options?.instrumental && !/\b(instrumental|karaoke|base musicale|backing track|senza voce|piano version)\b/i.test(cleanQuery)) {
+    cleanQuery = `${cleanQuery} instrumental karaoke`;
+  }
 
   const maxResults = options?.maxResults ?? 12;
   const musicOnly = Boolean(options?.musicOnly);
@@ -499,14 +517,34 @@ export async function searchYouTubeVideos(
 
 // === SMART AUTOMATIC PLAYLIST GENERATOR ===
 
-const REJECT_TITLE_PATTERNS = [
-  /\b(full album|album completo|compilation|megamix|non[- ]?stop|1 hour|2 hours|3 hours|10 hours)\b/i,
+const ALWAYS_REJECT_TITLE_PATTERNS = [
+  /\b(full album|album completo|compilation|megamix|non[- ]?stop|1 hour|2 hours|3 hours|10 hours|hour version)\b/i,
   /\b(top\s*\d+|best of|greatest hits|raccolta|tutti i successi|canzoni per|playlist|medley|mashup)\b/i,
-  /\b(reaction|tutorial|lesson|lezione|guitar cover|piano cover|drum cover|karaoke|instrumental|base musicale)\b/i,
-  /\b(mix\s*\d{4}|dj set|live set|full concert|concerto completo|podcast|interview|intervista)\b/i,
+  /\b(reaction|tutorial|lesson|lezione|how to play|chords|accordi|spartito|sheet music)\b/i,
+  /\b(mix\s*\d{4}|dj set|live set|full concert|concerto completo|podcast|interview|intervista|trailer|tiktok|shorts)\b/i,
 ];
 
-const SOFT_PENALTY_KEYWORDS = ['live', 'remix', 'slowed', 'reverb', 'nightcore', '8d', 'sped up', 'cover', 'acoustic', 'parodia'];
+const VOCAL_ONLY_REJECT_PATTERNS = [
+  /\b(guitar cover|piano cover|drum cover|bass cover|karaoke|instrumental|base musicale|backing track|senza voce|no vocals)\b/i,
+];
+
+const INSTRUMENTAL_POSITIVE_RX =
+  /\b(instrumental|karaoke|base musicale|base karaoke|backing track|senza voce|no vocals|minus one|piano instrumental|acoustic instrumental|sing king|karafun|orchestral version|midi)\b/i;
+
+const SOFT_PENALTY_KEYWORDS = [
+  'live',
+  'remix',
+  'slowed',
+  'reverb',
+  'nightcore',
+  '8d',
+  'sped up',
+  'cover',
+  'parodia',
+  'parody',
+  'earrape',
+  'chipmunks',
+];
 
 function normalizeSongFingerprint(title: string): string {
   return title
@@ -514,6 +552,7 @@ function normalizeSongFingerprint(title: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\([^)]*\)|\[[^\]]*\]/g, '')
+    .replace(/\b(feat|ft|featuring|official|video|audio|lyrics|testo|remastered|karaoke|instrumental|base musicale|version|hd|4k)\b.*$/i, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
@@ -522,6 +561,7 @@ export interface SmartGenerateOptions {
   keywords?: string;
   seedQueries?: string[];
   count: number;
+  instrumental?: boolean;
   excludeVideoIds?: Set<string>;
   onProgress?: (status: string) => void;
   signal?: AbortSignal;
@@ -529,157 +569,251 @@ export interface SmartGenerateOptions {
 
 /**
  * Automatically selects the best N playable songs on YouTube matching user keywords or a category preset.
- * Filters out compilations/mixes/tutorials/duplicates and ranks recognizable hits for Sarabanda.
+ * Supports both regular vocal hits AND Instrumental/Karaoke mode, with multi-source scoring,
+ * strict compilation/junk filtering, fuzzy song deduplication, artist diversity and auto-fallback rounds.
  */
 export async function generateSmartYouTubeTracks(options: SmartGenerateOptions): Promise<YouTubeSearchResult[]> {
   const targetCount = Math.min(30, Math.max(1, Math.round(options.count)));
   const rawKeywords = (options.keywords || '').trim();
   const userKeywordLower = rawKeywords.toLowerCase();
+  const isInstrumental =
+    Boolean(options.instrumental) ||
+    /\b(strumental|instrumental|karaoke|base musicale|senza voce|backing track)\b/i.test(userKeywordLower);
   const excludeIds = new Set(options.excludeVideoIds ?? []);
 
+  const toInstrumentalQuery = (q: string, variantIdx: number): string => {
+    const clean = q
+      .replace(/\b(official\s+video|official\s+audio|audio\s+canzone|lyrics|ufficiali)\b/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (INSTRUMENTAL_POSITIVE_RX.test(clean)) return clean;
+    const suffixes = ['instrumental', 'karaoke base musicale', 'karaoke version', 'official instrumental'];
+    return `${clean} ${suffixes[variantIdx % suffixes.length]}`;
+  };
+
   // Build targeted sub-queries so we get plenty of high-quality distinct song candidates
-  let queries: string[] = [];
+  let queries: Array<{ q: string; musicOnly: boolean }> = [];
   if (options.seedQueries && options.seedQueries.length > 0) {
-    // Shuffle seed queries slightly so repeated clicks feel fresh
     const shuffled = [...options.seedQueries].sort(() => Math.random() - 0.5);
-    const neededQueries = targetCount <= 6 ? 2 : targetCount <= 14 ? 3 : 4;
-    queries = shuffled.slice(0, Math.min(shuffled.length, neededQueries));
+    const neededQueries = targetCount <= 6 ? 2 : targetCount <= 12 ? 3 : targetCount <= 20 ? 4 : 5;
+    const pickedSeeds = shuffled.slice(0, Math.min(shuffled.length, neededQueries));
+    queries = pickedSeeds.map((q, idx) => ({
+      q: isInstrumental ? toInstrumentalQuery(q, idx) : q,
+      musicOnly: !isInstrumental && idx % 2 === 1,
+    }));
   } else if (rawKeywords) {
     const commaParts = rawKeywords
       .split(/[,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+
     if (commaParts.length >= 2) {
-      queries = commaParts.slice(0, 5).map((part) => (part.split(/\s+/).length <= 2 ? `${part} official` : part));
+      queries = commaParts.slice(0, 6).map((part, idx) => ({
+        q: isInstrumental
+          ? toInstrumentalQuery(part, idx)
+          : part.split(/\s+/).length <= 2
+          ? `${part} official audio`
+          : part,
+        musicOnly: !isInstrumental && idx % 2 === 0,
+      }));
+    } else if (isInstrumental) {
+      queries = [
+        { q: toInstrumentalQuery(rawKeywords, 0), musicOnly: false },
+        { q: toInstrumentalQuery(rawKeywords, 1), musicOnly: false },
+      ];
+      if (targetCount >= 8) queries.push({ q: toInstrumentalQuery(rawKeywords, 2), musicOnly: false });
+      if (targetCount >= 14) queries.push({ q: toInstrumentalQuery(rawKeywords, 3), musicOnly: false });
     } else {
-      queries = [rawKeywords];
-      if (targetCount >= 6) queries.push(`${rawKeywords} official video`);
-      if (targetCount >= 12) queries.push(`${rawKeywords} audio canzone`);
-      if (targetCount >= 20) queries.push(`${rawKeywords} lyrics`);
+      queries = [
+        { q: `${rawKeywords} official video`, musicOnly: false },
+        { q: rawKeywords, musicOnly: true },
+      ];
+      if (targetCount >= 8) queries.push({ q: `${rawKeywords} official audio`, musicOnly: false });
+      if (targetCount >= 14) queries.push({ q: `${rawKeywords} canzone lyrics`, musicOnly: false });
+      if (targetCount >= 22) queries.push({ q: `${rawKeywords} hits`, musicOnly: true });
     }
   }
 
   if (queries.length === 0) return [];
 
-  options.onProgress?.(`Ricerca brani su YouTube (${queries.length} fonti)...`);
+  options.onProgress?.(
+    isInstrumental
+      ? `Ricerca basi strumentali su YouTube (${queries.length} fonti)...`
+      : `Ricerca brani su YouTube (${queries.length} fonti)...`
+  );
 
   const allCandidates: YouTubeSearchResult[] = [];
-  // Fetch queries in small parallel batches of 2 so public instances stay responsive
-  for (let i = 0; i < queries.length; i += 2) {
-    if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    const batch = queries.slice(i, i + 2);
-    const batchResults = await Promise.allSettled(
-      batch.map((q) =>
-        searchYouTubeVideos(q, {
-          signal: options.signal,
-          maxResults: 18,
-          musicOnly: false,
-        })
-      )
-    );
-    for (const res of batchResults) {
-      if (res.status === 'fulfilled') {
-        allCandidates.push(...res.value);
+  const fetchQueryList = async (list: Array<{ q: string; musicOnly: boolean }>) => {
+    for (let i = 0; i < list.length; i += 2) {
+      if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const batch = list.slice(i, i + 2);
+      const batchResults = await Promise.allSettled(
+        batch.map(({ q, musicOnly }) =>
+          searchYouTubeVideos(q, {
+            signal: options.signal,
+            maxResults: 20,
+            musicOnly,
+          })
+        )
+      );
+      for (const res of batchResults) {
+        if (res.status === 'fulfilled') {
+          allCandidates.push(...res.value);
+        }
       }
+      options.onProgress?.(`Analisi di ${allCandidates.length} brani candidati...`);
     }
-    options.onProgress?.(`Analisi di ${allCandidates.length} brani candidati...`);
-  }
+  };
 
-  if (allCandidates.length === 0) {
-    throw new Error('Nessun brano trovato per queste parole chiave. Prova con termini diversi.');
-  }
+  await fetchQueryList(queries);
 
-  // Filter & score candidates
   const keywordTokens = rawKeywords
     .toLowerCase()
     .split(/[^a-z0-9àèéìòù]+/i)
-    .filter((w) => w.length >= 3);
+    .filter((w) => w.length >= 3 && !['con', 'per', 'del', 'della', 'degli', 'delle', 'gli', 'che'].includes(w));
 
-  const allowMix = /\b(mix|remix|medley|mashup|live|cover|karaoke)\b/i.test(userKeywordLower);
-  const scored: Array<{ item: YouTubeSearchResult; score: number; songKey: string; artistKey: string }> = [];
-  const seenVideoIds = new Set<string>(excludeIds);
+  const allowMix = /\b(mix|remix|medley|mashup|live|cover)\b/i.test(userKeywordLower);
 
-  for (const item of allCandidates) {
-    if (seenVideoIds.has(item.videoId)) continue;
-    seenVideoIds.add(item.videoId);
+  const scoreAndSelect = () => {
+    const scored: Array<{ item: YouTubeSearchResult; score: number; songKey: string; artistKey: string }> = [];
+    const seenVideoIds = new Set<string>(excludeIds);
 
-    // Reject obvious compilations, 1-hour mixes, tiny shorts, tutorials
-    if (item.durationSec > 0 && (item.durationSec > 480 || item.durationSec < 45)) continue;
-    if (!allowMix && REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+    for (const item of allCandidates) {
+      if (seenVideoIds.has(item.videoId)) continue;
+      seenVideoIds.add(item.videoId);
 
-    let score = 50;
+      // Strict duration guard: skip shorts (<55s) and compilations/albums (>7:10)
+      if (item.durationSec > 0 && (item.durationSec > 430 || item.durationSec < 55)) continue;
+      if (!allowMix && ALWAYS_REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+      if (!isInstrumental && !allowMix && VOCAL_ONLY_REJECT_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
 
-    // Ideal song length (2:00 - 5:40)
-    if (item.durationSec >= 115 && item.durationSec <= 340) score += 35;
-    else if (item.durationSec >= 75 && item.durationSec <= 420) score += 15;
+      let score = 50;
+      const haystack = `${item.rawTitle} ${item.channel}`.toLowerCase();
 
-    // Clean "Artist - Title" structure
-    if (/\s[-–—]\s/.test(item.rawTitle)) score += 25;
+      // Instrumental mode ranking: strongly prefer real instrumental / karaoke / backing tracks
+      if (isInstrumental) {
+        const hasInstrumentalMarker = INSTRUMENTAL_POSITIVE_RX.test(item.rawTitle) || INSTRUMENTAL_POSITIVE_RX.test(item.channel);
+        if (hasInstrumentalMarker) {
+          score += 68;
+          if (/\b(instrumental|base musicale|karaoke|backing track|senza voce)\b/i.test(item.rawTitle)) {
+            score += 18;
+          }
+          if (/(sing king|karafun|karaoke|instrumental|backing|base)/i.test(item.channel)) {
+            score += 14;
+          }
+        } else {
+          // Strongly penalize regular vocal versions when instrumental mode is active
+          score -= 60;
+        }
+      } else {
+        // Official music channel or clean audio/lyrics upload
+        if (/(vevo|topic|official|records|music|sony|universal|warner)/i.test(item.channel)) score += 16;
+        if (/(official|audio|lyrics|testo)/i.test(item.rawTitle)) score += 12;
+      }
 
-    // Popularity / recognizability for Sarabanda
-    if (item.viewCount !== undefined) {
-      if (item.viewCount >= 10_000_000) score += 30;
-      else if (item.viewCount >= 2_000_000) score += 22;
-      else if (item.viewCount >= 500_000) score += 14;
-      else if (item.viewCount >= 100_000) score += 8;
+      // Ideal Sarabanda song length (1:55 - 5:40)
+      if (item.durationSec >= 115 && item.durationSec <= 340) score += 35;
+      else if (item.durationSec >= 75 && item.durationSec <= 400) score += 16;
+
+      // Clean "Artist - Title" structure (critical so solution title/artist is clear!)
+      if (/\s[-–—]\s/.test(item.rawTitle)) score += 26;
+
+      // Popularity / recognizability for Sarabanda
+      if (item.viewCount !== undefined) {
+        if (item.viewCount >= 15_000_000) score += 34;
+        else if (item.viewCount >= 3_000_000) score += 25;
+        else if (item.viewCount >= 500_000) score += 16;
+        else if (item.viewCount >= 80_000) score += 9;
+      }
+
+      // Keyword relevance
+      let matchedTokens = 0;
+      for (const token of keywordTokens) {
+        if (haystack.includes(token)) {
+          score += 9;
+          matchedTokens += 1;
+        }
+      }
+      if (keywordTokens.length > 0 && matchedTokens === 0 && !options.seedQueries?.length) {
+        score -= 18;
+      }
+
+      // Penalize unwanted variants unless explicitly requested
+      const lowerTitle = item.rawTitle.toLowerCase();
+      for (const bad of SOFT_PENALTY_KEYWORDS) {
+        if (bad === 'cover' && isInstrumental) continue; // piano/acoustic cover can be valid instrumental
+        if (lowerTitle.includes(bad) && !userKeywordLower.includes(bad)) {
+          score -= 36;
+        }
+      }
+
+      // Gentle jitter so repeated generations vary nicely among equally good hits
+      score += Math.random() * 7;
+
+      const songKey = normalizeSongFingerprint(item.title) || item.videoId;
+      const artistKey = normalizeSongFingerprint(item.artist) || normalizeSongFingerprint(item.channel);
+      scored.push({ item, score, songKey, artistKey });
     }
 
-    // Official music channel or clean audio/lyrics upload
-    if (/(vevo|topic|official|records|music|sony|universal|warner)/i.test(item.channel)) score += 14;
-    if (/(official|audio|lyrics|testo)/i.test(item.rawTitle)) score += 10;
+    scored.sort((a, b) => b.score - a.score);
 
-    // Keyword relevance
-    const haystack = `${item.rawTitle} ${item.channel}`.toLowerCase();
-    for (const token of keywordTokens) {
-      if (haystack.includes(token)) score += 8;
+    const selected: YouTubeSearchResult[] = [];
+    const usedSongKeys = new Set<string>();
+    const artistCounts = new Map<string, number>();
+
+    const isBroadQuery = Boolean(options.seedQueries?.length) || keywordTokens.length >= 2 || rawKeywords.includes(',');
+    const artistCap = isBroadQuery ? 2 : targetCount;
+
+    // Pass 1: maximize artist diversity + unique songs + quality threshold
+    for (const cand of scored) {
+      if (selected.length >= targetCount) break;
+      if (isInstrumental && cand.score < 45) continue;
+      if (usedSongKeys.has(cand.songKey)) continue;
+      const countForArtist = artistCounts.get(cand.artistKey) ?? 0;
+      if (cand.artistKey && countForArtist >= artistCap) continue;
+
+      usedSongKeys.add(cand.songKey);
+      if (cand.artistKey) artistCounts.set(cand.artistKey, countForArtist + 1);
+      selected.push(cand.item);
     }
 
-    // Penalize unwanted variants unless explicitly requested
-    const lowerTitle = item.rawTitle.toLowerCase();
-    for (const bad of SOFT_PENALTY_KEYWORDS) {
-      if (lowerTitle.includes(bad) && !userKeywordLower.includes(bad)) {
-        score -= 32;
+    // Pass 2: relax artist cap (still enforcing unique songs)
+    if (selected.length < targetCount) {
+      for (const cand of scored) {
+        if (selected.length >= targetCount) break;
+        if (usedSongKeys.has(cand.songKey)) continue;
+        usedSongKeys.add(cand.songKey);
+        selected.push(cand.item);
       }
     }
 
-    // Tiny jitter so repeated generations with same preset vary nicely among equally good hits
-    score += Math.random() * 8;
+    return selected;
+  };
 
-    const songKey = normalizeSongFingerprint(item.title) || item.videoId;
-    const artistKey = normalizeSongFingerprint(item.artist) || normalizeSongFingerprint(item.channel);
-    scored.push({ item, score, songKey, artistKey });
+  let selected = scoreAndSelect();
+
+  // Automatic extra fallback round if first batch didn't yield enough unique clean songs
+  if (selected.length < targetCount && rawKeywords) {
+    options.onProgress?.(`Trovati ${selected.length}/${targetCount} brani, cerco altre alternative...`);
+    const fallbackQueries: Array<{ q: string; musicOnly: boolean }> = isInstrumental
+      ? [
+          { q: `${rawKeywords} karaoke`, musicOnly: false },
+          { q: `${rawKeywords} piano instrumental`, musicOnly: false },
+        ]
+      : [
+          { q: `${rawKeywords} best songs`, musicOnly: true },
+          { q: `${rawKeywords} lyrics audio`, musicOnly: false },
+        ];
+    await fetchQueryList(fallbackQueries);
+    selected = scoreAndSelect();
   }
 
-  scored.sort((a, b) => b.score - a.score);
-
-  // Pick top N with duplicate-song prevention & artist-variety balancing
-  const selected: YouTubeSearchResult[] = [];
-  const usedSongKeys = new Set<string>();
-  const artistCounts = new Map<string, number>();
-
-  // First pass: prefer variety across artists (max 2 per artist)
-  const isBroadQuery = Boolean(options.seedQueries?.length) || keywordTokens.length >= 2 || rawKeywords.includes(',');
-  const artistCap = isBroadQuery ? 2 : targetCount;
-
-  for (const cand of scored) {
-    if (selected.length >= targetCount) break;
-    if (usedSongKeys.has(cand.songKey)) continue;
-    const countForArtist = artistCounts.get(cand.artistKey) ?? 0;
-    if (cand.artistKey && countForArtist >= artistCap) continue;
-
-    usedSongKeys.add(cand.songKey);
-    if (cand.artistKey) artistCounts.set(cand.artistKey, countForArtist + 1);
-    selected.push(cand.item);
-  }
-
-  // Second pass: if we still need more to reach N, relax artist cap (still keeping song uniqueness)
-  if (selected.length < targetCount) {
-    for (const cand of scored) {
-      if (selected.length >= targetCount) break;
-      if (usedSongKeys.has(cand.songKey)) continue;
-      usedSongKeys.add(cand.songKey);
-      selected.push(cand.item);
-    }
+  if (selected.length === 0) {
+    throw new Error(
+      isInstrumental
+        ? 'Nessuna base strumentale trovata per queste parole chiave. Prova con un genere o artista più noto.'
+        : 'Nessun brano trovato per queste parole chiave. Prova con termini diversi.'
+    );
   }
 
   // Shuffle final selected N tracks so gameplay order is exciting

@@ -26,12 +26,29 @@ export interface Track {
 
 export type ControlMode = 'host' | 'auto';
 export type RoundType = 'classic' | '7x30';
-export type GameModeId = 'classic' | 'speed' | 'hardcore' | 'blitz';
-export type ScoringModeId = 'standard' | 'penalty' | 'speed_bonus' | 'streak';
+export type GameModeId =
+  | 'classic'
+  | 'instrumental'
+  | 'speed'
+  | 'hardcore'
+  | 'blitz'
+  | 'flash'
+  | 'one_shot'
+  | 'chorus_rush';
+export type ScoringModeId =
+  | 'standard'
+  | 'penalty'
+  | 'speed_bonus'
+  | 'streak'
+  | 'comeback'
+  | 'first_try';
 
 export interface RoomRules {
   gameMode: GameModeId;
+  /** Primary scoring mode (kept for backward compatibility) */
   scoringMode: ScoringModeId;
+  /** Active combinable scoring systems / modifiers */
+  scoringModes: ScoringModeId[];
   basePoints: number;
   blitzSeconds: number;
 }

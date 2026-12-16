@@ -70,6 +70,8 @@ interface PlaylistEditorProps {
   onSelectTrack?: (index: number) => void;
   account?: UserProfile | null;
   onRequestLogin?: () => void;
+  defaultInstrumental?: boolean;
+  defaultAutoCueStrategy?: AutoStartStrategy;
 }
 
 export function PlaylistEditor({
@@ -79,6 +81,8 @@ export function PlaylistEditor({
   onSelectTrack,
   account,
   onRequestLogin,
+  defaultInstrumental = false,
+  defaultAutoCueStrategy = 'skip_intro',
 }: PlaylistEditorProps) {
   const [ytInput, setYtInput] = useState('');
   const [addingYt, setAddingYt] = useState(false);
@@ -95,6 +99,7 @@ export function PlaylistEditor({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchingYt, setSearchingYt] = useState(false);
   const [searchMusicOnly, setSearchMusicOnly] = useState(false);
+  const [searchInstrumental, setSearchInstrumental] = useState(defaultInstrumental);
   const [searchResults, setSearchResults] = useState<YouTubeSearchResult[]>([]);
   const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -115,6 +120,7 @@ export function PlaylistEditor({
   const [genCount, setGenCount] = useState(10);
   const [genMode, setGenMode] = useState<'append' | 'replace'>('append');
   const [genAutoSkipIntro, setGenAutoSkipIntro] = useState(true);
+  const [genInstrumental, setGenInstrumental] = useState(defaultInstrumental);
   const [generating, setGenerating] = useState(false);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [genProgress, setGenProgress] = useState<string | null>(null);
@@ -128,6 +134,11 @@ export function PlaylistEditor({
   const searchAbortRef = useRef<AbortController | null>(null);
   const liveDebounceRef = useRef<number | null>(null);
   const lastTelemetryQueryRef = useRef<string>('');
+
+  useEffect(() => {
+    setGenInstrumental(defaultInstrumental);
+    setSearchInstrumental(defaultInstrumental);
+  }, [defaultInstrumental]);
 
   useEffect(() => {
     return () => {
@@ -172,7 +183,7 @@ export function PlaylistEditor({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, searchMusicOnly]);
+  }, [searchQuery, searchMusicOnly, searchInstrumental]);
 
   const flash = (msg: string) => {
     setFeedback(msg);
@@ -215,6 +226,7 @@ export function PlaylistEditor({
         signal: controller.signal,
         maxResults: 12,
         musicOnly: musicOnlyOverride ?? searchMusicOnly,
+        instrumental: searchInstrumental,
       });
       if (controller.signal.aborted) return;
       setSearchResults(results);
@@ -333,10 +345,12 @@ export function PlaylistEditor({
           ? new Set<string>()
           : new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
 
+      const useInstrumental = Boolean(genInstrumental || params.preset?.instrumentalOnly);
       const picked = await generateSmartYouTubeTracks({
         keywords: params.preset ? params.preset.defaultKeywords : kw,
         seedQueries: params.preset?.queries,
         count: safeCount,
+        instrumental: useInstrumental,
         excludeVideoIds: existingIds,
         onProgress: (msg) => setGenProgress(msg),
         signal: controller.signal,
@@ -365,7 +379,7 @@ export function PlaylistEditor({
             embedStatus: 'untested',
           };
           if (genAutoSkipIntro) {
-            baseTrack.startTime = await computeAutoStartTime(baseTrack, 'skip_intro');
+            baseTrack.startTime = await computeAutoStartTime(baseTrack, defaultAutoCueStrategy);
           }
           return baseTrack;
         })
@@ -379,7 +393,7 @@ export function PlaylistEditor({
 
       const label = params.preset ? params.preset.name : `"${kw}"`;
       flash(
-        `Selezionati ${generatedTracks.length} brani per ${label}${
+        `Selezionati ${generatedTracks.length} brani${useInstrumental ? ' strumentali' : ''} per ${label}${
           genAutoSkipIntro ? ' (con Auto-Inizio)' : ''
         }!`
       );
@@ -733,6 +747,19 @@ export function PlaylistEditor({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setGenInstrumental((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold cursor-pointer transition ${
+                genInstrumental
+                  ? 'border-pink-400/70 bg-pink-500/25 text-pink-100 shadow-sm shadow-pink-500/20'
+                  : 'border-white/10 bg-white/5 text-white/60 hover:text-white'
+              }`}
+              title="Cerca solo basi strumentali / karaoke senza voce"
+            >
+              🎹 Solo Strumentali {genInstrumental ? 'ON' : 'OFF'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setGenAutoSkipIntro((v) => !v)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition ${
                 genAutoSkipIntro
@@ -783,7 +810,11 @@ export function PlaylistEditor({
               type="text"
               value={genKeywords}
               onChange={(e) => setGenKeywords(e.target.value)}
-              placeholder="Parole chiave (es. rock anni 90, vasco e 883, pop estivo, disney...)"
+              placeholder={
+                genInstrumental
+                  ? 'Parole chiave per basi strumentali (es. queen, vasco rossi, pop anni 80, sanremo...)'
+                  : 'Parole chiave (es. rock anni 90, vasco e 883, pop estivo, disney...)'
+              }
               className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-3 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-amber-400"
             />
           </div>
@@ -829,7 +860,7 @@ export function PlaylistEditor({
         </form>
 
         {/* Category Presets Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
           {CATEGORY_PRESETS.map((preset) => {
             const isBusy = generating && activePresetId === preset.id;
             return (
@@ -896,7 +927,19 @@ export function PlaylistEditor({
               Live mentre scrivi
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSearchInstrumental((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition ${
+                searchInstrumental
+                  ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
+                  : 'border-white/10 bg-white/5 text-white/60 hover:text-white'
+              }`}
+              title="Aggiunge automaticamente filtro strumentale/karaoke alla ricerca"
+            >
+              🎹 Strumentali
+            </button>
             <button
               type="button"
               onClick={() => setSearchMusicOnly((v) => !v)}

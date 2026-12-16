@@ -14,7 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PublicGameState } from '../types/game';
-import { getGameModeMeta, getScoringModeMeta } from '../utils/gameModes';
+import { formatScoringComboLabel, getGameModeMeta } from '../utils/gameModes';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PlayerViewAudio } from './PlayerViewAudio';
 import { Scoreboard } from './Scoreboard';
@@ -54,7 +54,9 @@ export function PlayerStageMirror({
     ? Math.max(0, (gameState.blitzDeadlineMs - nowMs) / 1000)
     : null;
   const gameModeMeta = getGameModeMeta(gameState.rules?.gameMode ?? 'classic');
-  const scoringMeta = getScoringModeMeta(gameState.rules?.scoringMode ?? 'standard');
+  const scoringComboText = formatScoringComboLabel(
+    gameState.rules ?? { scoringMode: 'standard', scoringModes: ['standard'] }
+  );
 
   return (
     <div className="w-full max-w-[2200px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-6 items-start">
@@ -73,7 +75,7 @@ export function PlayerStageMirror({
                   : `Brano ${gameState.totalTracks > 0 ? gameState.trackIndex + 1 : 0} / ${gameState.totalTracks}`}
               </span>
               <span className="rounded-full bg-white/8 border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/75">
-                {gameModeMeta.emoji} {gameModeMeta.label} • {scoringMeta.emoji} {scoringMeta.label}
+                {gameModeMeta.emoji} {gameModeMeta.label} • {scoringComboText}
               </span>
             </div>
 
@@ -288,7 +290,7 @@ export function PlayerStageMirror({
                         {gameModeMeta.emoji} <strong>{gameModeMeta.label}</strong> — {gameModeMeta.shortDesc}
                       </p>
                       <p className="text-xs text-white/60">
-                        {scoringMeta.emoji} <strong>{scoringMeta.label}</strong> ({gameState.rules?.basePoints ?? 100} pt base)
+                        <strong>{scoringComboText}</strong> ({gameState.rules?.basePoints ?? 100} pt base)
                       </p>
                     </div>
                   ) : (
