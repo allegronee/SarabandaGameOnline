@@ -3,6 +3,7 @@ import type { DirectorSecretState, Player, PublicGameState } from '../types/game
 import { roomCodeToPeerId } from '../utils/room';
 import {
   MqttWsRelay,
+  relayTopicAdminRoom,
   relayTopicDirectorsBroadcast,
   relayTopicPlayersBroadcast,
   relayTopicToClient,
@@ -22,6 +23,7 @@ export interface HostPeerCallbacks {
   onQuiz7x30Pass: (playerId: string) => void;
   onDirectorAction: (action: DirectorAction) => void;
   onDirectorCountChange: (count: number) => void;
+  onAdminForceClose?: (reason: string) => void;
   getPublicState: () => PublicGameState;
   getDirectorSecret: () => DirectorSecretState;
 }
@@ -147,8 +149,19 @@ export class HostPeerManager {
           this.callbacks.onStatusChange('disconnected', 'Riconnessione al server di rete...');
         }
       },
-      onMessage: (_topic, payload) => {
+      onMessage: (topic, payload) => {
         if (this.destroyed) return;
+        if (topic === relayTopicAdminRoom(this.roomCode)) {
+          try {
+            const cmd = JSON.parse(payload) as { type?: string; reason?: string };
+            if (cmd?.type === 'admin_close_room') {
+              this.callbacks.onAdminForceClose?.(cmd.reason || "La stanza è stata chiusa dall'amministratore.");
+            }
+          } catch {
+            // ignore
+          }
+          return;
+        }
         let env: RelayEnvelope;
         try {
           env = JSON.parse(payload) as RelayEnvelope;
@@ -162,6 +175,7 @@ export class HostPeerManager {
       },
     });
     relay.subscribe(relayTopicToHost(this.roomCode));
+    relay.subscribe(relayTopicAdminRoom(this.roomCode));
     this.relay = relay;
     relay.start();
   }

@@ -3,9 +3,10 @@ import type { ControlMode, GamePhase } from '../types/game';
 const TELEMETRY_KEY = 'sarabanda_admin_telemetry_v1';
 const ADMIN_HASH_KEY = 'sarabanda_admin_pass_hash_v1';
 const ADMIN_AUTH_SESSION_KEY = 'sarabanda_admin_unlocked_v1';
+const ADMIN_CLOSE_CMD_KEY = 'sarabanda_admin_close_cmd_v1';
 const STALE_ROOM_MS = 45 * 1000;
 const MAX_ROOMS_LOG = 150;
-const MAX_EVENTS_LOG = 80;
+const MAX_EVENTS_LOG = 400;
 
 /**
  * Default admin password hash (SHA-256 of "sarabanda-admin::sarabanda2026").
@@ -24,7 +25,7 @@ export interface TelemetryRoomRecord {
   createdAt: number;
   lastHeartbeatAt: number;
   closedAt?: number;
-  closedReason?: 'manual' | 'inactivity' | 'stale';
+  closedReason?: 'manual' | 'inactivity' | 'stale' | 'admin';
   connectedPlayers: number;
   totalPlayersJoined: number;
   tracksCount: number;
@@ -51,7 +52,9 @@ export interface TelemetryEvent {
     | '7x30_lost'
     | 'room_closed_manual'
     | 'room_closed_inactivity'
+    | 'room_closed_admin'
     | 'youtube_search';
+  sessionId?: string;
   roomCode?: string;
   detail: string;
 }
@@ -112,12 +115,22 @@ const DEFAULT_STORE: TelemetryStore = {
 };
 
 const listeners = new Set<() => void>();
+const adminCloseListeners = new Set<(cmd: { sessionId?: string; roomCode: string; reason: string }) => void>();
 let broadcastChannel: BroadcastChannel | null = null;
 
 try {
   if (typeof BroadcastChannel !== 'undefined') {
     broadcastChannel = new BroadcastChannel('sarabanda_telemetry_v1');
-    broadcastChannel.onmessage = () => {
+    broadcastChannel.onmessage = (event) => {
+      const data = event.data as { type?: string; sessionId?: string; roomCode?: string; reason?: string } | null;
+      if (data?.type === 'admin_close_room' && data.roomCode) {
+        const cmd = {
+          sessionId: data.sessionId,
+          roomCode: data.roomCode,
+          reason: data.reason || "La stanza è stata chiusa dall'amministratore.",
+        };
+        adminCloseListeners.forEach((fn) => fn(cmd));
+      }
       listeners.forEach((fn) => fn());
     };
   }
@@ -276,6 +289,7 @@ export function telemetryRegisterRoom(params: {
 
     pushEvent(store, {
       type: 'room_created',
+      sessionId: params.sessionId,
       roomCode: params.roomCode,
       detail: `Stanza ${params.roomCode} aperta (${params.tracksCount} brani${params.hostUsername ? ` • @${params.hostUsername}` : ''})`,
     });
@@ -312,6 +326,7 @@ export function telemetryHeartbeatRoom(params: {
   if (prevStatus === 'waiting' && nextStatus === 'playing') {
     pushEvent(store, {
       type: 'game_started',
+      sessionId: params.sessionId,
       roomCode: params.roomCode,
       detail: `Partita avviata in stanza ${params.roomCode} (${params.connectedPlayers} giocatori)`,
     });
@@ -319,7 +334,7 @@ export function telemetryHeartbeatRoom(params: {
   writeStore(store);
 }
 
-export function telemetryCloseRoom(sessionId: string, reason: 'manual' | 'inactivity'): void {
+export function telemetryCloseRoom(sessionId: string, reason: 'manual' | 'inactivity' | 'admin'): void {
   const store = readStore();
   const room = store.rooms.find((r) => r.id === sessionId);
   if (!room || room.status === 'closed') return;
@@ -331,13 +346,138 @@ export function telemetryCloseRoom(sessionId: string, reason: 'manual' | 'inacti
     store.totals.roomsClosedInactivity += 1;
   }
   pushEvent(store, {
-    type: reason === 'inactivity' ? 'room_closed_inactivity' : 'room_closed_manual',
+    type:
+      reason === 'inactivity'
+        ? 'room_closed_inactivity'
+        : reason === 'admin'
+        ? 'room_closed_admin'
+        : 'room_closed_manual',
+    sessionId,
     roomCode: room.roomCode,
     detail:
       reason === 'inactivity'
         ? `Stanza ${room.roomCode} chiusa automaticamente per inattività`
+        : reason === 'admin'
+        ? `Stanza ${room.roomCode} chiusa forzatamente dall'Admin`
         : `Stanza ${room.roomCode} chiusa dall'Host`,
   });
+  writeStore(store);
+}
+
+/** Force-closes an active room from the Admin Console (updates telemetry + broadcasts cross-tab close command) */
+export function telemetryAdminCloseRoom(sessionId: string, roomCode: string): void {
+  const cleanCode = roomCode.trim().toUpperCase();
+  const reason = "La stanza è stata chiusa dall'amministratore.";
+  const store = readStore();
+  const room = store.rooms.find((r) => r.id === sessionId) ?? store.rooms.find((r) => r.roomCode === cleanCode && r.status !== 'closed');
+  if (room && room.status !== 'closed') {
+    room.status = 'closed';
+    room.connectedPlayers = 0;
+    room.closedAt = Date.now();
+    room.closedReason = 'admin';
+  }
+  pushEvent(store, {
+    type: 'room_closed_admin',
+    sessionId: room?.id ?? sessionId,
+    roomCode: cleanCode,
+    detail: `Stanza ${cleanCode} chiusa forzatamente dall'Admin`,
+  });
+  writeStore(store);
+
+  const cmd = {
+    type: 'admin_close_room',
+    sessionId: room?.id ?? sessionId,
+    roomCode: cleanCode,
+    reason,
+    at: Date.now(),
+  };
+  try {
+    broadcastChannel?.postMessage(cmd);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.setItem(ADMIN_CLOSE_CMD_KEY, JSON.stringify(cmd));
+  } catch {
+    // ignore
+  }
+  adminCloseListeners.forEach((fn) => fn(cmd));
+}
+
+/** Subscribes an active Host room to cross-tab Admin force-close commands */
+export function subscribeAdminCloseCommand(
+  sessionId: string,
+  roomCode: string,
+  onForceClose: (reason: string) => void
+): () => void {
+  const cleanCode = roomCode.trim().toUpperCase();
+  const handleCmd = (cmd: { sessionId?: string; roomCode: string; reason: string }) => {
+    if (cmd.sessionId === sessionId || cmd.roomCode.trim().toUpperCase() === cleanCode) {
+      onForceClose(cmd.reason || "La stanza è stata chiusa dall'amministratore.");
+    }
+  };
+  adminCloseListeners.add(handleCmd);
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== ADMIN_CLOSE_CMD_KEY || !e.newValue) return;
+    try {
+      const parsed = JSON.parse(e.newValue) as { sessionId?: string; roomCode?: string; reason?: string };
+      if (parsed?.roomCode) {
+        handleCmd({
+          sessionId: parsed.sessionId,
+          roomCode: parsed.roomCode,
+          reason: parsed.reason || "La stanza è stata chiusa dall'amministratore.",
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    adminCloseListeners.delete(handleCmd);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+/** Filters events belonging to a specific room record (supports both sessionId and legacy roomCode-only logs) */
+export function getEventsForRoom(store: TelemetryStore, room: TelemetryRoomRecord): TelemetryEvent[] {
+  const cleanCode = room.roomCode.trim().toUpperCase();
+  return store.events.filter((ev) => {
+    if (ev.sessionId) return ev.sessionId === room.id;
+    return ev.roomCode?.trim().toUpperCase() === cleanCode;
+  });
+}
+
+/** Deletes all event logs without resetting aggregate totals or room list */
+export function telemetryClearAllEvents(): void {
+  const store = readStore();
+  store.events = [];
+  writeStore(store);
+}
+
+/** Deletes all event logs belonging to a specific room */
+export function telemetryClearRoomEvents(sessionId: string, roomCode: string): void {
+  const cleanCode = roomCode.trim().toUpperCase();
+  const store = readStore();
+  store.events = store.events.filter((ev) => {
+    if (ev.sessionId) return ev.sessionId !== sessionId;
+    return ev.roomCode?.trim().toUpperCase() !== cleanCode;
+  });
+  writeStore(store);
+}
+
+/** Deletes a single event log entry */
+export function telemetryDeleteEvent(eventId: string): void {
+  const store = readStore();
+  store.events = store.events.filter((ev) => ev.id !== eventId);
+  writeStore(store);
+}
+
+/** Removes a closed room record from the room registry */
+export function telemetryDeleteClosedRoom(sessionId: string): void {
+  const store = readStore();
+  store.rooms = store.rooms.filter((r) => !(r.id === sessionId && r.status === 'closed'));
   writeStore(store);
 }
 
@@ -351,6 +491,7 @@ export function telemetryRecordPlayerJoin(sessionId: string, roomCode: string, p
   }
   pushEvent(store, {
     type: 'player_joined',
+    sessionId,
     roomCode,
     detail: `${playerName} è entrato in stanza ${roomCode}`,
   });
@@ -376,6 +517,7 @@ export function telemetryRecordBuzz(sessionId: string, roomCode: string, playerN
 
   pushEvent(store, {
     type: 'buzz',
+    sessionId,
     roomCode,
     detail: `${playerName} si è prenotato in ${reactionMs.toLocaleString('it-IT')} ms`,
   });
@@ -405,6 +547,7 @@ export function telemetryRecordOutcome(
 
   pushEvent(store, {
     type: correct ? 'correct' : 'wrong',
+    sessionId,
     roomCode,
     detail: correct
       ? `${playerName || 'Concorrente'} ha indovinato il brano`
@@ -427,6 +570,7 @@ export function telemetryRecord7x30(
     if (room) room.played7x30 += 1;
     pushEvent(store, {
       type: '7x30_started',
+      sessionId,
       roomCode,
       detail: `Finale 7x30 avviata per ${finalistName}`,
     });
@@ -435,12 +579,14 @@ export function telemetryRecord7x30(
     if (room) room.won7x30 += 1;
     pushEvent(store, {
       type: '7x30_won',
+      sessionId,
       roomCode,
       detail: `${finalistName} ha VINTO il 7x30 (7/7)!`,
     });
   } else {
     pushEvent(store, {
       type: '7x30_lost',
+      sessionId,
       roomCode,
       detail: `7x30 terminato per ${finalistName} (${guessedCount ?? 0}/7)`,
     });

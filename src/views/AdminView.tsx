@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Crown,
   Download,
+  FileText,
   Flame,
   Home,
   KeyRound,
   Lock,
+  Power,
   Radio,
   RefreshCw,
   Search,
@@ -18,19 +22,29 @@ import {
   Trash2,
   Tv,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { listAccountSummaries, subscribeAccountChanges } from '../utils/accounts';
+import { publishAdminCloseRoomRemote } from '../net/mqttRelay';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import {
+  getEventsForRoom,
   getTelemetrySnapshot,
   isAdminSessionUnlocked,
   lockAdminSession,
   resetTelemetryStore,
   subscribeTelemetry,
+  telemetryAdminCloseRoom,
+  telemetryClearAllEvents,
+  telemetryClearRoomEvents,
+  telemetryDeleteClosedRoom,
+  telemetryDeleteEvent,
   updateAdminPassword,
   verifyAdminPassword,
   type RoomLifecycleStatus,
+  type TelemetryEvent,
+  type TelemetryRoomRecord,
   type TelemetryStore,
 } from '../utils/telemetry';
 
@@ -55,6 +69,35 @@ function formatDurationMinutes(start: number, end: number): string {
   return rem > 0 ? `${min}m ${rem}s` : `${min}m`;
 }
 
+function getEventBadge(type: TelemetryEvent['type']): { label: string; cls: string } {
+  switch (type) {
+    case 'room_created':
+      return { label: 'Apertura', cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35' };
+    case 'game_started':
+      return { label: 'Inizio', cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35' };
+    case 'player_joined':
+      return { label: 'Ingresso', cls: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/35' };
+    case 'buzz':
+      return { label: 'Buzz', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/35' };
+    case 'correct':
+      return { label: 'Esatto', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35' };
+    case 'wrong':
+      return { label: 'Errore', cls: 'bg-rose-500/20 text-rose-200 border-rose-400/35' };
+    case '7x30_started':
+    case '7x30_won':
+    case '7x30_lost':
+      return { label: '7x30', cls: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/35' };
+    case 'room_closed_admin':
+      return { label: 'Chiusa Admin', cls: 'bg-rose-600/25 text-rose-200 border-rose-400/45' };
+    case 'room_closed_inactivity':
+      return { label: 'Timeout', cls: 'bg-amber-600/20 text-amber-200 border-amber-400/35' };
+    case 'room_closed_manual':
+      return { label: 'Chiusa', cls: 'bg-white/10 text-white/70 border-white/15' };
+    case 'youtube_search':
+      return { label: 'YouTube', cls: 'bg-red-500/20 text-red-200 border-red-400/35' };
+  }
+}
+
 export function AdminView({ onExitHome }: AdminViewProps) {
   const [unlocked, setUnlocked] = useState<boolean>(() => isAdminSessionUnlocked());
   const [passwordInput, setPasswordInput] = useState('');
@@ -65,6 +108,8 @@ export function AdminView({ onExitHome }: AdminViewProps) {
   const [accounts, setAccounts] = useState(() => listAccountSummaries());
   const [tab, setTab] = useState<'rooms' | 'analytics' | 'users' | 'events'>('rooms');
   const [roomFilter, setRoomFilter] = useState<'all' | RoomLifecycleStatus>('all');
+  const [expandedRoomLogsId, setExpandedRoomLogsId] = useState<string | null>(null);
+  const [eventRoomFilter, setEventRoomFilter] = useState<string>('all'); // 'all' | 'global' | roomCode
   const [showPassChange, setShowPassChange] = useState(false);
   const [newPass, setNewPass] = useState('');
   const [adminNotice, setAdminNotice] = useState<string | null>(null);
@@ -89,6 +134,47 @@ export function AdminView({ onExitHome }: AdminViewProps) {
   const flashNotice = (msg: string) => {
     setAdminNotice(msg);
     window.setTimeout(() => setAdminNotice((c) => (c === msg ? null : c)), 4000);
+  };
+
+  const handleCloseActiveRoom = (room: TelemetryRoomRecord) => {
+    if (!window.confirm(`Chiudere forzatamente la stanza ${room.roomCode} e disconnettere tutti i giocatori?`)) {
+      return;
+    }
+    const reason = "La stanza è stata chiusa dall'amministratore.";
+    telemetryAdminCloseRoom(room.id, room.roomCode);
+    publishAdminCloseRoomRemote(room.roomCode, reason);
+    setStore(getTelemetrySnapshot());
+    flashNotice(`Stanza ${room.roomCode} chiusa dall'Admin.`);
+  };
+
+  const handleCloseAllActiveRooms = () => {
+    const active = store.rooms.filter((r) => r.status !== 'closed');
+    if (active.length === 0) return;
+    if (!window.confirm(`Chiudere tutte le ${active.length} stanze attive e disconnettere tutti i giocatori?`)) {
+      return;
+    }
+    const reason = "La stanza è stata chiusa dall'amministratore.";
+    for (const r of active) {
+      telemetryAdminCloseRoom(r.id, r.roomCode);
+      publishAdminCloseRoomRemote(r.roomCode, reason);
+    }
+    setStore(getTelemetrySnapshot());
+    flashNotice(`${active.length} ${active.length === 1 ? 'stanza chiusa' : 'stanze chiuse'} dall'Admin.`);
+  };
+
+  const handleClearAllLogs = () => {
+    if (store.events.length === 0) return;
+    if (!window.confirm(`Cancellare tutti i ${store.events.length} log eventi registrati?`)) return;
+    telemetryClearAllEvents();
+    setStore(getTelemetrySnapshot());
+    flashNotice('Tutti i log eventi sono stati cancellati.');
+  };
+
+  const handleClearRoomLogs = (room: TelemetryRoomRecord) => {
+    if (!window.confirm(`Cancellare tutti i log della stanza ${room.roomCode}?`)) return;
+    telemetryClearRoomEvents(room.id, room.roomCode);
+    setStore(getTelemetrySnapshot());
+    flashNotice(`Log della stanza ${room.roomCode} cancellati.`);
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
@@ -252,6 +338,20 @@ export function AdminView({ onExitHome }: AdminViewProps) {
 
   const filteredRooms =
     roomFilter === 'all' ? store.rooms : store.rooms.filter((r) => r.status === roomFilter);
+  const activeRoomsCount = computed.waitingRooms.length + computed.playingRooms.length;
+  const distinctEventRoomCodes = useMemo(() => {
+    const codes = new Set<string>();
+    store.rooms.forEach((r) => codes.add(r.roomCode));
+    store.events.forEach((ev) => {
+      if (ev.roomCode) codes.add(ev.roomCode);
+    });
+    return Array.from(codes);
+  }, [store.rooms, store.events]);
+  const filteredEvents = useMemo(() => {
+    if (eventRoomFilter === 'all') return store.events;
+    if (eventRoomFilter === 'global') return store.events.filter((ev) => !ev.roomCode);
+    return store.events.filter((ev) => ev.roomCode === eventRoomFilter);
+  }, [store.events, eventRoomFilter]);
   const maxDailyVal = Math.max(1, ...computed.last7Days.map((d) => Math.max(d.rooms, d.rounds, d.buzzes)));
 
   return (
@@ -492,7 +592,19 @@ export function AdminView({ onExitHome }: AdminViewProps) {
         {tab === 'rooms' && (
           <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-white">Registro Stanze</h2>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="font-display text-lg font-bold text-white">Registro Stanze</h2>
+                {activeRoomsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleCloseAllActiveRooms}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 border border-rose-400/50 px-2.5 py-1 text-xs font-extrabold text-rose-200 cursor-pointer transition"
+                    title="Chiude forzatamente tutte le stanze attualmente aperte"
+                  >
+                    <Power className="w-3.5 h-3.5" /> Chiudi tutte le attive ({activeRoomsCount})
+                  </button>
+                )}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
@@ -521,62 +633,172 @@ export function AdminView({ onExitHome }: AdminViewProps) {
                 Nessuna stanza in questa categoria. Apri lo Studio TV per vedere le stanze apparire qui in tempo reale!
               </div>
             ) : (
-              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                {filteredRooms.map((r) => (
-                  <div
-                    key={r.id}
-                    className="rounded-2xl border border-white/10 bg-black/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="font-display text-base font-extrabold tracking-widest text-cyan-200 rounded-lg bg-cyan-500/15 border border-cyan-400/35 px-2.5 py-1">
-                        {r.roomCode}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                              r.status === 'playing'
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                                : r.status === 'waiting'
-                                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
-                                : 'bg-white/10 text-white/60'
+              <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+                {filteredRooms.map((r) => {
+                  const roomLogs = getEventsForRoom(store, r);
+                  const isExpanded = expandedRoomLogsId === r.id;
+                  const isActive = r.status !== 'closed';
+
+                  return (
+                    <div
+                      key={r.id}
+                      className="rounded-2xl border border-white/10 bg-black/30 overflow-hidden"
+                    >
+                      <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-display text-base font-extrabold tracking-widest text-cyan-200 rounded-lg bg-cyan-500/15 border border-cyan-400/35 px-2.5 py-1 shrink-0">
+                            {r.roomCode}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                                  r.status === 'playing'
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                                    : r.status === 'waiting'
+                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                    : r.closedReason === 'admin'
+                                    ? 'bg-rose-500/20 text-rose-200 border border-rose-400/35'
+                                    : 'bg-white/10 text-white/60'
+                                }`}
+                              >
+                                {r.status === 'playing'
+                                  ? 'In partita'
+                                  : r.status === 'waiting'
+                                  ? 'In attesa'
+                                  : r.closedReason === 'inactivity'
+                                  ? 'Chiusa (inattività)'
+                                  : r.closedReason === 'admin'
+                                  ? 'Chiusa (Admin)'
+                                  : 'Chiusa'}
+                              </span>
+                              <span className="text-[11px] text-white/60">
+                                {r.controlMode === 'auto' ? 'Auto Quiz' : 'Conduttore'}
+                              </span>
+                              {r.hostUsername && (
+                                <span className="text-[11px] text-fuchsia-300 font-semibold">@{r.hostUsername}</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-white/50 mt-0.5">
+                              Creata: {formatDateTime(r.createdAt)} • Durata:{' '}
+                              {formatDurationMinutes(r.createdAt, r.closedAt ?? r.lastHeartbeatAt)} • {r.tracksCount} brani
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                          <div className="text-right mr-1">
+                            <div className="font-bold text-white">
+                              {r.status === 'closed' ? r.totalPlayersJoined : `${r.connectedPlayers} / ${r.totalPlayersJoined}`}{' '}
+                              giocatori
+                            </div>
+                            <div className="text-[11px] text-white/55">
+                              {r.roundsPlayed} round ({r.correctAnswers} ✓ / {r.wrongAnswers} ✗)
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedRoomLogsId(isExpanded ? null : r.id)}
+                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition ${
+                              isExpanded
+                                ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                                : 'border-white/15 bg-white/8 text-white/80 hover:bg-white/15'
                             }`}
+                            title="Mostra i log di questa stanza"
                           >
-                            {r.status === 'playing'
-                              ? 'In partita'
-                              : r.status === 'waiting'
-                              ? 'In attesa'
-                              : r.closedReason === 'inactivity'
-                              ? 'Chiusa (inattività)'
-                              : 'Chiusa'}
-                          </span>
-                          <span className="text-[11px] text-white/60">
-                            {r.controlMode === 'auto' ? 'Auto Quiz' : 'Conduttore'}
-                          </span>
-                          {r.hostUsername && (
-                            <span className="text-[11px] text-fuchsia-300 font-semibold">@{r.hostUsername}</span>
+                            <FileText className="w-3.5 h-3.5" />
+                            Log ({roomLogs.length})
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+
+                          {isActive ? (
+                            <button
+                              type="button"
+                              onClick={() => handleCloseActiveRoom(r)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 text-xs font-extrabold shadow cursor-pointer transition"
+                              title="Chiudi subito questa stanza attiva"
+                            >
+                              <Power className="w-3.5 h-3.5" /> Chiudi stanza
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                telemetryDeleteClosedRoom(r.id);
+                                if (expandedRoomLogsId === r.id) setExpandedRoomLogsId(null);
+                                setStore(getTelemetrySnapshot());
+                              }}
+                              className="p-1.5 rounded-xl bg-white/6 hover:bg-rose-500/25 text-white/45 hover:text-rose-200 cursor-pointer transition"
+                              title="Rimuovi stanza chiusa dallo storico"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           )}
                         </div>
-                        <div className="text-[11px] text-white/50 mt-0.5">
-                          Creata: {formatDateTime(r.createdAt)} • Durata:{' '}
-                          {formatDurationMinutes(r.createdAt, r.closedAt ?? r.lastHeartbeatAt)} • {r.tracksCount} brani
-                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-4 text-xs">
-                      <div className="text-right">
-                        <div className="font-bold text-white">
-                          {r.status === 'closed' ? r.totalPlayersJoined : `${r.connectedPlayers} / ${r.totalPlayersJoined}`}{' '}
-                          giocatori
+                      {/* Expandable Per-Room Event Logs Panel */}
+                      {isExpanded && (
+                        <div className="border-t border-white/10 bg-[#070518]/80 px-4 py-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                              <Activity className="w-3.5 h-3.5" /> Log Stanza {r.roomCode} ({roomLogs.length})
+                            </span>
+                            {roomLogs.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearRoomLogs(r)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/35 px-2.5 py-1 text-[11px] font-bold text-rose-200 cursor-pointer transition"
+                              >
+                                <Trash2 className="w-3 h-3" /> Cancella log stanza
+                              </button>
+                            )}
+                          </div>
+
+                          {roomLogs.length === 0 ? (
+                            <div className="text-xs text-white/45 py-2 text-center">
+                              Nessun evento registrato per questa stanza.
+                            </div>
+                          ) : (
+                            <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                              {roomLogs.map((ev) => {
+                                const badge = getEventBadge(ev.type);
+                                return (
+                                  <div
+                                    key={ev.id}
+                                    className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${badge.cls}`}>
+                                        {badge.label}
+                                      </span>
+                                      <span className="text-white/85 break-words">{ev.detail}</span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-[10px] font-mono text-white/45">{formatDateTime(ev.at)}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          telemetryDeleteEvent(ev.id);
+                                          setStore(getTelemetrySnapshot());
+                                        }}
+                                        className="p-0.5 rounded hover:bg-rose-500/25 text-white/35 hover:text-rose-200 cursor-pointer"
+                                        title="Elimina questo log"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
-                        <div className="text-[11px] text-white/55">
-                          {r.roundsPlayed} round ({r.correctAnswers} ✓ / {r.wrongAnswers} ✗)
-                        </div>
-                      </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -709,30 +931,104 @@ export function AdminView({ onExitHome }: AdminViewProps) {
 
         {/* === TAB 4: LIVE EVENT LOG === */}
         {tab === 'events' && (
-          <div className="stage-card rounded-3xl p-5 space-y-3">
-            <h2 className="font-display text-lg font-bold text-white">Log Eventi in Tempo Reale</h2>
-            {store.events.length === 0 ? (
+          <div className="stage-card rounded-3xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="font-display text-lg font-bold text-white">
+                  Log Eventi in Tempo Reale ({filteredEvents.length})
+                </h2>
+
+                {/* Filter logs by individual room */}
+                <select
+                  value={eventRoomFilter}
+                  onChange={(e) => setEventRoomFilter(e.target.value)}
+                  className="rounded-xl bg-black/50 border border-white/15 px-3 py-1.5 text-xs font-bold text-cyan-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                  aria-label="Filtra log per stanza"
+                >
+                  <option value="all">Tutte le stanze ({store.events.length})</option>
+                  <option value="global">Solo eventi globali</option>
+                  {distinctEventRoomCodes.map((code) => (
+                    <option key={code} value={code}>
+                      Stanza {code} ({store.events.filter((e) => e.roomCode === code).length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {eventRoomFilter !== 'all' && eventRoomFilter !== 'global' && filteredEvents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const roomObj = store.rooms.find((r) => r.roomCode === eventRoomFilter);
+                      if (!window.confirm(`Cancellare tutti i log della stanza ${eventRoomFilter}?`)) return;
+                      telemetryClearRoomEvents(roomObj?.id ?? '', eventRoomFilter);
+                      setStore(getTelemetrySnapshot());
+                      flashNotice(`Log della stanza ${eventRoomFilter} cancellati.`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Cancella log {eventRoomFilter}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={store.events.length === 0}
+                  onClick={handleClearAllLogs}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600/25 hover:bg-rose-600/45 disabled:opacity-40 border border-rose-400/45 px-3 py-1.5 text-xs font-extrabold text-rose-200 cursor-pointer transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Cancella tutti i log
+                </button>
+              </div>
+            </div>
+
+            {filteredEvents.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-xs text-white/55">
-                Nessun evento registrato ancora.
+                Nessun evento registrato per il filtro selezionato.
               </div>
             ) : (
-              <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
-                {store.events.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="rounded-xl border border-white/8 bg-black/30 px-3.5 py-2 flex items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {ev.roomCode && (
-                        <span className="font-display text-[11px] font-bold text-cyan-300 bg-cyan-500/15 px-1.5 py-0.5 rounded shrink-0">
-                          {ev.roomCode}
+              <div className="space-y-1.5 max-h-[520px] overflow-y-auto pr-1">
+                {filteredEvents.map((ev) => {
+                  const badge = getEventBadge(ev.type);
+                  return (
+                    <div
+                      key={ev.id}
+                      className="rounded-xl border border-white/8 bg-black/30 px-3.5 py-2 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        {ev.roomCode && (
+                          <button
+                            type="button"
+                            onClick={() => setEventRoomFilter(ev.roomCode!)}
+                            className="font-display text-[11px] font-bold text-cyan-300 bg-cyan-500/15 hover:bg-cyan-500/30 px-1.5 py-0.5 rounded shrink-0 cursor-pointer transition"
+                            title={`Filtra log per stanza ${ev.roomCode}`}
+                          >
+                            {ev.roomCode}
+                          </button>
+                        )}
+                        <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${badge.cls}`}>
+                          {badge.label}
                         </span>
-                      )}
-                      <span className="text-white/85 break-words">{ev.detail}</span>
+                        <span className="text-white/85 break-words">{ev.detail}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] font-mono text-white/45">{formatDateTime(ev.at)}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            telemetryDeleteEvent(ev.id);
+                            setStore(getTelemetrySnapshot());
+                          }}
+                          className="p-1 rounded-lg hover:bg-rose-500/25 text-white/35 hover:text-rose-200 cursor-pointer transition"
+                          title="Elimina questo evento"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <span className="text-[10px] font-mono text-white/45 shrink-0">{formatDateTime(ev.at)}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

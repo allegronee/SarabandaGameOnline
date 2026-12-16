@@ -69,6 +69,7 @@ import {
 import { buildJoinUrl, generatePin, generateRoomCode, PLAYER_AVATARS, PLAYER_COLORS } from '../utils/room';
 import { clearHostSession, loadHostSession, saveHostSession } from '../utils/session';
 import {
+  subscribeAdminCloseCommand,
   telemetryCloseRoom,
   telemetryHeartbeatRoom,
   telemetryRecord7x30,
@@ -171,6 +172,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
   const [showSidebarInFullscreen, setShowSidebarInFullscreen] = useState(true);
   const [roomAutoClosed, setRoomAutoClosed] = useState(false);
+  const [roomClosedByAdmin, setRoomClosedByAdmin] = useState(false);
   const [idleWarningSec, setIdleWarningSec] = useState<number | null>(null);
   const lastActivityAtRef = useRef<number>(Date.now());
   const telemetrySessionIdRef = useRef<string>(
@@ -512,6 +514,29 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }
     setAnswerDeadlineMs(null);
   }, []);
+
+  const handleForceCloseByAdmin = useCallback(
+    (reason: string) => {
+      if (roomAutoClosed) return;
+      engine.stopAll();
+      clearAutoTimer();
+      clearHostSession();
+      void exitFullscreen();
+      telemetryCloseRoom(telemetrySessionIdRef.current, 'admin');
+      peerRef.current?.closeRoom(reason || "La stanza è stata chiusa dall'amministratore.");
+      peerRef.current = null;
+      setIdleWarningSec(null);
+      setRoomClosedByAdmin(true);
+      setRoomAutoClosed(true);
+    },
+    [roomAutoClosed, engine, clearAutoTimer, exitFullscreen]
+  );
+
+  // Listen for cross-tab Admin force-close commands
+  useEffect(() => {
+    if (roomAutoClosed) return;
+    return subscribeAdminCloseCommand(telemetrySessionIdRef.current, roomCode, handleForceCloseByAdmin);
+  }, [roomAutoClosed, roomCode, handleForceCloseByAdmin]);
 
   // Track user interactions & auto-close room after extended inactivity
   useEffect(() => {
@@ -1594,6 +1619,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           handleDirectorAction(action);
         },
         onDirectorCountChange: (count) => setDirectorCount(count),
+        onAdminForceClose: handleForceCloseByAdmin,
         getPublicState: () => liveRef.current.publicState,
         getDirectorSecret: () => liveRef.current.directorSecret,
       },
@@ -1607,7 +1633,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       manager.destroy();
       peerRef.current = null;
     };
-  }, [roomAutoClosed, roomCode, directorPin, isResumingRoom, touchActivity, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction]);
+  }, [roomAutoClosed, roomCode, directorPin, isResumingRoom, touchActivity, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction, handleForceCloseByAdmin]);
 
   // Keyboard shortcuts for fast TV hosting
   useEffect(() => {
@@ -1723,10 +1749,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             <div className="text-xs font-extrabold uppercase tracking-[0.2em] text-amber-300">
               Stanza {roomCode}
             </div>
-            <h1 className="font-display text-3xl font-extrabold text-white">Stanza chiusa per inattività</h1>
+            <h1 className="font-display text-3xl font-extrabold text-white">
+              {roomClosedByAdmin ? "Stanza chiusa dall'Admin" : 'Stanza chiusa per inattività'}
+            </h1>
             <p className="text-sm text-white/70 leading-relaxed">
-              Nessuna attività rilevata negli ultimi 15 minuti. La stanza è stata chiusa automaticamente e tutti i
-              dispositivi sono stati scollegati.
+              {roomClosedByAdmin
+                ? "La stanza è stata chiusa manualmente dalla console di amministrazione e tutti i dispositivi sono stati scollegati."
+                : 'Nessuna attività rilevata negli ultimi 15 minuti. La stanza è stata chiusa automaticamente e tutti i dispositivi sono stati scollegati.'}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
@@ -1744,6 +1773,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 setDirectorPin(generatePin());
                 setRoomCode(generateRoomCode());
                 touchActivity();
+                setRoomClosedByAdmin(false);
                 setRoomAutoClosed(false);
               }}
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-amber-500 hover:brightness-110 py-3.5 px-4 text-sm font-extrabold shadow-lg cursor-pointer transition"

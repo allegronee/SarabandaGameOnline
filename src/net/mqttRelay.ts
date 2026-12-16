@@ -99,6 +99,31 @@ export function relayTopicDirectorsBroadcast(roomCode: string): string {
   return `sarabanda-online/v2/${roomCode.trim().toUpperCase()}/d`;
 }
 
+export function relayTopicAdminRoom(roomCode: string): string {
+  return `sarabanda-online/v2/${roomCode.trim().toUpperCase()}/adm`;
+}
+
+/** One-shot remote publish to close an active Host room even if running on another device/PC */
+export function publishAdminCloseRoomRemote(roomCode: string, reason: string): void {
+  const cleanCode = roomCode.trim().toUpperCase();
+  if (!cleanCode) return;
+  const cid = `srb_adm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const relay = new MqttWsRelay(cid, {
+    onConnect: () => {
+      relay.publish(relayTopicAdminRoom(cleanCode), {
+        type: 'admin_close_room',
+        roomCode: cleanCode,
+        reason,
+        at: Date.now(),
+      });
+      window.setTimeout(() => relay.destroy(), 500);
+    },
+    onMessage: () => {},
+  });
+  relay.start();
+  window.setTimeout(() => relay.destroy(), 6000);
+}
+
 export interface MqttRelayCallbacks {
   onConnect?: () => void;
   onDisconnect?: () => void;
