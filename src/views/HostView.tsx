@@ -1838,7 +1838,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       ) : (
         /* Standard Top Studio Control Header */
         <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md">
-          <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+          <div className="w-full max-w-[2400px] mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
@@ -2043,8 +2043,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       {/* Main Layout */}
       <main
-        className={`flex-1 w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 items-start ${
-          isGameFullscreen ? 'max-w-none px-4 sm:px-8 py-4' : 'max-w-[1600px] px-3 sm:px-5 lg:px-6 py-4 sm:py-5'
+        className={`flex-1 w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-6 items-start ${
+          isGameFullscreen
+            ? 'max-w-none px-4 sm:px-8 py-4'
+            : 'max-w-[2400px] px-3 sm:px-6 lg:px-8 py-4 sm:py-5'
         }`}
       >
         {idleWarningSec !== null && (
@@ -2099,7 +2101,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             className={
               shouldShowYouTubeVideo
                 ? `relative w-full rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black ${
-                    isGameFullscreen ? 'h-[clamp(300px,62vh,760px)]' : 'h-[clamp(240px,44vh,540px)]'
+                    isGameFullscreen ? 'h-[clamp(320px,64vh,860px)]' : 'h-[clamp(260px,50vh,680px)]'
                   }`
                 : 'fixed bottom-0 right-0 w-[320px] h-[180px] opacity-0 pointer-events-none -z-10'
             }
@@ -2210,8 +2212,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     <div
                       className={`relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden w-full flex items-center justify-center ${
                         isGameFullscreen
-                          ? 'h-[clamp(300px,56vh,760px)]'
-                          : 'h-[clamp(240px,42vh,520px)]'
+                          ? 'h-[clamp(320px,62vh,840px)]'
+                          : 'h-[clamp(260px,50vh,680px)]'
                       }`}
                     >
                       <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-5 sm:p-7">
@@ -2306,8 +2308,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             </div>
                           ) : (
                             <div
-                              className={`w-full max-w-3xl ${
-                                isGameFullscreen ? 'h-52 sm:h-72' : 'h-36 sm:h-48 max-w-2xl'
+                              className={`w-full px-2 sm:px-6 ${
+                                isGameFullscreen
+                                  ? 'max-w-6xl h-[clamp(180px,32vh,380px)]'
+                                  : 'max-w-5xl h-[clamp(140px,24vh,300px)]'
                               }`}
                             >
                               <Equalizer

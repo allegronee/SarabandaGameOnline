@@ -3,6 +3,35 @@
 @layer base {
   html {
     overflow-x: clip;
+    font-size: 16px;
+  }
+
+  /* Full HD desktop monitors (1920x1080) */
+  @media (min-width: 1800px) and (min-height: 880px) {
+    html {
+      font-size: 17px;
+    }
+  }
+
+  /* Ultrawide 1080p (2560x1080) */
+  @media (min-width: 2200px) and (min-height: 880px) and (max-height: 1149px) {
+    html {
+      font-size: 18px;
+    }
+  }
+
+  /* 2K QHD & Ultrawide 1440p (2560x1440, 3440x1440) */
+  @media (min-width: 2200px) and (min-height: 1150px) {
+    html {
+      font-size: 19.5px;
+    }
+  }
+
+  /* 4K UHD & Large Smart TVs (3840x2160) */
+  @media (min-width: 3000px) and (min-height: 1450px) {
+    html {
+      font-size: 22.5px;
+    }
   }
 
   body {

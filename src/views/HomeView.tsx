@@ -52,8 +52,8 @@ export function HomeView({ onSelectMode, onResumeSession, onOpenAdmin }: HomeVie
   };
 
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
-      <div className="max-w-5xl xl:max-w-6xl w-full space-y-6 sm:space-y-8">
+    <div className="min-h-dvh flex flex-col items-center justify-center px-4 sm:px-6 lg:px-10 py-6 sm:py-10">
+      <div className="max-w-6xl 2xl:max-w-7xl w-full space-y-6 sm:space-y-8">
         {/* Top Account Bar */}
         <div className="flex items-center justify-end">
           {account && levelInfo ? (

@@ -57,7 +57,7 @@ export function PlayerStageMirror({
   const scoringMeta = getScoringModeMeta(gameState.rules?.scoringMode ?? 'standard');
 
   return (
-    <div className="w-full max-w-[1500px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 items-start">
+    <div className="w-full max-w-[2200px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-6 items-start">
       {/* Main Mirrored Studio Stage + Docked Buzzer */}
       <div className="lg:col-span-8 xl:col-span-9 space-y-4">
         <div className="stage-card rounded-3xl p-4 sm:p-5 lg:p-6 space-y-3.5 sm:space-y-4">
@@ -197,7 +197,7 @@ export function PlayerStageMirror({
           ) : (
             /* === MAIN TV VIEWPORT MIRROR === */
             <>
-              <div className="relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden min-h-[clamp(210px,36vh,460px)] p-4 sm:p-6 flex flex-col items-center justify-between text-center">
+              <div className="relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden min-h-[clamp(230px,44vh,580px)] p-4 sm:p-6 flex flex-col items-center justify-between text-center">
                 {/* Top Status Pill */}
                 <div className="flex items-center gap-2">
                   {gameState.isAudioBuffering && (

@@ -258,7 +258,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
     <div className="min-h-dvh flex flex-col">
       {/* Admin Top Header */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/90 backdrop-blur-md">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="w-full max-w-[2400px] mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -324,7 +324,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+      <main className="flex-1 max-w-[2400px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 space-y-5">
         {adminNotice && (
           <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-2.5 text-xs font-bold text-cyan-100">
             {adminNotice}

@@ -725,8 +725,8 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
       {/* Compact Top Bar */}
       <header className="sticky top-0 z-20 border-b border-white/10 bg-black/45 backdrop-blur-md">
         <div
-          className={`mx-auto px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${
-            viewMode === 'view' ? 'max-w-[1500px]' : 'max-w-2xl'
+          className={`mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-2 ${
+            viewMode === 'view' ? 'max-w-[2200px]' : 'max-w-2xl'
           }`}
         >
         <div className="flex items-center gap-2 min-w-0">
@@ -812,8 +812,8 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
 
       {/* Main Mobile / View Interactive Area */}
       <main
-        className={`flex-1 flex flex-col items-center justify-center p-3 sm:p-5 lg:p-6 gap-4 sm:gap-5 w-full mx-auto ${
-          viewMode === 'view' ? 'max-w-[1500px] justify-start' : 'max-w-lg'
+        className={`flex-1 flex flex-col items-center justify-center p-3 sm:p-5 lg:p-8 gap-4 sm:gap-5 w-full mx-auto ${
+          viewMode === 'view' ? 'max-w-[2200px] justify-start' : 'max-w-lg'
         }`}
       >
         {status === 'reconnecting' && (

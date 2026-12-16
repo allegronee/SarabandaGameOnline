@@ -293,7 +293,7 @@ export function DirectorView({
   const activeSideTab: 'tracks' | 'players' | 'match' = tab === 'controls' ? desktopSideTab : tab;
 
   return (
-    <div className="min-h-dvh flex flex-col w-full max-w-lg lg:max-w-[1440px] mx-auto">
+    <div className="min-h-dvh flex flex-col w-full max-w-lg lg:max-w-[2000px] mx-auto">
       {/* Top Status Bar */}
       <header className="sticky top-0 z-20 px-4 lg:px-6 py-3 border-b border-white/10 bg-[#08051f]/90 backdrop-blur-md flex items-center justify-between">
         <div className="flex items-center gap-2">
