@@ -6,6 +6,7 @@ export type DirectorAction =
   | { type: 'play' }
   | { type: 'pause' }
   | { type: 'restart' }
+  | { type: 'seek_audio'; seconds: number }
   | { type: 'next_track' }
   | { type: 'prev_track' }
   | { type: 'select_track'; index: number }

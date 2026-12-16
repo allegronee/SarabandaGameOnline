@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Check, Loader2, Minus, Play, Plus, Square } from 'lucide-react';
-import type { TrackSource } from '../types/game';
+import { AudioLines, Check, FastForward, Loader2, Minus, Play, Plus, Rewind, Square } from 'lucide-react';
+import type { PlaybackSyncState, TrackSource } from '../types/game';
 import { analyzeLocalAudioTrack } from '../audio/autoCue';
 import { describeYouTubeError, loadYouTubeIframeAPI, type YTPlayer } from '../audio/youtube';
 
@@ -18,6 +18,9 @@ interface TrackWaveformCueProps {
   track: WaveformCueTrack;
   onChangeStartTime: (seconds: number) => void;
   compact?: boolean;
+  /** When provided (Regia Live), scrubbing immediately seeks the live TV/Host audio track */
+  liveSync?: PlaybackSyncState | null;
+  onSeekLive?: (seconds: number) => void;
 }
 
 const BAR_COUNT = 84;
@@ -59,15 +62,32 @@ function buildSyntheticSpectrum(seedStr: string): number[] {
   return bars;
 }
 
-export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: TrackWaveformCueProps) {
+export function TrackWaveformCue({
+  track,
+  onChangeStartTime,
+  compact = false,
+  liveSync = null,
+  onSeekLive,
+}: TrackWaveformCueProps) {
+  const isLiveMode = Boolean(onSeekLive);
   const [peaks, setPeaks] = useState<number[]>(() => buildSyntheticSpectrum(track.youtubeId || track.id));
   const [isRealSpectrum, setIsRealSpectrum] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [durationSec, setDurationSec] = useState<number>(() =>
-    track.durationSec && track.durationSec > 10 ? track.durationSec : 210
-  );
+  const [durationSec, setDurationSec] = useState<number>(() => {
+    if (liveSync?.durationSec && liveSync.durationSec > 10) return liveSync.durationSec;
+    return track.durationSec && track.durationSec > 10 ? track.durationSec : 210;
+  });
   // Optimistic local start time so dragging stays 60fps even over remote WebRTC
   const [displayStartTime, setDisplayStartTime] = useState<number>(() => Math.max(0, Math.round(track.startTime || 0)));
+  // Optimistic live playhead position (in live timeline mode)
+  const [livePosSec, setLivePosSec] = useState<number>(() =>
+    liveSync ? Math.max(0, liveSync.positionSec) : Math.max(0, track.startTime || 0)
+  );
+  const livePosRef = useRef(livePosSec);
+  livePosRef.current = livePosSec;
+  const liveAnchorPosRef = useRef<number>(liveSync?.positionSec ?? track.startTime ?? 0);
+  const liveAnchorAtRef = useRef<number>(Date.now());
+  const lastLiveEmitAtRef = useRef(0);
 
   // Preview playback state
   const [isPreviewing, setIsPreviewing] = useState(false);
@@ -97,6 +117,34 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
       startTimeRef.current = next;
     }
   }, [track.startTime, track.id]);
+
+  // Sync live playback anchor & duration from Host playbackSync
+  useEffect(() => {
+    if (!isLiveMode) return;
+    if (liveSync?.durationSec && liveSync.durationSec > 10) {
+      setDurationSec(Math.round(liveSync.durationSec));
+    }
+    if (!draggingRef.current) {
+      const base = liveSync ? Math.max(0, liveSync.positionSec) : Math.max(0, track.startTime || 0);
+      liveAnchorPosRef.current = base;
+      liveAnchorAtRef.current = Date.now();
+      setLivePosSec(base);
+      livePosRef.current = base;
+    }
+  }, [isLiveMode, liveSync?.trackId, liveSync?.seq, liveSync?.positionSec, liveSync?.isPlaying, liveSync?.durationSec, track.id, track.startTime]);
+
+  // Smoothly advance live playhead on Regia while Host audio is playing
+  useEffect(() => {
+    if (!isLiveMode || !liveSync?.isPlaying) return;
+    const timer = window.setInterval(() => {
+      if (draggingRef.current) return;
+      const elapsed = Math.max(0, (Date.now() - liveAnchorAtRef.current) / 1000);
+      const next = Math.min(Math.max(10, durationSec), liveAnchorPosRef.current + elapsed);
+      setLivePosSec(next);
+      livePosRef.current = next;
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [isLiveMode, liveSync?.isPlaying, durationSec]);
 
   // Stop & destroy any active preview cleanly
   const stopPreview = () => {
@@ -206,6 +254,28 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
     if (immediate || now - lastEmitAtRef.current >= 70) {
       lastEmitAtRef.current = now;
       onChangeStartTime(clamped);
+    }
+  };
+
+  const commitLiveSeek = (sec: number, immediate: boolean) => {
+    const clamped = Math.max(0, Math.min(maxSelectableSec, Math.round(sec)));
+    setLivePosSec(clamped);
+    livePosRef.current = clamped;
+    liveAnchorPosRef.current = clamped;
+    liveAnchorAtRef.current = Date.now();
+
+    const now = Date.now();
+    if (immediate || now - lastLiveEmitAtRef.current >= 110) {
+      lastLiveEmitAtRef.current = now;
+      onSeekLive?.(clamped);
+    }
+  };
+
+  const commitScrub = (sec: number, immediate: boolean) => {
+    if (isLiveMode) {
+      commitLiveSeek(sec, immediate);
+    } else {
+      commitStartTime(sec, immediate);
     }
   };
 
@@ -325,8 +395,9 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
   };
 
   const startPct = Math.min(100, Math.max(0, (displayStartTime / safeDuration) * 100));
+  const activePlayheadSec = isPreviewing && playheadSec !== null ? playheadSec : isLiveMode ? livePosSec : playheadSec;
   const playheadPct =
-    playheadSec !== null ? Math.min(100, Math.max(0, (playheadSec / safeDuration) * 100)) : null;
+    activePlayheadSec !== null ? Math.min(100, Math.max(0, (activePlayheadSec / safeDuration) * 100)) : null;
 
   const tickMarks = useMemo(() => {
     return [0, 0.25, 0.5, 0.75, 1].map((r) => ({
@@ -349,24 +420,40 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 font-bold text-fuchsia-200">
           <AudioLines className="w-3.5 h-3.5 text-fuchsia-400" />
-          <span>Spettro Audio & Punto d’Inizio</span>
-          {analyzing ? (
-            <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
-              <Loader2 className="w-3 h-3 animate-spin" /> Analisi...
-            </span>
-          ) : isRealSpectrum ? (
-            <span className="rounded bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] uppercase text-emerald-300">
-              Reale
-            </span>
-          ) : (
-            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-white/55">
-              Timeline YT
+          <span>{isLiveMode ? 'Timeline Audio Live' : 'Spettro Audio & Punto d’Inizio'}</span>
+          {isLiveMode && liveSync?.isPlaying && (
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] uppercase font-extrabold text-emerald-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" /> In onda
             </span>
           )}
+          {!isLiveMode &&
+            (analyzing ? (
+              <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
+                <Loader2 className="w-3 h-3 animate-spin" /> Analisi...
+              </span>
+            ) : isRealSpectrum ? (
+              <span className="rounded bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] uppercase text-emerald-300">
+                Reale
+              </span>
+            ) : (
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-white/55">
+                Timeline YT
+              </span>
+            ))}
         </div>
 
-        <div className="font-mono text-xs font-extrabold text-amber-300 tabular-nums">
-          Inizio: {formatSec(displayStartTime)} <span className="text-white/40">/ {formatSec(safeDuration)}</span>
+        <div className="font-mono text-xs font-extrabold tabular-nums">
+          {isLiveMode ? (
+            <>
+              <span className="text-cyan-300">{formatSec(livePosSec)}</span>
+              <span className="text-white/40"> / {formatSec(safeDuration)}</span>
+              <span className="text-[10px] text-amber-300/80 ml-2">(inizio {formatSec(displayStartTime)})</span>
+            </>
+          ) : (
+            <span className="text-amber-300">
+              Inizio: {formatSec(displayStartTime)} <span className="text-white/40">/ {formatSec(safeDuration)}</span>
+            </span>
+          )}
         </div>
       </div>
 
@@ -388,14 +475,14 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
             // ignore
           }
           const sec = secFromClientX(e.clientX);
-          if (sec !== null) commitStartTime(sec, true);
+          if (sec !== null) commitScrub(sec, true);
         }}
         onPointerMove={(e) => {
           if (!draggingRef.current) return;
           e.preventDefault();
           e.stopPropagation();
           const sec = secFromClientX(e.clientX);
-          if (sec !== null) commitStartTime(sec, false);
+          if (sec !== null) commitScrub(sec, false);
         }}
         onPointerUp={(e) => {
           if (!draggingRef.current) return;
@@ -406,20 +493,28 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
             // ignore
           }
           const sec = secFromClientX(e.clientX);
-          if (sec !== null) commitStartTime(sec, true);
+          if (sec !== null) commitScrub(sec, true);
         }}
         onPointerCancel={() => {
           draggingRef.current = false;
-          onChangeStartTime(startTimeRef.current);
+          if (isLiveMode) {
+            onSeekLive?.(Math.round(livePosRef.current));
+          } else {
+            onChangeStartTime(startTimeRef.current);
+          }
         }}
         className={`relative w-full rounded-xl bg-[#07041a] border border-white/10 px-1.5 py-2 cursor-ew-resize touch-none overflow-hidden ${
           compact ? 'h-16' : 'h-20'
         }`}
-        title="Clicca o trascina sullo spettro per impostare il punto d'inizio"
+        title={
+          isLiveMode
+            ? 'Tocca o trascina per portare avanti o indietro la traccia in tempo reale'
+            : "Clicca o trascina sullo spettro per impostare il punto d'inizio"
+        }
       >
         {/* Dimmed skipped-intro overlay region */}
         <div
-          className="pointer-events-none absolute inset-y-0 left-0 bg-black/50 border-r-2 border-amber-400 z-10"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-black/45 border-r border-amber-400/80 z-10"
           style={{ width: `${startPct}%` }}
         />
 
@@ -427,8 +522,10 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         <div className="pointer-events-none relative z-0 flex items-center justify-between gap-[1.5px] w-full h-full">
           {peaks.map((amp, idx) => {
             const barPct = ((idx + 0.5) / peaks.length) * 100;
-            const isBeforeStart = barPct < startPct;
-            const isPlayed = playheadPct !== null && barPct >= startPct && barPct <= playheadPct;
+            const isBeforeStart = !isLiveMode && barPct < startPct;
+            const isPlayed = isLiveMode
+              ? playheadPct !== null && barPct <= playheadPct
+              : playheadPct !== null && barPct >= startPct && barPct <= playheadPct;
             return (
               <div
                 key={idx}
@@ -437,7 +534,7 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
                     ? 'bg-white/20'
                     : isPlayed
                     ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.65)]'
-                    : 'bg-gradient-to-t from-fuchsia-600 via-pink-400 to-amber-300'
+                    : 'bg-gradient-to-t from-fuchsia-600 via-pink-400 to-amber-300 opacity-75'
                 }`}
                 style={{ height: `${Math.max(12, Math.round(amp * 100))}%` }}
               />
@@ -450,18 +547,27 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
           className="pointer-events-none absolute top-0 bottom-0 z-20 flex flex-col items-center -translate-x-1/2"
           style={{ left: `${startPct}%` }}
         >
-          <span className="rounded bg-amber-400 text-slate-950 px-1 py-0.5 text-[9px] font-mono font-black leading-none shadow">
-            {formatSec(displayStartTime)}
-          </span>
-          <div className="w-0.5 flex-1 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+          {!isLiveMode && (
+            <span className="rounded bg-amber-400 text-slate-950 px-1 py-0.5 text-[9px] font-mono font-black leading-none shadow">
+              {formatSec(displayStartTime)}
+            </span>
+          )}
+          <div className="w-0.5 flex-1 bg-amber-400/80 shadow-[0_0_6px_rgba(251,191,36,0.7)]" />
         </div>
 
-        {/* Live Preview Playhead */}
+        {/* Live / Preview Playhead */}
         {playheadPct !== null && (
           <div
-            className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,1)] z-30"
+            className="pointer-events-none absolute top-0 bottom-0 z-30 flex flex-col items-center -translate-x-1/2"
             style={{ left: `${playheadPct}%` }}
-          />
+          >
+            {isLiveMode && (
+              <span className="rounded bg-cyan-300 text-slate-950 px-1 py-0.5 text-[9px] font-mono font-black leading-none shadow">
+                {formatSec(activePlayheadSec ?? 0)}
+              </span>
+            )}
+            <div className="w-0.5 flex-1 bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,1)]" />
+          </div>
         )}
       </div>
 
@@ -470,10 +576,10 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         type="range"
         min={0}
         max={maxSelectableSec}
-        value={Math.min(maxSelectableSec, displayStartTime)}
-        onChange={(e) => commitStartTime(Number(e.target.value), true)}
-        aria-label="Punto di inizio del brano in secondi"
-        className="w-full h-1.5 accent-amber-400 cursor-pointer"
+        value={Math.min(maxSelectableSec, Math.round(isLiveMode ? livePosSec : displayStartTime))}
+        onChange={(e) => commitScrub(Number(e.target.value), true)}
+        aria-label={isLiveMode ? 'Posizione live della traccia in secondi' : 'Punto di inizio del brano in secondi'}
+        className={`w-full h-2 cursor-pointer ${isLiveMode ? 'accent-cyan-400' : 'accent-amber-400'}`}
       />
 
       {/* Time axis labels */}
@@ -483,81 +589,137 @@ export function TrackWaveformCue({ track, onChangeStartTime, compact = false }: 
         ))}
       </div>
 
-      {/* Preview & Fine-Tune Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {canPlayPreview ? (
+      {/* Live Jump Controls OR Cue Preview Controls */}
+      {isLiveMode ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
-              disabled={isLoadingPreview}
-              onClick={() => (isPreviewing ? stopPreview() : void startPreview())}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
-                isPreviewing
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-100'
-              }`}
+              onClick={() => commitLiveSeek(livePosSec - 10, true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2.5 py-1.5 text-xs font-extrabold text-white cursor-pointer transition"
+              title="Indietro di 10 secondi"
             >
-              {isLoadingPreview ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : isPreviewing ? (
-                <Square className="w-3.5 h-3.5 fill-current" />
-              ) : (
-                <Play className="w-3.5 h-3.5 fill-current" />
-              )}
-              {isLoadingPreview
-                ? 'Caricamento...'
-                : isPreviewing
-                ? `Stop (${formatSec(playheadSec ?? displayStartTime)})`
-                : `Preview da ${formatSec(displayStartTime)}`}
+              <Rewind className="w-3.5 h-3.5 text-cyan-300" /> -10s
             </button>
-          ) : (
-            <span className="text-[10px] text-white/45">
-              Preview audio su PC (file MP3 locale)
-            </span>
-          )}
-
-          {isPreviewing && playheadSec !== null && (
             <button
               type="button"
-              onClick={() => commitStartTime(Math.floor(playheadSec), true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 cursor-pointer transition"
-              title="Salva il secondo attuale come punto di partenza"
+              onClick={() => commitLiveSeek(livePosSec - 5, true)}
+              className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2 py-1.5 text-xs font-bold text-white/90 cursor-pointer transition"
+              title="Indietro di 5 secondi"
             >
-              <Check className="w-3 h-3" /> Imposta qui ({formatSec(playheadSec)})
+              -5s
             </button>
-          )}
-        </div>
-
-        {/* Fine-tune -5s / +5s / 0s */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => commitStartTime(displayStartTime - 5, true)}
-            className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
-            title="Indietro di 5 secondi"
-          >
-            <Minus className="w-3 h-3" /> 5s
-          </button>
-          <button
-            type="button"
-            onClick={() => commitStartTime(displayStartTime + 5, true)}
-            className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
-            title="Avanti di 5 secondi"
-          >
-            <Plus className="w-3 h-3" /> 5s
-          </button>
-          {displayStartTime > 0 && (
             <button
               type="button"
-              onClick={() => commitStartTime(0, true)}
-              className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/60 hover:text-white cursor-pointer"
+              onClick={() => commitLiveSeek(livePosSec + 5, true)}
+              className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2 py-1.5 text-xs font-bold text-white/90 cursor-pointer transition"
+              title="Avanti di 5 secondi"
+            >
+              +5s
+            </button>
+            <button
+              type="button"
+              onClick={() => commitLiveSeek(livePosSec + 10, true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2.5 py-1.5 text-xs font-extrabold text-white cursor-pointer transition"
+              title="Avanti di 10 secondi"
+            >
+              +10s <FastForward className="w-3.5 h-3.5 text-cyan-300" />
+            </button>
+            <button
+              type="button"
+              onClick={() => commitLiveSeek(0, true)}
+              className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1.5 text-[11px] font-bold text-white/65 hover:text-white cursor-pointer transition"
               title="Torna a 0:00"
             >
-              0s
+              0:00
             </button>
-          )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => commitStartTime(Math.round(livePosSec), true)}
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 px-2.5 py-1.5 text-[11px] font-extrabold text-amber-200 cursor-pointer transition"
+            title="Salva la posizione attuale come punto di partenza predefinito del brano"
+          >
+            <Check className="w-3 h-3" /> Salva inizio ({formatSec(livePosSec)})
+          </button>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canPlayPreview ? (
+              <button
+                type="button"
+                disabled={isLoadingPreview}
+                onClick={() => (isPreviewing ? stopPreview() : void startPreview())}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                  isPreviewing
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-100'
+                }`}
+              >
+                {isLoadingPreview ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : isPreviewing ? (
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                )}
+                {isLoadingPreview
+                  ? 'Caricamento...'
+                  : isPreviewing
+                  ? `Stop (${formatSec(playheadSec ?? displayStartTime)})`
+                  : `Preview da ${formatSec(displayStartTime)}`}
+              </button>
+            ) : (
+              <span className="text-[10px] text-white/45">
+                Preview audio su PC (file MP3 locale)
+              </span>
+            )}
+
+            {isPreviewing && playheadSec !== null && (
+              <button
+                type="button"
+                onClick={() => commitStartTime(Math.floor(playheadSec), true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 cursor-pointer transition"
+                title="Salva il secondo attuale come punto di partenza"
+              >
+                <Check className="w-3 h-3" /> Imposta qui ({formatSec(playheadSec)})
+              </button>
+            )}
+          </div>
+
+          {/* Fine-tune -5s / +5s / 0s */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => commitStartTime(displayStartTime - 5, true)}
+              className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
+              title="Indietro di 5 secondi"
+            >
+              <Minus className="w-3 h-3" /> 5s
+            </button>
+            <button
+              type="button"
+              onClick={() => commitStartTime(displayStartTime + 5, true)}
+              className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
+              title="Avanti di 5 secondi"
+            >
+              <Plus className="w-3 h-3" /> 5s
+            </button>
+            {displayStartTime > 0 && (
+              <button
+                type="button"
+                onClick={() => commitStartTime(0, true)}
+                className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/60 hover:text-white cursor-pointer"
+                title="Torna a 0:00"
+              >
+                0s
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {previewError && (
         <div className="text-[11px] text-rose-300 font-semibold">{previewError}</div>

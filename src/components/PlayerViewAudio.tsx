@@ -28,6 +28,7 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const loadedKeyRef = useRef<string>('');
+  const loadedVideoIdRef = useRef<string>('');
   const syncRef = useRef<PlaybackSyncState | null | undefined>(playbackSync);
   const syncReceivedAtRef = useRef<number>(Date.now());
   const audioEnabledRef = useRef(audioEnabled);
@@ -172,15 +173,22 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
 
     const key = `${playbackSync.trackId}:${playbackSync.seq}`;
     const targetSec = getTargetSec(playbackSync);
-    const trackChanged = loadedKeyRef.current !== key;
+    const seqChanged = loadedKeyRef.current !== key;
+    const sameVideoLoaded = loadedVideoIdRef.current === playbackSync.youtubeId;
 
-    if (trackChanged) {
+    if (seqChanged) {
       loadedKeyRef.current = key;
+      loadedVideoIdRef.current = playbackSync.youtubeId;
       setYtError(null);
       try {
         player.unMute();
         player.setVolume(100);
-        if (playbackSync.isPlaying) {
+        if (sameVideoLoaded && playbackSync.isPlaying) {
+          // Instant seek on already-loaded video when Director scrubs timeline
+          player.seekTo(targetSec, true);
+          player.playVideo();
+          scheduleBlockWatchdog();
+        } else if (playbackSync.isPlaying) {
           player.loadVideoById({
             videoId: playbackSync.youtubeId,
             startSeconds: Math.floor(targetSec),

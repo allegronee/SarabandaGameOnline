@@ -286,6 +286,10 @@ export function DirectorView({
     is7x30 && secret.slots7x30Secret && gameState.state7x30
       ? secret.slots7x30Secret[gameState.state7x30.currentSlotIndex]
       : null;
+  const activeTimelineTrack =
+    is7x30 && active7x30Secret
+      ? secret.upcomingTracks.find((t) => t.id === active7x30Secret.trackId) ?? secret.currentTrack
+      : secret.currentTrack;
   const activeSideTab: 'tracks' | 'players' | 'match' = tab === 'controls' ? desktopSideTab : tab;
 
   return (
@@ -425,6 +429,28 @@ export function DirectorView({
               )}
             </div>
 
+            {/* ALWAYS-AVAILABLE LIVE AUDIO TIMELINE (scrub forward/backward at any moment!) */}
+            {activeTimelineTrack && (
+              <TrackWaveformCue
+                compact
+                track={activeTimelineTrack}
+                liveSync={gameState.playbackSync}
+                onSeekLive={(sec) =>
+                  sendAction({
+                    type: 'seek_audio',
+                    seconds: sec,
+                  })
+                }
+                onChangeStartTime={(sec) =>
+                  sendAction({
+                    type: 'set_track_start_time',
+                    trackId: activeTimelineTrack.id,
+                    startTime: sec,
+                  })
+                }
+              />
+            )}
+
             {/* 7x30 CONTROLS */}
             {is7x30 && gameState.state7x30 ? (
               <div className="stage-card rounded-2xl p-4 space-y-3.5">
@@ -476,24 +502,6 @@ export function DirectorView({
               </div>
             ) : (
               <>
-                {/* INTERACTIVE AUDIO SPECTRUM & START-POINT CUE */}
-                {secret.currentTrack &&
-                  gameState.phase !== 'buzzed' &&
-                  gameState.phase !== 'wrong_pause' &&
-                  gameState.phase !== 'all_wrong' && (
-                    <TrackWaveformCue
-                      compact
-                      track={secret.currentTrack}
-                      onChangeStartTime={(sec) =>
-                        sendAction({
-                          type: 'set_track_start_time',
-                          trackId: secret.currentTrack!.id,
-                          startTime: sec,
-                        })
-                      }
-                    />
-                  )}
-
                 {/* PHASE-SPECIFIC CONTROLS (ZERO REPETITIONS!) */}
                 {gameState.phase === 'lobby' ? (
                   <div className="stage-card rounded-2xl p-4 space-y-3">

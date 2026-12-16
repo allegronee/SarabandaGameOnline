@@ -92,10 +92,12 @@ export interface PlaybackSyncState {
   /** YouTube ID only (NEVER title/artist!) for hidden synchronized audio playback */
   youtubeId?: string;
   startTime: number;
+  /** Known track duration in seconds (if available from player/metadata) */
+  durationSec?: number;
   /** Playback position in seconds when this update was emitted */
   positionSec: number;
   isPlaying: boolean;
-  /** Increments on explicit track load or restart */
+  /** Increments on explicit track load, restart, or live seek */
   seq: number;
 }
 

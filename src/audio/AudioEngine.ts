@@ -6,6 +6,7 @@ export interface AudioEngineState {
   isBuffering: boolean;
   error: string | null;
   currentTime: number;
+  duration: number;
   source: 'local' | 'youtube' | null;
 }
 
@@ -30,6 +31,7 @@ export class AudioEngine {
     isBuffering: false,
     error: null,
     currentTime: 0,
+    duration: 0,
     source: null,
   };
   private listeners = new Set<StateListener>();
@@ -40,13 +42,29 @@ export class AudioEngine {
     this.localAudio.preload = 'auto';
     this.localAudio.volume = this.volume / 100;
 
+    this.localAudio.addEventListener('loadedmetadata', () => {
+      if (this.currentTrack?.source !== 'local') return;
+      const dur = this.getDuration();
+      if (dur > 0) this.emit({ duration: dur });
+    });
     this.localAudio.addEventListener('playing', () => {
       if (this.currentTrack?.source !== 'local') return;
-      this.emit({ isPlaying: true, isBuffering: false, error: null, currentTime: this.getCurrentTime() });
+      this.emit({
+        isPlaying: true,
+        isBuffering: false,
+        error: null,
+        currentTime: this.getCurrentTime(),
+        duration: this.getDuration(),
+      });
     });
     this.localAudio.addEventListener('pause', () => {
       if (this.currentTrack?.source !== 'local') return;
-      this.emit({ isPlaying: false, isBuffering: false, currentTime: this.getCurrentTime() });
+      this.emit({
+        isPlaying: false,
+        isBuffering: false,
+        currentTime: this.getCurrentTime(),
+        duration: this.getDuration(),
+      });
     });
     this.localAudio.addEventListener('waiting', () => {
       if (this.currentTrack?.source !== 'local') return;
@@ -150,12 +168,24 @@ export class AudioEngine {
             onStateChange: (e) => {
               if (this.currentTrack?.source !== 'youtube') return;
               const S = YT.PlayerState;
+              const dur = this.getDuration();
               if (e.data === S.PLAYING) {
-                this.emit({ isPlaying: true, isBuffering: false, error: null, currentTime: this.getCurrentTime() });
+                this.emit({
+                  isPlaying: true,
+                  isBuffering: false,
+                  error: null,
+                  currentTime: this.getCurrentTime(),
+                  ...(dur > 0 ? { duration: dur } : {}),
+                });
               } else if (e.data === S.BUFFERING) {
                 this.emit({ isBuffering: true });
               } else if (e.data === S.PAUSED || e.data === S.ENDED || e.data === S.CUED) {
-                this.emit({ isPlaying: false, isBuffering: false, currentTime: this.getCurrentTime() });
+                this.emit({
+                  isPlaying: false,
+                  isBuffering: false,
+                  currentTime: this.getCurrentTime(),
+                  ...(dur > 0 ? { duration: dur } : {}),
+                });
               }
             },
             onError: (e) => {
@@ -196,6 +226,7 @@ export class AudioEngine {
       source: track.source,
       isBuffering: autoPlay,
       currentTime: Math.max(0, track.startTime || 0),
+      duration: track.durationSec && track.durationSec > 0 ? track.durationSec : 0,
     });
 
     if (track.source === 'local') {
@@ -308,6 +339,64 @@ export class AudioEngine {
       }
     }
     this.emit({ isPlaying: false, isBuffering: false, currentTime: pos });
+  }
+
+  public getDuration(): number {
+    if (this.currentTrack?.source === 'local') {
+      return Number.isFinite(this.localAudio.duration) && this.localAudio.duration > 0
+        ? this.localAudio.duration
+        : this.currentTrack.durationSec || 0;
+    }
+    if (this.currentTrack?.source === 'youtube' && this.ytReady && this.ytPlayer) {
+      try {
+        const d = this.ytPlayer.getDuration?.();
+        if (typeof d === 'number' && Number.isFinite(d) && d > 0) return d;
+      } catch {
+        // ignore
+      }
+    }
+    return this.currentTrack?.durationSec || 0;
+  }
+
+  public seekTo(seconds: number, fallbackTrack?: Track | null) {
+    if (!this.currentTrack && fallbackTrack) {
+      this.loadTrack(fallbackTrack, false);
+    }
+    const track = this.currentTrack;
+    if (!track) return;
+
+    const dur = this.getDuration();
+    const maxSec = dur > 2 ? dur - 0.5 : 3600;
+    const safeSec = Math.max(0, Math.min(maxSec, seconds));
+    const wasPlaying = this.state.isPlaying;
+
+    if (track.source === 'local') {
+      try {
+        this.localAudio.currentTime = safeSec;
+      } catch {
+        // ignore if metadata not yet loaded
+      }
+      this.emit({ currentTime: safeSec, ...(dur > 0 ? { duration: dur } : {}) });
+      return;
+    }
+
+    if (track.source === 'youtube' && track.youtubeId) {
+      const videoId = track.youtubeId;
+      this.runWhenYtReady(() => {
+        if (!this.ytPlayer) return;
+        try {
+          if (wasPlaying) {
+            this.ytPlayer.seekTo(safeSec, true);
+          } else {
+            // Re-cue at the new timestamp when paused so YouTube never accidentally auto-resumes during buzz/pause
+            this.ytPlayer.cueVideoById({ videoId, startSeconds: Math.floor(safeSec) });
+          }
+        } catch {
+          // ignore
+        }
+      });
+      this.emit({ currentTime: safeSec, ...(dur > 0 ? { duration: dur } : {}) });
+    }
   }
 
   public getCurrentTime(): number {
