@@ -127,6 +127,9 @@ export function App() {
           navigate({ view: 'director', autoResume: false });
         }
       }}
+      onJoinRoomCode={(code) => {
+        navigate({ view: 'play', room: code.trim().toUpperCase(), autoResume: false });
+      }}
       onOpenAdmin={() => navigate({ view: 'admin' })}
       onResumeSession={(session) => {
         if (session.role === 'host') {

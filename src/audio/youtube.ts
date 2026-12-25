@@ -726,10 +726,33 @@ export interface SmartGenerateOptions {
   signal?: AbortSignal;
 }
 
+const RECENT_YT_GEN_KEY = 'sarabanda_recent_yt_gen_v1';
+
+function loadRecentYtGenIds(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(RECENT_YT_GEN_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function rememberRecentYtGenIds(ids: string[]) {
+  try {
+    const prev = Array.from(loadRecentYtGenIds());
+    const merged = [...ids, ...prev].slice(0, 80);
+    sessionStorage.setItem(RECENT_YT_GEN_KEY, JSON.stringify(merged));
+  } catch {
+    // ignore
+  }
+}
+
 /**
- * Automatically selects the best N playable songs on YouTube matching user keywords, descriptions or a category preset.
- * Supports normal, Instrumental/Karaoke, and Reverse modes, with description-aware ranking,
- * compilation detection, deep fuzzy duplicate elimination, artist diversity and auto-fallback rounds.
+ * Automatically selects a fresh, varied set of N playable songs on YouTube matching user keywords, descriptions or a category preset.
+ * Uses rotating discovery angles, session anti-repeat memory, deep fuzzy duplicate elimination, and weighted-random sampling
+ * so it NEVER keeps returning only the same top results!
  */
 export async function generateSmartYouTubeTracks(options: SmartGenerateOptions): Promise<YouTubeSearchResult[]> {
   const targetCount = Math.min(30, Math.max(1, Math.round(options.count)));
@@ -814,13 +837,19 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
       if (targetCount >= 8) queries.push({ q: toInstrumentalQuery(rawKeywords, 2), musicOnly: false });
       if (targetCount >= 14) queries.push({ q: toInstrumentalQuery(rawKeywords, 3), musicOnly: false });
     } else {
-      queries = [
+      // Rotating diverse discovery angles so repeated keyword searches pull deep, fresh variety — not just the first results!
+      const discoveryAngles: Array<{ q: string; musicOnly: boolean }> = [
+        { q: `${rawKeywords} official audio`, musicOnly: false },
+        { q: `${rawKeywords} canzoni famose`, musicOnly: false },
+        { q: `${rawKeywords} hits`, musicOnly: true },
+        { q: `${rawKeywords} classici`, musicOnly: false },
+        { q: `${rawKeywords} lyrics`, musicOnly: false },
         { q: `${rawKeywords} official video`, musicOnly: false },
         { q: rawKeywords, musicOnly: true },
-      ];
-      if (targetCount >= 8) queries.push({ q: `${rawKeywords} official audio`, musicOnly: false });
-      if (targetCount >= 14) queries.push({ q: `${rawKeywords} canzone lyrics`, musicOnly: false });
-      if (targetCount >= 22) queries.push({ q: `${rawKeywords} hits`, musicOnly: true });
+      ].sort(() => Math.random() - 0.5);
+
+      const angleCount = targetCount <= 6 ? 3 : targetCount <= 14 ? 4 : 5;
+      queries = discoveryAngles.slice(0, angleCount);
     }
   }
 
@@ -843,7 +872,7 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
         batch.map(({ q, musicOnly }) =>
           searchYouTubeVideos(q, {
             signal: options.signal,
-            maxResults: 20,
+            maxResults: 25,
             musicOnly,
           })
         )
@@ -867,6 +896,7 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
     .filter((w) => w.length >= 3 && !['con', 'per', 'del', 'della', 'degli', 'delle', 'gli', 'che', 'canzoni', 'musica', 'brani'].includes(w));
 
   const allowMix = /\b(mix|remix|medley|mashup|live|cover)\b/i.test(userKeywordLower);
+  const recentGenIds = loadRecentYtGenIds();
 
   const scoreAndSelect = () => {
     const scored: Array<{ item: YouTubeSearchResult; score: number; sig: SongSignature; artistKey: string }> = [];
@@ -957,7 +987,13 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
         }
       }
 
-      score += Math.random() * 6;
+      // Strongly deprioritize songs recently generated in this session so every generation is fresh!
+      if (recentGenIds.has(item.videoId)) {
+        score -= 55;
+      }
+
+      // Substantial weighted-random jitter across quality songs so we sample deeply instead of always picking #1..#N
+      score += Math.random() * 38;
       const artistKey = sig.artistTokens.join(' ') || normalizeComparableText(item.channel);
       scored.push({ item, score, sig, artistKey });
     }
@@ -969,22 +1005,36 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
     const artistCounts = new Map<string, number>();
 
     const isBroadQuery = Boolean(options.seedQueries?.length) || keywordTokens.length >= 2 || rawKeywords.includes(',');
-    const artistCap = isBroadQuery ? 2 : targetCount;
+    const artistCapPass1 = isBroadQuery ? 1 : 2;
+    const artistCapPass2 = isBroadQuery ? 2 : targetCount;
 
-    // Pass 1: deep fuzzy dedup + artist variety + quality threshold
+    // Pass 1: strict 1-per-artist variety + deep fuzzy dedup across top quality pool
     for (const cand of scored) {
       if (selected.length >= targetCount) break;
       if ((isInstrumental || isReverse) && cand.score < 45) continue;
       if (selectedSigs.some((s) => areSameSong(s, cand.sig))) continue;
       const countForArtist = artistCounts.get(cand.artistKey) ?? 0;
-      if (cand.artistKey && countForArtist >= artistCap) continue;
+      if (cand.artistKey && countForArtist >= artistCapPass1) continue;
 
       selectedSigs.push(cand.sig);
       if (cand.artistKey) artistCounts.set(cand.artistKey, countForArtist + 1);
       selected.push(cand.item);
     }
 
-    // Pass 2: relax artist cap while STRICTLY keeping fuzzy song uniqueness!
+    // Pass 2: allow up to 2 per artist if needed
+    if (selected.length < targetCount) {
+      for (const cand of scored) {
+        if (selected.length >= targetCount) break;
+        if (selectedSigs.some((s) => areSameSong(s, cand.sig))) continue;
+        const countForArtist = artistCounts.get(cand.artistKey) ?? 0;
+        if (cand.artistKey && countForArtist >= artistCapPass2) continue;
+        selectedSigs.push(cand.sig);
+        if (cand.artistKey) artistCounts.set(cand.artistKey, countForArtist + 1);
+        selected.push(cand.item);
+      }
+    }
+
+    // Pass 3: relax artist cap while STRICTLY keeping fuzzy song uniqueness!
     if (selected.length < targetCount) {
       for (const cand of scored) {
         if (selected.length >= targetCount) break;
@@ -1036,6 +1086,7 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
     [selected[i], selected[j]] = [selected[j], selected[i]];
   }
 
+  rememberRecentYtGenIds(selected.map((s) => s.videoId));
   return selected;
 }
 

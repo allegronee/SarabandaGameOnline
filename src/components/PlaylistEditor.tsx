@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Database,
   Dices,
   Download,
   FileAudio,
@@ -27,6 +28,7 @@ import {
   Shuffle,
   Sparkles,
   Square,
+  Star,
   Trash2,
   Upload,
   Wand2,
@@ -69,6 +71,19 @@ import {
   savePlaylistToActiveAccount,
   type UserProfile,
 } from '../utils/accounts';
+import {
+  addSongToDatabase,
+  createCustomPreset,
+  deleteCustomPreset,
+  exportDatabaseJson,
+  getAllDatabaseSongs,
+  importDatabaseJson,
+  loadCustomPresets,
+  removeCustomSongFromDatabase,
+  sampleSongsFromDatabase,
+  type CustomCategoryPreset,
+  type DatabaseSong,
+} from '../utils/songDatabase';
 
 interface PlaylistEditorProps {
   tracks: Track[];
@@ -84,7 +99,7 @@ interface PlaylistEditorProps {
   defaultAutoCueStrategy?: AutoStartStrategy;
 }
 
-type AddHubTab = 'auto' | 'search' | 'links' | 'local';
+type AddHubTab = 'auto' | 'database' | 'search' | 'links' | 'local';
 
 function cyclePlayStyle(current?: TrackPlayStyle): TrackPlayStyle {
   if (current === 'instrumental') return 'reverse';
@@ -125,6 +140,23 @@ export function PlaylistEditor({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const dbJsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Internal Song Database & Player-Creatable Presets state
+  const [dbSongs, setDbSongs] = useState<DatabaseSong[]>(() => getAllDatabaseSongs());
+  const [customPresets, setCustomPresets] = useState<CustomCategoryPreset[]>(() => loadCustomPresets());
+  const [dbFilter, setDbFilter] = useState('');
+  const [showAddDbSongForm, setShowAddDbSongForm] = useState(false);
+  const [newDbUrl, setNewDbUrl] = useState('');
+  const [newDbTitle, setNewDbTitle] = useState('');
+  const [newDbArtist, setNewDbArtist] = useState('');
+  const [newDbTags, setNewDbTags] = useState('');
+  const [newDbAuthor, setNewDbAuthor] = useState(() => account?.displayName || '');
+  const [showCreatePresetForm, setShowCreatePresetForm] = useState(false);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [newPresetEmoji, setNewPresetEmoji] = useState('⭐');
+  const [newPresetKeywords, setNewPresetKeywords] = useState('');
+  const [newPresetAuthor, setNewPresetAuthor] = useState(() => account?.displayName || '');
 
   // YouTube Direct Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -412,29 +444,68 @@ export function PlaylistEditor({
       const useInstrumental = Boolean(
         !useReverse && (params.preset?.instrumentalOnly || genStyleFilter === 'instrumental')
       );
+      const effectiveStyle: TrackPlayStyle | undefined = useReverse
+        ? 'reverse'
+        : useInstrumental
+        ? 'instrumental'
+        : undefined;
 
-      // Always fetch ORIGINAL songs from YouTube — the program generates Reverse (PCM) & Instrumental (DSP) itself!
-      const picked = await generateSmartYouTubeTracks({
-        keywords: params.preset ? params.preset.defaultKeywords : kw,
-        seedQueries: params.preset?.queries,
-        count: safeCount,
+      // 1. Sample instant diverse hits from the Internal + Player-Created Song Database (up to ~45% of requested count)
+      const dbKeywords = params.preset ? `${params.preset.name} ${params.preset.defaultKeywords}` : kw;
+      const dbQuota = Math.max(1, Math.min(safeCount, Math.floor(safeCount * 0.45)));
+      const dbSampled = sampleSongsFromDatabase({
+        keywords: dbKeywords,
+        count: dbQuota,
         excludeVideoIds: existingIds,
         excludeTracks: isReplace ? [] : tracks.map((t) => ({ title: t.title, artist: t.artist })),
-        onProgress: (msg) => setGenProgress(msg),
-        signal: controller.signal,
       });
+
+      const dbTracks: Track[] = dbSampled.map((s) => ({
+        id: createTrackId(),
+        title: s.title,
+        artist: s.artist,
+        source: 'youtube',
+        youtubeId: s.youtubeId,
+        youtubeUrl: `https://www.youtube.com/watch?v=${s.youtubeId}`,
+        startTime: genAutoSkipIntro ? s.startTime ?? 16 : 0,
+        embedStatus: 'untested',
+        playStyle: effectiveStyle,
+      }));
+
+      const combinedExcludeIds = new Set(existingIds);
+      const combinedExcludeTracks = isReplace ? [] : tracks.map((t) => ({ title: t.title, artist: t.artist }));
+      for (const dt of dbTracks) {
+        if (dt.youtubeId) combinedExcludeIds.add(dt.youtubeId);
+        combinedExcludeTracks.push({ title: dt.title, artist: dt.artist });
+      }
+
+      const remainingNeed = Math.max(0, safeCount - dbTracks.length);
+      let ytPicked: YouTubeSearchResult[] = [];
+      if (remainingNeed > 0) {
+        try {
+          // 2. Always fetch ORIGINAL songs from YouTube (deep randomized pool — never just the first results!)
+          ytPicked = await generateSmartYouTubeTracks({
+            keywords: params.preset ? params.preset.defaultKeywords : kw,
+            seedQueries: params.preset?.queries,
+            count: remainingNeed,
+            excludeVideoIds: combinedExcludeIds,
+            excludeTracks: combinedExcludeTracks,
+            onProgress: (msg) => setGenProgress(msg),
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          // If YouTube had a hiccup, top up from the Internal Database so generation NEVER fails!
+          if (dbTracks.length === 0) {
+            throw err;
+          }
+        }
+      }
 
       if (controller.signal.aborted) return;
 
-      if (picked.length === 0) {
-        setGenError('Nessun nuovo brano trovato senza duplicati. Prova con parole chiave diverse o Sostituisci.');
-        return;
-      }
-
-      telemetryRecordYouTubeSearch(params.preset ? `Preset: ${params.preset.name}` : `Auto(${safeCount}): ${kw}`);
-
-      const generatedTracks: Track[] = await Promise.all(
-        picked.map(async (item) => {
+      const ytTracks: Track[] = await Promise.all(
+        ytPicked.map(async (item) => {
           const baseTrack: Track = {
             id: createTrackId(),
             title: item.title,
@@ -445,7 +516,7 @@ export function PlaylistEditor({
             startTime: 0,
             durationSec: item.durationSec > 0 ? item.durationSec : undefined,
             embedStatus: 'untested',
-            playStyle: useReverse ? 'reverse' : useInstrumental ? 'instrumental' : undefined,
+            playStyle: effectiveStyle,
           };
           if (genAutoSkipIntro) {
             baseTrack.startTime = await computeAutoStartTime(baseTrack, defaultAutoCueStrategy);
@@ -453,6 +524,15 @@ export function PlaylistEditor({
           return baseTrack;
         })
       );
+
+      const generatedTracks = [...dbTracks, ...ytTracks].sort(() => Math.random() - 0.5);
+
+      if (generatedTracks.length === 0) {
+        setGenError('Nessun nuovo brano trovato senza duplicati. Prova con parole chiave diverse o Sostituisci.');
+        return;
+      }
+
+      telemetryRecordYouTubeSearch(params.preset ? `Preset: ${params.preset.name}` : `Auto(${safeCount}): ${kw}`);
 
       if (isReplace) {
         onChange(generatedTracks);
@@ -807,6 +887,180 @@ export function PlaylistEditor({
     flash(`Punto di partenza impostato a ${sec}s!`);
   };
 
+  const handleSampleFromDatabase = (keywordsOverride?: string) => {
+    const safeCount = Math.min(30, Math.max(1, Math.round(genCount || 10)));
+    const isReplace = genMode === 'replace' || tracks.length === 0;
+    const existingIds = isReplace
+      ? new Set<string>()
+      : new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
+    const picked = sampleSongsFromDatabase({
+      keywords: keywordsOverride ?? dbFilter,
+      count: safeCount,
+      excludeVideoIds: existingIds,
+      excludeTracks: isReplace ? [] : tracks.map((t) => ({ title: t.title, artist: t.artist })),
+    });
+    if (picked.length === 0) {
+      flash('Nessun nuovo brano corrispondente nel Database interno (prova altri tag o Sostituisci).');
+      return;
+    }
+    const effectiveStyle: TrackPlayStyle | undefined =
+      genStyleFilter === 'reverse' ? 'reverse' : genStyleFilter === 'instrumental' ? 'instrumental' : undefined;
+    const nextTracks: Track[] = picked.map((s) => ({
+      id: createTrackId(),
+      title: s.title,
+      artist: s.artist,
+      source: 'youtube',
+      youtubeId: s.youtubeId,
+      youtubeUrl: `https://www.youtube.com/watch?v=${s.youtubeId}`,
+      startTime: genAutoSkipIntro ? s.startTime ?? 15 : 0,
+      embedStatus: 'untested',
+      playStyle: effectiveStyle,
+    }));
+    onChange(isReplace ? nextTracks : [...tracks, ...nextTracks]);
+    flash(`⚡ Pescati ${nextTracks.length} brani unici dal Database Interno!`);
+  };
+
+  const handleLoadCustomPreset = (preset: CustomCategoryPreset) => {
+    const isReplace = genMode === 'replace' || tracks.length === 0;
+    if (preset.tracks.length > 0) {
+      const existingIds = isReplace
+        ? new Set<string>()
+        : new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
+      const loaded: Track[] = preset.tracks
+        .filter((t) => !existingIds.has(t.youtubeId))
+        .map((t) => ({
+          id: createTrackId(),
+          title: t.title,
+          artist: t.artist,
+          source: 'youtube',
+          youtubeId: t.youtubeId,
+          youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
+          startTime: t.startTime,
+          playStyle: t.playStyle ?? preset.playStyle,
+          pointsMultiplier: t.pointsMultiplier,
+          embedStatus: 'untested',
+        }));
+      if (loaded.length === 0) {
+        flash(`I brani di "${preset.name}" sono già in scaletta!`);
+        return;
+      }
+      onChange(isReplace ? loaded : [...tracks, ...loaded]);
+      flash(`⭐ Caricato preset "${preset.name}" (${loaded.length} brani di ${preset.authorName})!`);
+    } else {
+      setGenKeywords(preset.keywords);
+      void handleGeneratePlaylist({ keywords: preset.keywords });
+    }
+  };
+
+  const handleAddCustomDbSong = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseYouTubeUrl(newDbUrl.trim());
+    const ytId = parsed?.videoId || (/^[a-zA-Z0-9_-]{11}$/.test(newDbUrl.trim()) ? newDbUrl.trim() : '');
+    if (!ytId) {
+      flash('Inserisci un link YouTube o un ID video valido (11 caratteri).');
+      return;
+    }
+    let title = newDbTitle.trim();
+    let artist = newDbArtist.trim();
+    if (!title) {
+      const meta = await fetchYouTubeMetadata(ytId);
+      title = meta?.title || `Brano (${ytId})`;
+      artist = artist || meta?.artist || 'Artista';
+    }
+    const tags = newDbTags
+      .split(/[,;#]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const res = addSongToDatabase({
+      title,
+      artist: artist || 'Artista',
+      youtubeId: ytId,
+      tags,
+      startTime: parsed?.startTime ?? 15,
+      addedBy: newDbAuthor.trim() || account?.displayName || 'Giocatore',
+    });
+    if (!res.added) {
+      flash(res.reason || 'Brano già presente nel database.');
+      return;
+    }
+    setDbSongs(getAllDatabaseSongs());
+    setNewDbUrl('');
+    setNewDbTitle('');
+    setNewDbArtist('');
+    setNewDbTags('');
+    setShowAddDbSongForm(false);
+    flash(`📚 "${title}" salvato nel Database Brani!`);
+  };
+
+  const handleCreateCustomPreset = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPresetName.trim()) return;
+    const created = createCustomPreset({
+      name: newPresetName,
+      emoji: newPresetEmoji || '⭐',
+      keywords: newPresetKeywords || newPresetName,
+      authorName: newPresetAuthor.trim() || account?.displayName || 'Giocatore',
+      tracks: tracks.filter((t) => t.source === 'youtube' && t.youtubeId),
+    });
+    setCustomPresets(loadCustomPresets());
+    setNewPresetName('');
+    setNewPresetKeywords('');
+    setShowCreatePresetForm(false);
+    flash(
+      `⭐ Preset "${created.name}" creato${created.tracks.length > 0 ? ` con ${created.tracks.length} brani` : ''}!`
+    );
+  };
+
+  const handleQuickSaveToDb = (item: { title: string; artist: string; videoId: string }) => {
+    const res = addSongToDatabase({
+      title: item.title,
+      artist: item.artist,
+      youtubeId: item.videoId,
+      tags: (lastSearchedQuery || item.artist || 'community').split(/\s+/).slice(0, 4),
+      addedBy: account?.displayName || 'Giocatore',
+    });
+    if (res.added) {
+      setDbSongs(getAllDatabaseSongs());
+      flash(`📚 "${item.title}" aggiunto al Database Brani!`);
+    } else {
+      flash(res.reason || 'Già presente nel database.');
+    }
+  };
+
+  const handleExportDbJson = () => {
+    const json = exportDatabaseJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sarabanda-database-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportDbJson = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const { addedSongs, addedPresets } = importDatabaseJson(text);
+      setDbSongs(getAllDatabaseSongs());
+      setCustomPresets(loadCustomPresets());
+      flash(`Importati ${addedSongs} brani e ${addedPresets} preset nel Database!`);
+    } catch {
+      flash('File Database JSON non valido.');
+    }
+  };
+
+  const filteredDbSongs = useMemo(() => {
+    const q = dbFilter.trim().toLowerCase();
+    if (!q) return dbSongs;
+    const toks = q.split(/\s+/).filter(Boolean);
+    return dbSongs.filter((s) => {
+      const hay = `${s.title} ${s.artist} ${s.tags.join(' ')} ${s.addedBy || ''}`.toLowerCase();
+      return toks.every((tok) => hay.includes(tok));
+    });
+  }, [dbSongs, dbFilter]);
+
   const ytCount = tracks.filter((t) => t.source === 'youtube').length;
   const existingYoutubeIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
 
@@ -832,6 +1086,7 @@ export function PlaylistEditor({
             {(
               [
                 { id: 'auto', label: 'Auto & Preset', icon: Sparkles, accent: 'bg-amber-500 text-slate-950' },
+                { id: 'database', label: `Database (${dbSongs.length})`, icon: Database, accent: 'bg-emerald-500 text-slate-950' },
                 { id: 'search', label: 'Cerca YouTube', icon: Search, accent: 'bg-fuchsia-600 text-white' },
                 { id: 'links', label: 'Link / Playlist', icon: Link2, accent: 'bg-rose-600 text-white' },
                 { id: 'local', label: 'MP3 Locali', icon: FileAudio, accent: 'bg-cyan-500 text-slate-950' },
@@ -1042,6 +1297,101 @@ export function PlaylistEditor({
               })}
             </div>
 
+            {/* Player-Created Custom Presets Shelf */}
+            <div className="pt-2 border-t border-white/10 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-extrabold text-amber-200 flex items-center gap-1.5">
+                  <Star className="w-3.5 h-3.5 text-amber-400" /> Preset Creati dai Giocatori ({customPresets.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreatePresetForm((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 py-1 text-[11px] font-extrabold text-amber-100 cursor-pointer transition"
+                >
+                  <Plus className="w-3 h-3" /> {tracks.length > 0 ? 'Salva scaletta come Preset' : 'Crea Preset'}
+                </button>
+              </div>
+
+              {showCreatePresetForm && (
+                <form
+                  onSubmit={handleCreateCustomPreset}
+                  className="rounded-xl border border-amber-400/40 bg-black/45 p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                >
+                  <input
+                    type="text"
+                    value={newPresetEmoji}
+                    onChange={(e) => setNewPresetEmoji(e.target.value.slice(0, 4))}
+                    placeholder="⭐"
+                    className="sm:col-span-1 rounded-lg bg-black/50 border border-white/15 px-2 py-1.5 text-center text-sm"
+                    title="Emoji"
+                  />
+                  <input
+                    type="text"
+                    value={newPresetName}
+                    onChange={(e) => setNewPresetName(e.target.value)}
+                    placeholder="Nome preset (es. Serata Trash 2000)"
+                    required
+                    className="sm:col-span-4 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <input
+                    type="text"
+                    value={newPresetKeywords}
+                    onChange={(e) => setNewPresetKeywords(e.target.value)}
+                    placeholder="Parole chiave / tag"
+                    className="sm:col-span-3 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <input
+                    type="text"
+                    value={newPresetAuthor}
+                    onChange={(e) => setNewPresetAuthor(e.target.value)}
+                    placeholder="Creato da..."
+                    className="sm:col-span-2 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="submit"
+                    className="sm:col-span-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs py-1.5 px-2 cursor-pointer"
+                  >
+                    Salva
+                  </button>
+                </form>
+              )}
+
+              {customPresets.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                  {customPresets.map((cp) => (
+                    <div
+                      key={cp.id}
+                      className="rounded-xl border border-amber-400/40 bg-amber-500/12 p-2.5 flex flex-col justify-between gap-1.5 group"
+                    >
+                      <div className="flex items-start justify-between gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleLoadCustomPreset(cp)}
+                          className="text-left flex-1 min-w-0 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-base leading-none">{cp.emoji}</span>
+                            <span className="font-bold text-xs text-white truncate">{cp.name}</span>
+                          </div>
+                          <div className="text-[10px] text-amber-200/80 truncate mt-0.5">
+                            di {cp.authorName} • {cp.tracks.length > 0 ? `${cp.tracks.length} brani` : cp.keywords}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCustomPresets(deleteCustomPreset(cp.id))}
+                          className="p-1 rounded-md text-white/40 hover:text-rose-300 hover:bg-rose-500/20 cursor-pointer shrink-0"
+                          title="Elimina preset"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {genProgress && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2">
@@ -1067,6 +1417,240 @@ export function PlaylistEditor({
                 {genError}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Tab 1B: Internal & Player-Creatable Song Database */}
+        {addPanelOpen && addTab === 'database' && (
+          <div className="p-4 space-y-3 bg-gradient-to-br from-emerald-950/25 via-teal-950/20 to-indigo-950/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-sm text-emerald-200 flex items-center gap-1.5">
+                  <Database className="w-4 h-4 text-emerald-400" /> Database Brani Interno & Community ({dbSongs.length})
+                </div>
+                <p className="text-[11px] text-white/60">
+                  Pesca brani casuali in 0ms per keyword/tag senza ripetere sempre gli stessi risultati, oppure aggiungi
+                  nuove canzoni permanenti al database!
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAddDbSongForm((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-2.5 py-1.5 text-[11px] font-black cursor-pointer transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Aggiungi brano al DB
+                </button>
+                <input
+                  ref={dbJsonInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleImportDbJson(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => dbJsonInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-2 py-1.5 text-[11px] font-bold text-white/80 cursor-pointer"
+                  title="Importa brani e preset condivisi da file JSON"
+                >
+                  <Upload className="w-3 h-3" /> Importa DB
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportDbJson}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-2 py-1.5 text-[11px] font-bold text-white/80 cursor-pointer"
+                  title="Esporta i tuoi brani e preset custom per condividerli"
+                >
+                  <Download className="w-3 h-3" /> Esporta DB
+                </button>
+              </div>
+            </div>
+
+            {showAddDbSongForm && (
+              <form
+                onSubmit={handleAddCustomDbSong}
+                className="rounded-xl border border-emerald-400/40 bg-black/45 p-3 grid grid-cols-1 sm:grid-cols-12 gap-2"
+              >
+                <input
+                  type="text"
+                  value={newDbUrl}
+                  onChange={(e) => setNewDbUrl(e.target.value)}
+                  placeholder="Link YouTube o ID video *"
+                  required
+                  className="sm:col-span-4 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="text"
+                  value={newDbTitle}
+                  onChange={(e) => setNewDbTitle(e.target.value)}
+                  placeholder="Titolo (auto se vuoto)"
+                  className="sm:col-span-3 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="text"
+                  value={newDbArtist}
+                  onChange={(e) => setNewDbArtist(e.target.value)}
+                  placeholder="Artista"
+                  className="sm:col-span-2 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="text"
+                  value={newDbTags}
+                  onChange={(e) => setNewDbTags(e.target.value)}
+                  placeholder="Tag (es. rock, anni 90)"
+                  className="sm:col-span-3 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="text"
+                  value={newDbAuthor}
+                  onChange={(e) => setNewDbAuthor(e.target.value)}
+                  placeholder="Aggiunto da (nome giocatore)"
+                  className="sm:col-span-4 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+                <div className="sm:col-span-8 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddDbSongForm(false)}
+                    className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold text-white/75 cursor-pointer"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs px-4 py-1.5 cursor-pointer"
+                  >
+                    Salva nel Database
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Filter + Instant Random Draw Bar */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={dbFilter}
+                  onChange={(e) => setDbFilter(e.target.value)}
+                  placeholder="Filtra per genere, decennio, artista o tag (es. sanremo, anni 80, rock, anime, party...)"
+                  className="w-full rounded-xl bg-black/45 border border-white/15 pl-9 pr-8 py-2 text-xs sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-emerald-400"
+                />
+                {dbFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setDbFilter('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleSampleFromDatabase()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 text-slate-950 px-4 py-2 text-xs font-black cursor-pointer shrink-0 shadow"
+              >
+                <Dices className="w-4 h-4" /> Pesca {genCount} casuali
+              </button>
+            </div>
+
+            {/* Quick Tag Chips */}
+            <div className="flex flex-wrap gap-1.5">
+              {['italiani', 'sanremo', 'anni 80', 'anni 90', 'rock', 'pop', 'dance', 'rap', 'anime', 'disney', 'party', 'community'].map(
+                (tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setDbFilter((cur) => (cur.toLowerCase() === tag ? '' : tag))}
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold cursor-pointer transition border ${
+                      dbFilter.toLowerCase() === tag
+                        ? 'border-emerald-300 bg-emerald-400 text-slate-950'
+                        : 'border-white/12 bg-white/5 text-white/70 hover:bg-white/12 hover:text-white'
+                    }`}
+                  >
+                    #{tag}
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* Filtered Song List */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+              {filteredDbSongs.slice(0, 60).map((song) => {
+                const already = existingYoutubeIds.has(song.youtubeId);
+                return (
+                  <div
+                    key={song.id}
+                    className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
+                      already
+                        ? 'border-emerald-400/35 bg-emerald-950/25'
+                        : 'border-white/10 bg-black/35 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                        <span className="truncate">{song.title}</span>
+                        {song.isCustom && (
+                          <span className="rounded bg-amber-500/25 border border-amber-400/40 px-1 text-[9px] font-extrabold text-amber-200 shrink-0">
+                            di {song.addedBy}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-white/60 truncate">
+                        {song.artist} • {song.tags.slice(0, 3).map((t) => `#${t}`).join(' ')}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {song.isCustom && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            removeCustomSongFromDatabase(song.id);
+                            setDbSongs(getAllDatabaseSongs());
+                          }}
+                          className="p-1 rounded-md text-white/40 hover:text-rose-300 cursor-pointer"
+                          title="Rimuovi dal database"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={already}
+                        onClick={() => {
+                          const newTrack: Track = {
+                            id: createTrackId(),
+                            title: song.title,
+                            artist: song.artist,
+                            source: 'youtube',
+                            youtubeId: song.youtubeId,
+                            youtubeUrl: `https://www.youtube.com/watch?v=${song.youtubeId}`,
+                            startTime: genAutoSkipIntro ? song.startTime ?? 15 : 0,
+                            embedStatus: 'untested',
+                            playStyle:
+                              genStyleFilter !== 'normal' ? genStyleFilter : undefined,
+                          };
+                          onChange([...tracks, newTrack]);
+                          flash(`Aggiunto "${song.title}" dal Database!`);
+                        }}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-extrabold ${
+                          already
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                        }`}
+                      >
+                        {already ? '✓' : '+ Aggiungi'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -1358,26 +1942,37 @@ export function PlaylistEditor({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={alreadyAdded}
-                          onClick={() => handleAddSearchResult(item)}
-                          className={`shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-extrabold transition ${
-                            alreadyAdded
-                              ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 cursor-default'
-                              : 'bg-fuchsia-600 hover:bg-fuchsia-500 text-white shadow cursor-pointer'
-                          }`}
-                        >
-                          {alreadyAdded ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" /> Aggiunto
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3.5 h-3.5" /> Aggiungi
-                            </>
-                          )}
-                        </button>
+                        {/* 1-Click Add & Save-to-DB Buttons */}
+                        <div className="flex flex-col gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={alreadyAdded}
+                            onClick={() => handleAddSearchResult(item)}
+                            className={`inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition ${
+                              alreadyAdded
+                                ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 cursor-default'
+                                : 'bg-fuchsia-600 hover:bg-fuchsia-500 text-white shadow cursor-pointer'
+                            }`}
+                          >
+                            {alreadyAdded ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" /> Aggiunto
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" /> Aggiungi
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickSaveToDb(item)}
+                            className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/35 px-2 py-0.5 text-[10px] font-bold text-emerald-200 cursor-pointer transition"
+                            title="Salva questo brano nel Database Interno"
+                          >
+                            <Database className="w-2.5 h-2.5" /> + DB
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

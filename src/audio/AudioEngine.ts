@@ -52,6 +52,7 @@ export class AudioEngine {
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterUserGain: GainNode | null = null;
   private localAutoGain: GainNode | null = null;
   private normalGain: GainNode | null = null;
   private vocalCancelGain: GainNode | null = null;
@@ -198,43 +199,85 @@ export class AudioEngine {
   }
 
   private getEffectiveYoutubeVolume(): number {
+    if (this.volume <= 0) return 0;
     if (!this.autoNormalize) return Math.round(this.volume);
     const scaled = this.volume * NORMALIZED_YT_HEADROOM * this.currentTrackLoudnessComp;
-    return Math.round(Math.max(0, Math.min(100, scaled)));
+    return Math.round(Math.max(1, Math.min(100, scaled)));
   }
 
-  private getEffectiveDspGain(): number {
-    const base = this.volume / 100;
-    return this.autoNormalize ? base * DSP_REFERENCE_TRIM : base;
+  /** Fixed pre-compressor trim that aligns TARGET_LOUDNESS_RMS with YouTube's -14 LUFS ceiling */
+  private getPreCompressorDspTrim(): number {
+    return this.autoNormalize ? DSP_REFERENCE_TRIM : 1.0;
+  }
+
+  /** Smooth perceptual manual volume curve (0% = true mute, 100% = full 1.0) applied AFTER compressor */
+  private getUserMasterGainValue(): number {
+    if (this.volume <= 0) return 0;
+    const norm = Math.max(0, Math.min(1, this.volume / 100));
+    return Math.pow(norm, 1.35);
   }
 
   private applyNormalizedOutputVolume() {
-    const baseGain = this.volume / 100;
-    // Local HTMLAudioElement stays at master user volume; localAutoGain handles loudness leveling inside Web Audio
-    this.localAudio.volume = this.autoNormalize ? Math.min(1, baseGain * DSP_REFERENCE_TRIM) : baseGain;
-    if (this.localAutoGain && this.audioCtx) {
+    const userGain = this.getUserMasterGainValue();
+
+    // If localAudio is connected to Web Audio, keep HTMLAudioElement at 1.0 so masterUserGain
+    // (post-compressor!) has 100% clean, linear-to-ear control from 0% to 100%.
+    this.localAudio.volume = this.localSourceConnected ? 1.0 : userGain;
+
+    if (this.localAutoGain) {
       const targetLocalGain = this.autoNormalize ? this.currentTrackLoudnessComp : 1.0;
-      try {
-        this.localAutoGain.gain.setTargetAtTime(targetLocalGain, this.audioCtx.currentTime, 0.12);
-      } catch {
+      if (this.audioCtx) {
+        try {
+          this.localAutoGain.gain.cancelScheduledValues(this.audioCtx.currentTime);
+          this.localAutoGain.gain.setTargetAtTime(targetLocalGain, this.audioCtx.currentTime, 0.1);
+        } catch {
+          this.localAutoGain.gain.value = targetLocalGain;
+        }
+      } else {
         this.localAutoGain.gain.value = targetLocalGain;
       }
     }
+
     if (this.dspGain) {
-      const g = this.getEffectiveDspGain();
+      const trim = this.getPreCompressorDspTrim();
       if (this.audioCtx) {
         try {
-          this.dspGain.gain.setTargetAtTime(g, this.audioCtx.currentTime, 0.05);
+          this.dspGain.gain.cancelScheduledValues(this.audioCtx.currentTime);
+          this.dspGain.gain.setTargetAtTime(trim, this.audioCtx.currentTime, 0.04);
         } catch {
-          this.dspGain.gain.value = g;
+          this.dspGain.gain.value = trim;
         }
       } else {
-        this.dspGain.gain.value = g;
+        this.dspGain.gain.value = trim;
       }
     }
+
+    // Master manual volume fader sits AFTER the compressor so dragging the slider ALWAYS works immediately!
+    if (this.masterUserGain) {
+      if (this.audioCtx) {
+        try {
+          const now = this.audioCtx.currentTime;
+          this.masterUserGain.gain.cancelScheduledValues(now);
+          this.masterUserGain.gain.setValueAtTime(this.masterUserGain.gain.value, now);
+          this.masterUserGain.gain.linearRampToValueAtTime(userGain, now + 0.03);
+        } catch {
+          this.masterUserGain.gain.value = userGain;
+        }
+      } else {
+        this.masterUserGain.gain.value = userGain;
+      }
+    }
+
     if (this.ytReady && this.ytPlayer) {
       try {
-        this.ytPlayer.setVolume(this.getEffectiveYoutubeVolume());
+        const ytVol = this.getEffectiveYoutubeVolume();
+        if (ytVol <= 0) {
+          this.ytPlayer.setVolume(0);
+          this.ytPlayer.mute();
+        } else {
+          this.ytPlayer.unMute();
+          this.ytPlayer.setVolume(ytVol);
+        }
       } catch {
         // ignore
       }
@@ -314,9 +357,9 @@ export class AudioEngine {
       }
       const instantRms = Math.sqrt(sumSq / this.localTimeDomainBuf.length);
       if (instantRms < 0.015) return; // Ignore silence / quiet pauses
-      const targetAtMaster = TARGET_LOUDNESS_RMS * (this.volume / 100) * DSP_REFERENCE_TRIM;
-      if (targetAtMaster < 0.01) return;
-      const errRatio = targetAtMaster / instantRms;
+      // Analyser sits BEFORE masterUserGain, so AGC targets fixed reference loudness independent of manual slider!
+      const targetPreFader = TARGET_LOUDNESS_RMS * DSP_REFERENCE_TRIM;
+      const errRatio = targetPreFader / instantRms;
       const curGain = this.localAutoGain.gain.value || 1.0;
       // Gentle slow slew toward target loudness (zero pumping!)
       const nextGain = Math.min(2.2, Math.max(0.45, curGain * (1 + (errRatio - 1) * 0.14)));
@@ -350,14 +393,20 @@ export class AudioEngine {
     if (this.audioCtx.state === 'suspended') {
       this.audioCtx.resume().catch(() => {});
     }
-    if (!this.analyser && this.audioCtx) {
+    // Post-compressor manual user volume fader -> speakers (ALWAYS responds smoothly 0%..100%!)
+    if (!this.masterUserGain && this.audioCtx) {
+      this.masterUserGain = this.audioCtx.createGain();
+      this.masterUserGain.gain.value = this.getUserMasterGainValue();
+      this.masterUserGain.connect(this.audioCtx.destination);
+    }
+    // Pre-fader analyser so equalizer & AGC stay accurate even when volume is turned low
+    if (!this.analyser && this.audioCtx && this.masterUserGain) {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 64;
       this.analyser.smoothingTimeConstant = 0.78;
-      this.analyser.connect(this.audioCtx.destination);
+      this.analyser.connect(this.masterUserGain);
     }
-    // Studio Broadcast Loudness Compressor right before the analyser/speakers
-    // Keeps Normal, Instrumental, and Reverse audio at a uniform, punchy level with zero clipping!
+    // Studio Broadcast Loudness Compressor right before analyser & manual master fader
     if (!this.masterCompressor && this.audioCtx && this.analyser) {
       this.masterCompressor = this.audioCtx.createDynamicsCompressor();
       this.masterCompressor.threshold.value = -16;
@@ -369,7 +418,7 @@ export class AudioEngine {
     }
     if (!this.dspGain && this.audioCtx && this.masterCompressor) {
       this.dspGain = this.audioCtx.createGain();
-      this.dspGain.gain.value = this.getEffectiveDspGain();
+      this.dspGain.gain.value = this.getPreCompressorDspTrim();
       this.dspGain.connect(this.masterCompressor);
     }
     return this.audioCtx;
@@ -432,6 +481,7 @@ export class AudioEngine {
 
       this.vocalCancelGain.connect(this.localAutoGain);
       this.localSourceConnected = true;
+      this.localAudio.volume = 1.0;
     } catch {
       // Fallback gracefully without FFT graph
     }
@@ -561,7 +611,10 @@ export class AudioEngine {
     // Loop short 30s highlight clips smoothly so the music never stops mid-round while players think
     src.loop = entry.isHighlightClip;
     src.connect(this.dspGain);
-    this.dspGain.gain.value = this.getEffectiveDspGain();
+    this.dspGain.gain.value = this.getPreCompressorDspTrim();
+    if (this.masterUserGain) {
+      this.masterUserGain.gain.value = this.getUserMasterGainValue();
+    }
 
     this.dspOffsetSec = safeOffset;
     this.dspStartedAtCtxTime = ctx.currentTime;
@@ -738,7 +791,14 @@ export class AudioEngine {
           events: {
             onReady: (e) => {
               this.ytReady = true;
-              e.target.setVolume(this.getEffectiveYoutubeVolume());
+              const ytVol = this.getEffectiveYoutubeVolume();
+              if (ytVol <= 0) {
+                e.target.setVolume(0);
+                e.target.mute();
+              } else {
+                e.target.unMute();
+                e.target.setVolume(ytVol);
+              }
               if (this.pendingYtCommand) {
                 const cmd = this.pendingYtCommand;
                 this.pendingYtCommand = null;
@@ -878,8 +938,14 @@ export class AudioEngine {
 
     this.runWhenYtReady(() => {
       if (!this.ytPlayer) return;
-      this.ytPlayer.unMute();
-      this.ytPlayer.setVolume(this.getEffectiveYoutubeVolume());
+      const ytVol = this.getEffectiveYoutubeVolume();
+      if (ytVol <= 0) {
+        this.ytPlayer.setVolume(0);
+        this.ytPlayer.mute();
+      } else {
+        this.ytPlayer.unMute();
+        this.ytPlayer.setVolume(ytVol);
+      }
       if (autoPlay) {
         this.ytPlayer.loadVideoById({ videoId, startSeconds: effectiveStart });
       } else {
@@ -956,8 +1022,14 @@ export class AudioEngine {
       });
     } else {
       this.runWhenYtReady(() => {
-        this.ytPlayer?.unMute();
-        this.ytPlayer?.setVolume(this.getEffectiveYoutubeVolume());
+        const ytVol = this.getEffectiveYoutubeVolume();
+        if (ytVol <= 0) {
+          this.ytPlayer?.setVolume(0);
+          this.ytPlayer?.mute();
+        } else {
+          this.ytPlayer?.unMute();
+          this.ytPlayer?.setVolume(ytVol);
+        }
         this.ytPlayer?.playVideo();
       });
     }

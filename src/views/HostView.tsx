@@ -2259,36 +2259,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             </div>
           </div>
 
-          {/* Center Mode Toggle */}
-          <div className="flex items-center rounded-xl bg-white/5 border border-white/10 p-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setControlMode('host')}
-              className={`px-2.5 xl:px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                controlMode === 'host'
-                  ? 'bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white shadow'
-                  : 'text-white/65 hover:text-white'
-              }`}
-            >
-              Con Conduttore
-            </button>
-            <button
-              type="button"
-              onClick={() => setControlMode('auto')}
-              className={`px-2.5 xl:px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                controlMode === 'auto'
-                  ? 'bg-gradient-to-r from-cyan-500 to-indigo-500 text-white shadow'
-                  : 'text-white/65 hover:text-white'
-              }`}
-            >
-              Automatica (Quiz)
-            </button>
-          </div>
-
           {/* Right Quick Actions */}
           <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2">
             {/* Volume & SFX */}
-            <div className="hidden lg:flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -2311,9 +2285,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   setVolume(v);
                   engine.setVolume(v);
                 }}
-                className="w-16 2xl:w-24 accent-fuchsia-500 cursor-pointer"
+                onInput={(e) => {
+                  const v = Number((e.target as HTMLInputElement).value);
+                  setVolume(v);
+                  engine.setVolume(v);
+                }}
+                className="w-20 sm:w-24 accent-fuchsia-500 cursor-pointer"
                 title={`Volume musica: ${volume}%`}
               />
+              <span className="text-[10px] font-mono font-bold text-white/70 w-7 text-right tabular-nums">
+                {volume}%
+              </span>
               <button
                 type="button"
                 onClick={() => {
