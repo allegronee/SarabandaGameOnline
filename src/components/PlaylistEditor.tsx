@@ -14,7 +14,9 @@ import {
   Download,
   FileAudio,
   FolderHeart,
+  Globe,
   GripVertical,
+  Heart,
   KeyRound,
   Link2,
   ListVideo,
@@ -73,14 +75,23 @@ import {
 } from '../utils/accounts';
 import {
   addSongToDatabase,
+  COMMUNITY_CATEGORY_LABELS,
   createCustomPreset,
   deleteCustomPreset,
+  deleteUserCommunityPlaylist,
   exportDatabaseJson,
+  getAllCommunityPlaylists,
   getAllDatabaseSongs,
+  getLikedCommunityIds,
   importDatabaseJson,
   loadCustomPresets,
+  publishCommunityPlaylist,
+  recordCommunityPlaylistPlay,
   removeCustomSongFromDatabase,
   sampleSongsFromDatabase,
+  toggleCommunityPlaylistLike,
+  type CommunityCategoryId,
+  type CommunityPlaylist,
   type CustomCategoryPreset,
   type DatabaseSong,
 } from '../utils/songDatabase';
@@ -126,7 +137,24 @@ export function PlaylistEditor({
   onEnableCustomMix,
   defaultAutoCueStrategy = 'skip_intro',
 }: PlaylistEditorProps) {
-  // Collapsible 4-tab "Aggiungi Brani" hub (starts open when playlist is empty)
+  // Top-level 2-section switcher: "Crea tu" vs "Community"
+  const [playlistSection, setPlaylistSection] = useState<'create' | 'community'>('create');
+
+  // Community Playlists Gallery state
+  const [communityPlaylists, setCommunityPlaylists] = useState<CommunityPlaylist[]>(() => getAllCommunityPlaylists());
+  const [likedCommunityIds, setLikedCommunityIds] = useState<Set<string>>(() => getLikedCommunityIds());
+  const [communityCategory, setCommunityCategory] = useState<'all' | 'mine' | CommunityCategoryId>('all');
+  const [communitySearch, setCommunitySearch] = useState('');
+  const [expandedCommunityId, setExpandedCommunityId] = useState<string | null>(null);
+  const [showPublishCommunityForm, setShowPublishCommunityForm] = useState(false);
+  const [pubName, setPubName] = useState('');
+  const [pubEmoji, setPubEmoji] = useState('🌟');
+  const [pubAuthor, setPubAuthor] = useState(() => account?.displayName || '');
+  const [pubCategory, setPubCategory] = useState<CommunityCategoryId>('italiane');
+  const [pubDifficulty, setPubDifficulty] = useState<CommunityPlaylist['difficulty']>('Media');
+  const [pubDesc, setPubDesc] = useState('');
+
+  // Collapsible 5-tab "Aggiungi Brani" hub inside "Crea tu" (starts open when playlist is empty)
   const [addPanelOpen, setAddPanelOpen] = useState(() => tracks.length === 0);
   const [addTab, setAddTab] = useState<AddHubTab>('auto');
 
@@ -1045,11 +1073,96 @@ export function PlaylistEditor({
       const { addedSongs, addedPresets } = importDatabaseJson(text);
       setDbSongs(getAllDatabaseSongs());
       setCustomPresets(loadCustomPresets());
-      flash(`Importati ${addedSongs} brani e ${addedPresets} preset nel Database!`);
+      setCommunityPlaylists(getAllCommunityPlaylists());
+      flash(`Importati ${addedSongs} brani e ${addedPresets} preset/playlist nel Database!`);
     } catch {
       flash('File Database JSON non valido.');
     }
   };
+
+  const handleUseCommunityPlaylist = (pl: CommunityPlaylist, mode: 'replace' | 'append') => {
+    const existingIds =
+      mode === 'replace'
+        ? new Set<string>()
+        : new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
+
+    const incoming: Track[] = pl.tracks
+      .filter((t) => !existingIds.has(t.youtubeId))
+      .map((t) => ({
+        id: createTrackId(),
+        title: t.title,
+        artist: t.artist,
+        source: 'youtube',
+        youtubeId: t.youtubeId,
+        youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
+        startTime: t.startTime,
+        playStyle: t.playStyle,
+        pointsMultiplier: t.pointsMultiplier,
+        embedStatus: 'untested',
+      }));
+
+    if (incoming.length === 0) {
+      flash(`Tutti i brani di "${pl.name}" sono già nella tua scaletta!`);
+      return;
+    }
+
+    onChange(mode === 'replace' ? incoming : [...tracks, ...incoming]);
+    recordCommunityPlaylistPlay(pl.id);
+    setCommunityPlaylists(getAllCommunityPlaylists());
+
+    const hasCustomMix = incoming.some(
+      (t) => (t.playStyle && t.playStyle !== 'normal') || (t.pointsMultiplier ?? 1) > 1
+    );
+    if (hasCustomMix && mode === 'replace') {
+      onEnableCustomMix?.();
+    }
+
+    flash(
+      mode === 'replace'
+        ? `🌍 Playlist "${pl.name}" (${incoming.length} brani di ${pl.author}) caricata!`
+        : `🌍 Aggiunti ${incoming.length} brani da "${pl.name}" alla tua scaletta!`
+    );
+  };
+
+  const handlePublishToCommunity = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pubName.trim()) return;
+    const created = publishCommunityPlaylist({
+      name: pubName,
+      emoji: pubEmoji,
+      description: pubDesc,
+      author: pubAuthor || account?.displayName || 'Giocatore',
+      category: pubCategory,
+      difficulty: pubDifficulty,
+      tracks,
+    });
+    if (!created) {
+      flash('Aggiungi almeno un brano YouTube alla scaletta prima di pubblicarla nella Community!');
+      return;
+    }
+    setCommunityPlaylists(getAllCommunityPlaylists());
+    setPubName('');
+    setPubDesc('');
+    setShowPublishCommunityForm(false);
+    setPlaylistSection('community');
+    setCommunityCategory('all');
+    flash(`🌍 "${created.name}" pubblicata nella Community con ${created.tracks.length} brani!`);
+  };
+
+  const filteredCommunityPlaylists = useMemo(() => {
+    const q = communitySearch.trim().toLowerCase();
+    return communityPlaylists.filter((pl) => {
+      if (communityCategory === 'mine' && !pl.isUserPublished) return false;
+      if (communityCategory !== 'all' && communityCategory !== 'mine' && pl.category !== communityCategory) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${pl.name} ${pl.description} ${pl.author} ${pl.tags.join(' ')} ${pl.tracks
+        .map((t) => `${t.title} ${t.artist}`)
+        .join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [communityPlaylists, communityCategory, communitySearch]);
 
   const filteredDbSongs = useMemo(() => {
     const q = dbFilter.trim().toLowerCase();
@@ -1078,7 +1191,426 @@ export function PlaylistEditor({
 
   return (
     <div className="space-y-4">
-      {/* Collapsible 4-Tab "Aggiungi Brani" Hub */}
+      {/* TOP-LEVEL 2-SECTION SWITCHER: "Crea tu" vs "Community" */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setPlaylistSection('create')}
+          className={`rounded-2xl border border-b-4 px-4 py-3 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+            playlistSection === 'create'
+              ? 'border-fuchsia-300 border-b-fuchsia-800 bg-gradient-to-r from-fuchsia-600/90 to-indigo-600/90 text-white shadow-lg shadow-fuchsia-600/25'
+              : 'border-white/12 border-b-black/40 bg-white/[0.04] hover:bg-white/[0.08] text-white/80'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-black/25 flex items-center justify-center shrink-0">
+              <Wand2 className="w-5 h-5 text-amber-300" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-display text-sm sm:text-base font-black leading-tight">Crea tu</div>
+              <div className={`text-[11px] truncate ${playlistSection === 'create' ? 'text-white/85' : 'text-white/55'}`}>
+                Preset, Database, YouTube & MP3
+              </div>
+            </div>
+          </div>
+          <span className="rounded-lg bg-black/30 px-2 py-0.5 text-[11px] font-extrabold shrink-0">
+            {tracks.length} brani
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPlaylistSection('community')}
+          className={`rounded-2xl border border-b-4 px-4 py-3 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+            playlistSection === 'community'
+              ? 'border-emerald-300 border-b-emerald-800 bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-lg shadow-emerald-500/25'
+              : 'border-white/12 border-b-black/40 bg-white/[0.04] hover:bg-white/[0.08] text-white/80'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                playlistSection === 'community' ? 'bg-black/15 text-slate-950' : 'bg-emerald-500/20 text-emerald-300'
+              }`}
+            >
+              <Globe className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-display text-sm sm:text-base font-black leading-tight">Community</div>
+              <div
+                className={`text-[11px] truncate ${
+                  playlistSection === 'community' ? 'text-slate-950/80 font-semibold' : 'text-white/55'
+                }`}
+              >
+                Playlist già pronte dai giocatori
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-lg px-2 py-0.5 text-[11px] font-black shrink-0 ${
+              playlistSection === 'community' ? 'bg-black/15 text-slate-950' : 'bg-emerald-500/20 text-emerald-200'
+            }`}
+          >
+            {communityPlaylists.length} playlist
+          </span>
+        </button>
+      </div>
+
+      {/* SECTION B: COMMUNITY PLAYLISTS GALLERY */}
+      {playlistSection === 'community' && (
+        <div className="space-y-4">
+          {feedback && (
+            <div className="rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3.5 py-2.5 text-xs font-semibold text-cyan-100 flex flex-wrap items-center justify-between gap-2">
+              <span>{feedback}</span>
+              {tracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPlaylistSection('create')}
+                  className="rounded-lg bg-white text-slate-950 px-2.5 py-1 text-[11px] font-black cursor-pointer"
+                >
+                  Modifica in Crea tu ({tracks.length})
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Community Search + Publish Bar */}
+          <div className="rounded-2xl border border-emerald-400/30 bg-black/30 p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={communitySearch}
+                  onChange={(e) => setCommunitySearch(e.target.value)}
+                  placeholder="Cerca playlist della community, autore (@...) o canzone contenuta..."
+                  className="w-full rounded-xl bg-black/45 border border-white/15 pl-9 pr-8 py-2 text-xs sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-emerald-400"
+                />
+                {communitySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCommunitySearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPublishCommunityForm((v) => !v)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-fuchsia-500 hover:brightness-110 text-slate-950 font-black text-xs px-4 py-2 cursor-pointer shrink-0 shadow"
+              >
+                <Plus className="w-4 h-4" /> Pubblica la tua scaletta ({ytCount})
+              </button>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {COMMUNITY_CATEGORY_LABELS.map((cat) => {
+                const active = communityCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setCommunityCategory(cat.id)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-extrabold cursor-pointer transition ${
+                      active
+                        ? 'border-emerald-300 bg-emerald-400 text-slate-950 shadow'
+                        : 'border-white/12 bg-white/5 text-white/75 hover:bg-white/12 hover:text-white'
+                    }`}
+                  >
+                    <span>{cat.emoji}</span>
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Inline Publish Playlist to Community Form */}
+            {showPublishCommunityForm && (
+              <form
+                onSubmit={handlePublishToCommunity}
+                className="rounded-xl border border-amber-400/45 bg-black/50 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between text-xs font-extrabold text-amber-200">
+                  <span>🌍 Pubblica la tua scaletta attuale ({ytCount} brani YouTube) nella Community</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPublishCommunityForm(false)}
+                    className="text-white/55 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {ytCount === 0 ? (
+                  <div className="text-xs text-rose-200 flex items-center justify-between gap-2">
+                    <span>La tua scaletta non ha ancora brani YouTube da pubblicare.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPublishCommunityForm(false);
+                        setPlaylistSection('create');
+                      }}
+                      className="rounded-lg bg-white text-slate-950 px-3 py-1 text-[11px] font-black cursor-pointer"
+                    >
+                      Vai a Crea tu
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      value={pubEmoji}
+                      onChange={(e) => setPubEmoji(e.target.value.slice(0, 4))}
+                      placeholder="🌟"
+                      className="sm:col-span-1 rounded-lg bg-black/50 border border-white/15 px-2 py-1.5 text-center text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={pubName}
+                      onChange={(e) => setPubName(e.target.value)}
+                      placeholder="Titolo playlist (es. Super Serata Anni 90) *"
+                      required
+                      className="sm:col-span-5 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                    />
+                    <input
+                      type="text"
+                      value={pubAuthor}
+                      onChange={(e) => setPubAuthor(e.target.value)}
+                      placeholder="@TuoNome"
+                      className="sm:col-span-3 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                    />
+                    <select
+                      value={pubCategory}
+                      onChange={(e) => setPubCategory(e.target.value as CommunityCategoryId)}
+                      className="sm:col-span-3 rounded-lg bg-[#140d35] border border-white/15 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                    >
+                      <option value="italiane">🇮🇹 Italiane & Sanremo</option>
+                      <option value="anni8090">📼 Anni '80 & '90</option>
+                      <option value="rock">🎸 Rock & Leggende</option>
+                      <option value="party">🎉 Party & Dance</option>
+                      <option value="anime_cinema">📺 Anime, TV & Disney</option>
+                      <option value="sfida_mix">🎛️ Mix / Reverse / Strum.</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={pubDesc}
+                      onChange={(e) => setPubDesc(e.target.value)}
+                      placeholder="Breve descrizione (opzionale)"
+                      className="sm:col-span-7 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                    />
+                    <select
+                      value={pubDifficulty}
+                      onChange={(e) => setPubDifficulty(e.target.value as CommunityPlaylist['difficulty'])}
+                      className="sm:col-span-2 rounded-lg bg-[#140d35] border border-white/15 px-2 py-1.5 text-xs text-white"
+                    >
+                      <option value="Facile">Facile</option>
+                      <option value="Media">Media</option>
+                      <option value="Difficile">Difficile</option>
+                      <option value="Mix Speciale">Mix Speciale</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="sm:col-span-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs py-1.5 px-3 cursor-pointer"
+                    >
+                      Pubblica ora
+                    </button>
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
+
+          {/* Community Playlists Grid */}
+          {filteredCommunityPlaylists.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-xs text-white/60 space-y-2">
+              <Globe className="w-8 h-8 text-emerald-300/50 mx-auto" />
+              <div className="font-bold text-white/80">
+                {communityCategory === 'mine'
+                  ? 'Non hai ancora pubblicato nessuna playlist nella Community.'
+                  : 'Nessuna playlist trovata con questi filtri.'}
+              </div>
+              {communityCategory === 'mine' && (
+                <button
+                  type="button"
+                  onClick={() => setShowPublishCommunityForm(true)}
+                  className="rounded-xl bg-amber-400 text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer"
+                >
+                  Pubblica la tua prima playlist
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredCommunityPlaylists.map((pl) => {
+                const isExpanded = expandedCommunityId === pl.id;
+                const isLiked = likedCommunityIds.has(pl.id);
+                const revCount = pl.tracks.filter((t) => t.playStyle === 'reverse').length;
+                const instCount = pl.tracks.filter((t) => t.playStyle === 'instrumental').length;
+                const multCount = pl.tracks.filter((t) => (t.pointsMultiplier ?? 1) > 1).length;
+
+                return (
+                  <div
+                    key={pl.id}
+                    className={`rounded-2xl border border-b-4 bg-gradient-to-br p-4 flex flex-col justify-between gap-3 shadow-lg ${pl.accentClass}`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="text-2xl leading-none mt-0.5 shrink-0">{pl.emoji}</span>
+                          <div className="min-w-0">
+                            <div className="font-display text-base font-black text-white leading-tight">
+                              {pl.name}
+                            </div>
+                            <div className="text-[11px] text-white/70 flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span className="font-bold text-cyan-200">{pl.author}</span>
+                              <span>•</span>
+                              <span>{pl.tracks.length} brani</span>
+                              <span>•</span>
+                              <span>{pl.plays.toLocaleString('it-IT')} partite</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextLikes = toggleCommunityPlaylistLike(pl.id);
+                              setLikedCommunityIds(new Set(nextLikes));
+                              setCommunityPlaylists(getAllCommunityPlaylists());
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-extrabold cursor-pointer transition ${
+                              isLiked
+                                ? 'border-rose-400 bg-rose-500/30 text-rose-100'
+                                : 'border-white/15 bg-black/30 text-white/75 hover:text-white'
+                            }`}
+                            title="Metti Mi piace"
+                          >
+                            <Heart className={`w-3 h-3 ${isLiked ? 'fill-rose-400 text-rose-400' : ''}`} />
+                            {pl.likes}
+                          </button>
+                          {pl.isUserPublished && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                deleteUserCommunityPlaylist(pl.id);
+                                setCommunityPlaylists(getAllCommunityPlaylists());
+                                flash(`Playlist "${pl.name}" rimossa dalla Community.`);
+                              }}
+                              className="p-1.5 rounded-lg bg-black/30 hover:bg-rose-500/30 text-white/55 hover:text-rose-200 cursor-pointer"
+                              title="Elimina la tua playlist pubblicata"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-white/75 leading-relaxed">{pl.description}</p>
+
+                      {/* Difficulty & Special Round Badges */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
+                        <span className="rounded-md bg-black/35 border border-white/15 px-2 py-0.5 text-white/85">
+                          {pl.difficulty}
+                        </span>
+                        {pl.isUserPublished && (
+                          <span className="rounded-md bg-amber-400/25 border border-amber-300/50 px-2 py-0.5 text-amber-200">
+                            ⭐ Tua Community
+                          </span>
+                        )}
+                        {revCount > 0 && (
+                          <span className="rounded-md bg-violet-500/25 border border-violet-400/45 px-2 py-0.5 text-violet-100">
+                            ⏪ {revCount} Reverse
+                          </span>
+                        )}
+                        {instCount > 0 && (
+                          <span className="rounded-md bg-pink-500/25 border border-pink-400/45 px-2 py-0.5 text-pink-100">
+                            🎹 {instCount} Strum.
+                          </span>
+                        )}
+                        {multCount > 0 && (
+                          <span className="rounded-md bg-amber-500/25 border border-amber-400/45 px-2 py-0.5 text-amber-200">
+                            ⚡ {multCount} Bonus x2/x3
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Expandable Tracklist Preview */}
+                      {isExpanded && (
+                        <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-1 max-h-48 overflow-y-auto">
+                          {pl.tracks.map((tr, i) => (
+                            <div
+                              key={`${pl.id}-${tr.youtubeId}-${i}`}
+                              className="flex items-center justify-between gap-2 text-[11px] py-0.5 border-b border-white/5 last:border-0"
+                            >
+                              <span className="truncate text-white/90">
+                                <span className="text-white/45 font-mono mr-1.5">{i + 1}.</span>
+                                <strong>{tr.title}</strong> <span className="text-white/60">— {tr.artist}</span>
+                              </span>
+                              <span className="flex items-center gap-1 shrink-0 text-[9px] font-black">
+                                {tr.playStyle === 'reverse' && (
+                                  <span className="rounded bg-violet-500/30 px-1 text-violet-100">⏪</span>
+                                )}
+                                {tr.playStyle === 'instrumental' && (
+                                  <span className="rounded bg-pink-500/30 px-1 text-pink-100">🎹</span>
+                                )}
+                                {(tr.pointsMultiplier ?? 1) > 1 && (
+                                  <span className="rounded bg-amber-400 text-slate-950 px-1">
+                                    x{tr.pointsMultiplier}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCommunityId(isExpanded ? null : pl.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-white/75 hover:text-white cursor-pointer"
+                      >
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {isExpanded ? 'Nascondi brani' : `Vedi ${pl.tracks.length} brani`}
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        {tracks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleUseCommunityPlaylist(pl, 'append')}
+                            className="inline-flex items-center gap-1 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[11px] font-extrabold text-white cursor-pointer transition"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> Aggiungi
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleUseCommunityPlaylist(pl, 'replace')}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer transition shadow"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" /> Usa playlist
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION A: "CREA TU" — PERSONAL PLAYLIST BUILDER */}
+      {playlistSection === 'create' && (
+      <>
+      {/* Collapsible 5-Tab "Aggiungi Brani" Hub */}
       <div className="rounded-2xl border border-white/12 bg-black/25 overflow-hidden">
         {/* Hub Header & Tab Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-white/[0.03] border-b border-white/10">
@@ -2213,6 +2745,19 @@ export function PlaylistEditor({
             <button
               type="button"
               onClick={() => {
+                setPlaylistSection('community');
+                setShowPublishCommunityForm(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 px-2.5 py-1.5 text-xs font-bold text-emerald-200 cursor-pointer transition"
+              title="Pubblica la tua scaletta nella sezione Community"
+            >
+              <Globe className="w-3.5 h-3.5" /> Pubblica
+            </button>
+          )}
+          {ytCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
                 if (!account) {
                   onRequestLogin?.();
                 } else {
@@ -2728,6 +3273,8 @@ export function PlaylistEditor({
             );
           })}
         </div>
+      )}
+      </>
       )}
     </div>
   );

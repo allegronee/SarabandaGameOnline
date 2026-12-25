@@ -419,10 +419,11 @@ export function sampleSongsFromDatabase(options: {
 export function exportDatabaseJson(): string {
   return JSON.stringify(
     {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       customSongs: loadCustomDatabaseSongs(),
       customPresets: loadCustomPresets(),
+      communityPlaylists: loadUserCommunityPlaylists(),
     },
     null,
     2
@@ -433,6 +434,7 @@ export function importDatabaseJson(raw: string): { addedSongs: number; addedPres
   const parsed = JSON.parse(raw) as {
     customSongs?: DatabaseSong[];
     customPresets?: CustomCategoryPreset[];
+    communityPlaylists?: CommunityPlaylist[];
   };
   let addedSongs = 0;
   let addedPresets = 0;
@@ -471,5 +473,472 @@ export function importDatabaseJson(raw: string): { addedSongs: number; addedPres
     }
   }
 
+  if (Array.isArray(parsed.communityPlaylists)) {
+    const existing = loadUserCommunityPlaylists();
+    const existingNames = new Set(existing.map((p) => p.name.toLowerCase()));
+    const toAdd: CommunityPlaylist[] = [];
+    for (const cp of parsed.communityPlaylists) {
+      if (!cp || !cp.name || !Array.isArray(cp.tracks) || existingNames.has(cp.name.toLowerCase())) continue;
+      toAdd.push({
+        ...cp,
+        id: `comm_usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        isUserPublished: true,
+      });
+      existingNames.add(cp.name.toLowerCase());
+      addedPresets++;
+    }
+    if (toAdd.length > 0) {
+      saveUserCommunityPlaylists([...toAdd, ...existing]);
+    }
+  }
+
   return { addedSongs, addedPresets };
+}
+
+// ============================================================================
+// COMMUNITY PLAYLISTS GALLERY (Ready-to-play + User-Published Playlists)
+// ============================================================================
+
+export type CommunityCategoryId =
+  | 'italiane'
+  | 'anni8090'
+  | 'rock'
+  | 'party'
+  | 'anime_cinema'
+  | 'sfida_mix';
+
+export interface CommunityPlaylistTrack {
+  title: string;
+  artist: string;
+  youtubeId: string;
+  startTime: number;
+  playStyle?: TrackPlayStyle;
+  pointsMultiplier?: 1 | 2 | 3;
+}
+
+export interface CommunityPlaylist {
+  id: string;
+  name: string;
+  emoji: string;
+  description: string;
+  author: string;
+  category: CommunityCategoryId;
+  difficulty: 'Facile' | 'Media' | 'Difficile' | 'Mix Speciale';
+  tags: string[];
+  likes: number;
+  plays: number;
+  accentClass: string;
+  isUserPublished?: boolean;
+  createdAt?: number;
+  tracks: CommunityPlaylistTrack[];
+}
+
+const USER_COMMUNITY_PLAYLISTS_KEY = 'sarabanda_user_community_playlists_v1';
+const COMMUNITY_LIKES_KEY = 'sarabanda_community_likes_v1';
+const COMMUNITY_PLAYS_KEY = 'sarabanda_community_plays_v1';
+
+function pickDbTrack(
+  dbId: string,
+  overrides?: Partial<Pick<CommunityPlaylistTrack, 'startTime' | 'playStyle' | 'pointsMultiplier'>>
+): CommunityPlaylistTrack {
+  const found = BUILT_IN_SONG_DB.find((s) => s.id === dbId);
+  if (!found) {
+    return {
+      title: 'Albachiara',
+      artist: 'Vasco Rossi',
+      youtubeId: 'Er2tKUSv1CY',
+      startTime: 22,
+      ...overrides,
+    };
+  }
+  return {
+    title: found.title,
+    artist: found.artist,
+    youtubeId: found.youtubeId,
+    startTime: found.startTime ?? 15,
+    ...overrides,
+  };
+}
+
+export const COMMUNITY_CATEGORY_LABELS: Array<{ id: 'all' | 'mine' | CommunityCategoryId; label: string; emoji: string }> = [
+  { id: 'all', label: 'Tutte', emoji: '🌍' },
+  { id: 'italiane', label: 'Italiane & Sanremo', emoji: '🇮🇹' },
+  { id: 'anni8090', label: "Anni '80 & '90", emoji: '📼' },
+  { id: 'rock', label: 'Rock & Leggende', emoji: '🎸' },
+  { id: 'party', label: 'Party & Dance', emoji: '🎉' },
+  { id: 'anime_cinema', label: 'Anime, TV & Disney', emoji: '📺' },
+  { id: 'sfida_mix', label: 'Mix / Reverse / Strum.', emoji: '🎛️' },
+  { id: 'mine', label: 'Pubblicate da me', emoji: '⭐' },
+];
+
+export const BUILT_IN_COMMUNITY_PLAYLISTS: CommunityPlaylist[] = [
+  {
+    id: 'comm_it_leggendarie',
+    name: 'Serata Italiana Leggendaria',
+    emoji: '🇮🇹',
+    description: 'I grandi classici italiani che cantano tutti a squarciagola: da Vasco a Battisti fino agli 883!',
+    author: '@ElenaSanremo',
+    category: 'italiane',
+    difficulty: 'Facile',
+    tags: ['italiani', 'classici', 'sanremo', 'cantautori'],
+    likes: 342,
+    plays: 1280,
+    accentClass: 'from-emerald-950/60 via-teal-950/40 to-indigo-950/50 border-emerald-400/40',
+    tracks: [
+      pickDbTrack('db_it_1'),
+      pickDbTrack('db_it_2'),
+      pickDbTrack('db_it_4'),
+      pickDbTrack('db_it_5'),
+      pickDbTrack('db_it_6'),
+      pickDbTrack('db_it_7'),
+      pickDbTrack('db_it_8'),
+      pickDbTrack('db_it_10'),
+      pickDbTrack('db_it_15'),
+      pickDbTrack('db_it_16'),
+    ],
+  },
+  {
+    id: 'comm_super_mix',
+    name: 'Super Mix Sarabanda (x2 + Reverse + Strum.)',
+    emoji: '🎛️',
+    description: 'Partita televisiva già bilanciata: brani normali, round ⚡ Punti x2, 🎹 Strumentali DSP, ⏪ Reverse PCM e gran finale 🔥 x3!',
+    author: '@MixMaster_IT',
+    category: 'sfida_mix',
+    difficulty: 'Mix Speciale',
+    tags: ['mix', 'reverse', 'strumentale', 'x2', 'x3'],
+    likes: 418,
+    plays: 1590,
+    accentClass: 'from-amber-950/60 via-fuchsia-950/50 to-violet-950/55 border-amber-400/50',
+    tracks: [
+      pickDbTrack('db_80_1', { playStyle: 'normal', pointsMultiplier: 1 }),
+      pickDbTrack('db_it_5', { playStyle: 'normal', pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_1', { playStyle: 'instrumental', pointsMultiplier: 1 }),
+      pickDbTrack('db_dn_1', { playStyle: 'normal', pointsMultiplier: 1 }),
+      pickDbTrack('db_80_2', { playStyle: 'reverse', pointsMultiplier: 2 }),
+      pickDbTrack('db_pop_2', { playStyle: 'instrumental', pointsMultiplier: 2 }),
+      pickDbTrack('db_it_1', { playStyle: 'reverse', pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_2', { playStyle: 'normal', pointsMultiplier: 3 }),
+    ],
+  },
+  {
+    id: 'comm_8090_nostalgia',
+    name: "Nostalgia Anni '80 & '90",
+    emoji: '📼',
+    description: 'Da a-ha e Michael Jackson fino a Spice Girls, Backstreet Boys e Snap! Perfetta per sfide tra amici.',
+    author: '@DJ_Marco88',
+    category: 'anni8090',
+    difficulty: 'Facile',
+    tags: ['anni 80', 'anni 90', 'pop', 'synth', 'classici'],
+    likes: 289,
+    plays: 980,
+    accentClass: 'from-fuchsia-950/60 via-purple-950/45 to-indigo-950/50 border-fuchsia-400/45',
+    tracks: [
+      pickDbTrack('db_80_1'),
+      pickDbTrack('db_80_2'),
+      pickDbTrack('db_80_4'),
+      pickDbTrack('db_80_5'),
+      pickDbTrack('db_80_7'),
+      pickDbTrack('db_80_8'),
+      pickDbTrack('db_90_1'),
+      pickDbTrack('db_90_2'),
+      pickDbTrack('db_90_3'),
+      pickDbTrack('db_90_5'),
+    ],
+  },
+  {
+    id: 'comm_rock_arena',
+    name: 'Arena Rock & Chitarre Immortali',
+    emoji: '🎸',
+    description: 'Riff leggendari riconoscibili in 2 secondi: Queen, Nirvana, AC/DC, Guns N’ Roses, Bon Jovi, Oasis e Linkin Park!',
+    author: '@GiulioRock',
+    category: 'rock',
+    difficulty: 'Media',
+    tags: ['rock', 'leggende', 'chitarra', 'grunge'],
+    likes: 264,
+    plays: 870,
+    accentClass: 'from-rose-950/60 via-red-950/45 to-slate-950/60 border-rose-400/45',
+    tracks: [
+      pickDbTrack('db_rk_1'),
+      pickDbTrack('db_rk_3'),
+      pickDbTrack('db_rk_4'),
+      pickDbTrack('db_rk_5'),
+      pickDbTrack('db_rk_6'),
+      pickDbTrack('db_rk_8'),
+      pickDbTrack('db_rk_9'),
+      pickDbTrack('db_rk_11'),
+      pickDbTrack('db_rk_12'),
+      pickDbTrack('db_rk_13'),
+    ],
+  },
+  {
+    id: 'comm_dance_club',
+    name: 'Club, Dance & Party 2000',
+    emoji: '🎉',
+    description: 'Solo hit da pista per alzare il ritmo della serata: Gigi D’Agostino, Eiffel 65, Daft Punk, Avicii e Gala!',
+    author: '@ChiaraParty',
+    category: 'party',
+    difficulty: 'Facile',
+    tags: ['dance', 'club', 'party', 'edm', 'eurodance'],
+    likes: 231,
+    plays: 810,
+    accentClass: 'from-cyan-950/60 via-blue-950/45 to-indigo-950/50 border-cyan-400/45',
+    tracks: [
+      pickDbTrack('db_dn_1'),
+      pickDbTrack('db_dn_2'),
+      pickDbTrack('db_dn_3'),
+      pickDbTrack('db_dn_4'),
+      pickDbTrack('db_dn_5'),
+      pickDbTrack('db_dn_6'),
+      pickDbTrack('db_dn_8'),
+      pickDbTrack('db_dn_9'),
+      pickDbTrack('db_pop_3'),
+    ],
+  },
+  {
+    id: 'comm_sanremo_oggi',
+    name: 'Sanremo, Pop & Tormentoni Oggi',
+    emoji: '🔥',
+    description: 'Le hit più passate in radio e sul palco dell’Ariston degli ultimi anni: Måneskin, Annalisa, The Weeknd, Dua Lipa, Lazza.',
+    author: '@SerePop24',
+    category: 'italiane',
+    difficulty: 'Media',
+    tags: ['sanremo', 'oggi', 'pop', 'tormentoni', 'indie'],
+    likes: 198,
+    plays: 740,
+    accentClass: 'from-orange-950/60 via-rose-950/40 to-fuchsia-950/45 border-orange-400/45',
+    tracks: [
+      pickDbTrack('db_it_20'),
+      pickDbTrack('db_it_21'),
+      pickDbTrack('db_it_22'),
+      pickDbTrack('db_it_23'),
+      pickDbTrack('db_it_24'),
+      pickDbTrack('db_pop_1'),
+      pickDbTrack('db_pop_2'),
+      pickDbTrack('db_pop_5'),
+      pickDbTrack('db_rp_5'),
+    ],
+  },
+  {
+    id: 'comm_anime_disney',
+    name: 'Sigle TV, Anime & Magia Disney',
+    emoji: '📺',
+    description: 'Da Dragon Ball e Pokémon a Frozen, Il Re Leone, Occhi di Gatto e Ghostbusters: sfida generazionale garantita!',
+    author: '@FedeAnime',
+    category: 'anime_cinema',
+    difficulty: 'Media',
+    tags: ['anime', 'sigle', 'disney', 'cartoni', 'film'],
+    likes: 312,
+    plays: 1120,
+    accentClass: 'from-sky-950/60 via-indigo-950/45 to-fuchsia-950/45 border-sky-400/45',
+    tracks: [
+      pickDbTrack('db_tv_1'),
+      pickDbTrack('db_tv_2'),
+      pickDbTrack('db_tv_3'),
+      pickDbTrack('db_tv_4'),
+      pickDbTrack('db_tv_5'),
+      pickDbTrack('db_tv_6'),
+      pickDbTrack('db_tv_7'),
+      pickDbTrack('db_tv_8'),
+      pickDbTrack('db_tv_9'),
+      pickDbTrack('db_tv_10'),
+    ],
+  },
+  {
+    id: 'comm_reverse_challenge',
+    name: 'Sfida Reverse Impossibile',
+    emoji: '⏪',
+    description: '8 brani famosissimi già impostati in Reverse PCM reale: solo i veri campioni di Sarabanda li indovinano!',
+    author: '@ReverseKing',
+    category: 'sfida_mix',
+    difficulty: 'Difficile',
+    tags: ['reverse', 'sfida', 'difficile', 'pcm'],
+    likes: 215,
+    plays: 690,
+    accentClass: 'from-violet-950/65 via-indigo-950/50 to-fuchsia-950/50 border-violet-400/50',
+    tracks: [
+      pickDbTrack('db_80_1', { playStyle: 'reverse', pointsMultiplier: 1 }),
+      pickDbTrack('db_it_4', { playStyle: 'reverse', pointsMultiplier: 1 }),
+      pickDbTrack('db_rk_2', { playStyle: 'reverse', pointsMultiplier: 2 }),
+      pickDbTrack('db_80_6', { playStyle: 'reverse', pointsMultiplier: 1 }),
+      pickDbTrack('db_dn_1', { playStyle: 'reverse', pointsMultiplier: 2 }),
+      pickDbTrack('db_it_6', { playStyle: 'reverse', pointsMultiplier: 1 }),
+      pickDbTrack('db_pop_1', { playStyle: 'reverse', pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_1', { playStyle: 'reverse', pointsMultiplier: 3 }),
+    ],
+  },
+  {
+    id: 'comm_instrumental_pro',
+    name: 'Orecchio Assoluto (Solo Strumentale)',
+    emoji: '🎹',
+    description: 'Tutte le tracce con rimozione voce DSP attiva: riconosci il pezzo solo da bassi, synth e chitarre!',
+    author: '@MaestroDSP',
+    category: 'sfida_mix',
+    difficulty: 'Difficile',
+    tags: ['strumentale', 'dsp', 'senza voce', 'sfida'],
+    likes: 179,
+    plays: 540,
+    accentClass: 'from-pink-950/65 via-fuchsia-950/45 to-indigo-950/50 border-pink-400/50',
+    tracks: [
+      pickDbTrack('db_80_2', { playStyle: 'instrumental', pointsMultiplier: 1 }),
+      pickDbTrack('db_rk_10', { playStyle: 'instrumental', pointsMultiplier: 1 }),
+      pickDbTrack('db_it_1', { playStyle: 'instrumental', pointsMultiplier: 1 }),
+      pickDbTrack('db_pop_3', { playStyle: 'instrumental', pointsMultiplier: 2 }),
+      pickDbTrack('db_dn_4', { playStyle: 'instrumental', pointsMultiplier: 1 }),
+      pickDbTrack('db_it_2', { playStyle: 'instrumental', pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_5', { playStyle: 'instrumental', pointsMultiplier: 2 }),
+      pickDbTrack('db_80_8', { playStyle: 'instrumental', pointsMultiplier: 2 }),
+    ],
+  },
+  {
+    id: 'comm_rap_urban',
+    name: 'Rap, Hip Hop & Urban Battle',
+    emoji: '🎤',
+    description: 'Da Eminem a Fabri Fibra, Lazza e Geolier: beat pesanti e ritornelli iconici per una sfida adrenalinica.',
+    author: '@FlowMaster',
+    category: 'party',
+    difficulty: 'Media',
+    tags: ['rap', 'trap', 'hip hop', 'urban'],
+    likes: 146,
+    plays: 490,
+    accentClass: 'from-purple-950/60 via-slate-950/55 to-amber-950/40 border-purple-400/45',
+    tracks: [
+      pickDbTrack('db_rp_1'),
+      pickDbTrack('db_rp_2'),
+      pickDbTrack('db_rp_3'),
+      pickDbTrack('db_rp_4'),
+      pickDbTrack('db_rp_5'),
+      pickDbTrack('db_rp_6'),
+      pickDbTrack('db_it_21'),
+      pickDbTrack('db_pop_7'),
+    ],
+  },
+];
+
+export function loadUserCommunityPlaylists(): CommunityPlaylist[] {
+  try {
+    const raw = localStorage.getItem(USER_COMMUNITY_PLAYLISTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveUserCommunityPlaylists(list: CommunityPlaylist[]) {
+  try {
+    localStorage.setItem(USER_COMMUNITY_PLAYLISTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota
+  }
+}
+
+export function getLikedCommunityIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COMMUNITY_LIKES_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function getExtraCommunityPlays(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(COMMUNITY_PLAYS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getAllCommunityPlaylists(): CommunityPlaylist[] {
+  const liked = getLikedCommunityIds();
+  const extraPlays = getExtraCommunityPlays();
+  const combined = [...loadUserCommunityPlaylists(), ...BUILT_IN_COMMUNITY_PLAYLISTS];
+  return combined.map((pl) => ({
+    ...pl,
+    likes: pl.likes + (liked.has(pl.id) ? 1 : 0),
+    plays: pl.plays + (extraPlays[pl.id] || 0),
+  }));
+}
+
+export function toggleCommunityPlaylistLike(playlistId: string): Set<string> {
+  const liked = getLikedCommunityIds();
+  if (liked.has(playlistId)) liked.delete(playlistId);
+  else liked.add(playlistId);
+  try {
+    localStorage.setItem(COMMUNITY_LIKES_KEY, JSON.stringify(Array.from(liked)));
+  } catch {
+    // ignore
+  }
+  return liked;
+}
+
+export function recordCommunityPlaylistPlay(playlistId: string): void {
+  const plays = getExtraCommunityPlays();
+  plays[playlistId] = (plays[playlistId] || 0) + 1;
+  try {
+    localStorage.setItem(COMMUNITY_PLAYS_KEY, JSON.stringify(plays));
+  } catch {
+    // ignore
+  }
+}
+
+export function publishCommunityPlaylist(input: {
+  name: string;
+  emoji?: string;
+  description?: string;
+  author?: string;
+  category: CommunityCategoryId;
+  difficulty: CommunityPlaylist['difficulty'];
+  tracks: Track[];
+}): CommunityPlaylist | null {
+  const ytTracks: CommunityPlaylistTrack[] = input.tracks
+    .filter((t) => t.source === 'youtube' && t.youtubeId)
+    .map((t) => ({
+      title: t.title,
+      artist: t.artist,
+      youtubeId: t.youtubeId!,
+      startTime: Math.max(0, Math.round(t.startTime || 0)),
+      playStyle: t.playStyle,
+      pointsMultiplier: t.pointsMultiplier,
+    }));
+
+  if (ytTracks.length === 0) return null;
+
+  const hasSpecial = ytTracks.some(
+    (t) => (t.playStyle && t.playStyle !== 'normal') || (t.pointsMultiplier ?? 1) > 1
+  );
+
+  const created: CommunityPlaylist = {
+    id: `comm_usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    name: input.name.trim().slice(0, 48) || 'La Mia Playlist Community',
+    emoji: input.emoji?.trim() || '🌟',
+    description:
+      input.description?.trim().slice(0, 140) ||
+      `Playlist di ${ytTracks.length} brani pubblicata dalla community.`,
+    author: input.author?.trim() ? (input.author.trim().startsWith('@') ? input.author.trim() : `@${input.author.trim()}`) : '@Giocatore',
+    category: input.category,
+    difficulty: hasSpecial ? 'Mix Speciale' : input.difficulty,
+    tags: [input.category, ...(hasSpecial ? ['mix'] : []), 'community'],
+    likes: 1,
+    plays: 0,
+    accentClass: 'from-amber-950/60 via-fuchsia-950/45 to-cyan-950/45 border-amber-400/50',
+    isUserPublished: true,
+    createdAt: Date.now(),
+    tracks: ytTracks,
+  };
+
+  const current = loadUserCommunityPlaylists();
+  saveUserCommunityPlaylists([created, ...current]);
+  return created;
+}
+
+export function deleteUserCommunityPlaylist(playlistId: string): void {
+  const next = loadUserCommunityPlaylists().filter((p) => p.id !== playlistId);
+  saveUserCommunityPlaylists(next);
 }
