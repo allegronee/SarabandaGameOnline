@@ -12,7 +12,9 @@ import {
   Database,
   Dices,
   Download,
+  Eye,
   FileAudio,
+  Flame,
   FolderHeart,
   Globe,
   GripVertical,
@@ -140,12 +142,13 @@ export function PlaylistEditor({
   // Top-level 2-section switcher: "Crea tu" vs "Community"
   const [playlistSection, setPlaylistSection] = useState<'create' | 'community'>('create');
 
-  // Community Playlists Gallery state
+  // Community Playlists Gallery state (UwUFUFU style)
   const [communityPlaylists, setCommunityPlaylists] = useState<CommunityPlaylist[]>(() => getAllCommunityPlaylists());
   const [likedCommunityIds, setLikedCommunityIds] = useState<Set<string>>(() => getLikedCommunityIds());
   const [communityCategory, setCommunityCategory] = useState<'all' | 'mine' | CommunityCategoryId>('all');
+  const [communitySort, setCommunitySort] = useState<'popular' | 'likes' | 'newest'>('popular');
   const [communitySearch, setCommunitySearch] = useState('');
-  const [expandedCommunityId, setExpandedCommunityId] = useState<string | null>(null);
+  const [previewCommunityPl, setPreviewCommunityPl] = useState<CommunityPlaylist | null>(null);
   const [showPublishCommunityForm, setShowPublishCommunityForm] = useState(false);
   const [pubName, setPubName] = useState('');
   const [pubEmoji, setPubEmoji] = useState('🌟');
@@ -1151,7 +1154,7 @@ export function PlaylistEditor({
 
   const filteredCommunityPlaylists = useMemo(() => {
     const q = communitySearch.trim().toLowerCase();
-    return communityPlaylists.filter((pl) => {
+    const list = communityPlaylists.filter((pl) => {
       if (communityCategory === 'mine' && !pl.isUserPublished) return false;
       if (communityCategory !== 'all' && communityCategory !== 'mine' && pl.category !== communityCategory) {
         return false;
@@ -1162,7 +1165,12 @@ export function PlaylistEditor({
         .join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [communityPlaylists, communityCategory, communitySearch]);
+    return [...list].sort((a, b) => {
+      if (communitySort === 'likes') return b.likes - a.likes;
+      if (communitySort === 'newest') return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+      return b.plays - a.plays;
+    });
+  }, [communityPlaylists, communityCategory, communitySearch, communitySort]);
 
   const filteredDbSongs = useMemo(() => {
     const q = dbFilter.trim().toLowerCase();
@@ -1256,11 +1264,11 @@ export function PlaylistEditor({
         </button>
       </div>
 
-      {/* SECTION B: COMMUNITY PLAYLISTS GALLERY */}
+      {/* SECTION B: UWUFUFU-STYLE COMMUNITY PLAYLISTS GALLERY */}
       {playlistSection === 'community' && (
         <div className="space-y-4">
           {feedback && (
-            <div className="rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3.5 py-2.5 text-xs font-semibold text-cyan-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-xl border border-pink-400/40 bg-pink-500/15 px-3.5 py-2.5 text-xs font-semibold text-pink-100 flex flex-wrap items-center justify-between gap-2">
               <span>{feedback}</span>
               {tracks.length > 0 && (
                 <button
@@ -1274,39 +1282,66 @@ export function PlaylistEditor({
             </div>
           )}
 
-          {/* Community Search + Publish Bar */}
-          <div className="rounded-2xl border border-emerald-400/30 bg-black/30 p-3.5 space-y-3">
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={communitySearch}
-                  onChange={(e) => setCommunitySearch(e.target.value)}
-                  placeholder="Cerca playlist della community, autore (@...) o canzone contenuta..."
-                  className="w-full rounded-xl bg-black/45 border border-white/15 pl-9 pr-8 py-2 text-xs sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-emerald-400"
-                />
-                {communitySearch && (
+          {/* UwUFUFU-style Discovery Header: Sort Tabs + Search + Publish CTA */}
+          <div className="rounded-2xl border border-white/12 bg-[#120b2e]/90 p-3.5 sm:p-4 space-y-3 shadow-xl">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              {/* UwUFUFU Sort Tabs */}
+              <div className="inline-flex items-center rounded-xl bg-black/45 border border-white/10 p-1 gap-1 self-start">
+                {(
+                  [
+                    { id: 'popular', label: 'Trending', icon: Flame },
+                    { id: 'likes', label: 'Più amate', icon: Heart },
+                    { id: 'newest', label: 'Recenti', icon: Sparkles },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => (
                   <button
+                    key={id}
                     type="button"
-                    onClick={() => setCommunitySearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                    onClick={() => setCommunitySort(id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                      communitySort === id
+                        ? 'bg-gradient-to-r from-pink-500 to-fuchsia-600 text-white shadow'
+                        : 'text-white/65 hover:text-white'
+                    }`}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <Icon className="w-3.5 h-3.5" /> {label}
                   </button>
-                )}
+                ))}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowPublishCommunityForm((v) => !v)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-fuchsia-500 hover:brightness-110 text-slate-950 font-black text-xs px-4 py-2 cursor-pointer shrink-0 shadow"
-              >
-                <Plus className="w-4 h-4" /> Pubblica la tua scaletta ({ytCount})
-              </button>
+              {/* Search + Publish */}
+              <div className="flex flex-col sm:flex-row gap-2 flex-1 lg:max-w-2xl">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={communitySearch}
+                    onChange={(e) => setCommunitySearch(e.target.value)}
+                    placeholder="Cerca playlist, @autore o brano..."
+                    className="w-full rounded-xl bg-black/50 border border-white/15 pl-9 pr-8 py-2 text-xs sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-pink-400"
+                  />
+                  {communitySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCommunitySearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPublishCommunityForm((v) => !v)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-pink-500 via-fuchsia-500 to-amber-500 hover:brightness-110 text-white font-black text-xs px-4 py-2 cursor-pointer shrink-0 shadow-lg shadow-pink-500/20"
+                >
+                  <Plus className="w-4 h-4" /> Pubblica ({ytCount})
+                </button>
+              </div>
             </div>
 
-            {/* Category Filter Pills */}
+            {/* Category Tag Strip */}
             <div className="flex flex-wrap gap-1.5">
               {COMMUNITY_CATEGORY_LABELS.map((cat) => {
                 const active = communityCategory === cat.id;
@@ -1317,8 +1352,8 @@ export function PlaylistEditor({
                     onClick={() => setCommunityCategory(cat.id)}
                     className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-extrabold cursor-pointer transition ${
                       active
-                        ? 'border-emerald-300 bg-emerald-400 text-slate-950 shadow'
-                        : 'border-white/12 bg-white/5 text-white/75 hover:bg-white/12 hover:text-white'
+                        ? 'border-pink-400 bg-pink-500 text-white shadow shadow-pink-500/30'
+                        : 'border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <span>{cat.emoji}</span>
@@ -1328,14 +1363,14 @@ export function PlaylistEditor({
               })}
             </div>
 
-            {/* Inline Publish Playlist to Community Form */}
+            {/* Inline Publish Playlist Form */}
             {showPublishCommunityForm && (
               <form
                 onSubmit={handlePublishToCommunity}
-                className="rounded-xl border border-amber-400/45 bg-black/50 p-3.5 space-y-2.5"
+                className="rounded-xl border border-pink-400/45 bg-black/55 p-3.5 space-y-2.5"
               >
-                <div className="flex items-center justify-between text-xs font-extrabold text-amber-200">
-                  <span>🌍 Pubblica la tua scaletta attuale ({ytCount} brani YouTube) nella Community</span>
+                <div className="flex items-center justify-between text-xs font-extrabold text-pink-200">
+                  <span>✨ Pubblica la tua scaletta ({ytCount} brani YouTube) nella Community</span>
                   <button
                     type="button"
                     onClick={() => setShowPublishCommunityForm(false)}
@@ -1346,7 +1381,7 @@ export function PlaylistEditor({
                 </div>
                 {ytCount === 0 ? (
                   <div className="text-xs text-rose-200 flex items-center justify-between gap-2">
-                    <span>La tua scaletta non ha ancora brani YouTube da pubblicare.</span>
+                    <span>Aggiungi prima qualche canzone YouTube in "Crea tu" per pubblicarla qui!</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1371,21 +1406,21 @@ export function PlaylistEditor({
                       type="text"
                       value={pubName}
                       onChange={(e) => setPubName(e.target.value)}
-                      placeholder="Titolo playlist (es. Super Serata Anni 90) *"
+                      placeholder="Titolo playlist (es. Top Hit Italiane) *"
                       required
-                      className="sm:col-span-5 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                      className="sm:col-span-5 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-pink-400"
                     />
                     <input
                       type="text"
                       value={pubAuthor}
                       onChange={(e) => setPubAuthor(e.target.value)}
                       placeholder="@TuoNome"
-                      className="sm:col-span-3 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                      className="sm:col-span-3 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-pink-400"
                     />
                     <select
                       value={pubCategory}
                       onChange={(e) => setPubCategory(e.target.value as CommunityCategoryId)}
-                      className="sm:col-span-3 rounded-lg bg-[#140d35] border border-white/15 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                      className="sm:col-span-3 rounded-lg bg-[#140d35] border border-white/15 px-2 py-1.5 text-xs text-white"
                     >
                       <option value="italiane">🇮🇹 Italiane & Sanremo</option>
                       <option value="anni8090">📼 Anni '80 & '90</option>
@@ -1398,8 +1433,8 @@ export function PlaylistEditor({
                       type="text"
                       value={pubDesc}
                       onChange={(e) => setPubDesc(e.target.value)}
-                      placeholder="Breve descrizione (opzionale)"
-                      className="sm:col-span-7 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                      placeholder="Descrizione della sfida (opzionale)"
+                      className="sm:col-span-7 rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-pink-400"
                     />
                     <select
                       value={pubDifficulty}
@@ -1413,7 +1448,7 @@ export function PlaylistEditor({
                     </select>
                     <button
                       type="submit"
-                      className="sm:col-span-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs py-1.5 px-3 cursor-pointer"
+                      className="sm:col-span-3 rounded-lg bg-pink-500 hover:bg-pink-400 text-white font-black text-xs py-1.5 px-3 cursor-pointer"
                     >
                       Pubblica ora
                     </button>
@@ -1423,11 +1458,11 @@ export function PlaylistEditor({
             )}
           </div>
 
-          {/* Community Playlists Grid */}
+          {/* UwUFUFU 3-Column Visual Split-Cover Card Grid */}
           {filteredCommunityPlaylists.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-xs text-white/60 space-y-2">
-              <Globe className="w-8 h-8 text-emerald-300/50 mx-auto" />
-              <div className="font-bold text-white/80">
+            <div className="rounded-2xl border border-dashed border-white/15 p-10 text-center text-xs text-white/60 space-y-2.5">
+              <Globe className="w-9 h-9 text-pink-300/50 mx-auto" />
+              <div className="font-bold text-sm text-white/85">
                 {communityCategory === 'mine'
                   ? 'Non hai ancora pubblicato nessuna playlist nella Community.'
                   : 'Nessuna playlist trovata con questi filtri.'}
@@ -1436,61 +1471,118 @@ export function PlaylistEditor({
                 <button
                   type="button"
                   onClick={() => setShowPublishCommunityForm(true)}
-                  className="rounded-xl bg-amber-400 text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer"
+                  className="rounded-xl bg-pink-500 hover:bg-pink-400 text-white px-4 py-2 text-xs font-black cursor-pointer"
                 >
                   Pubblica la tua prima playlist
                 </button>
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredCommunityPlaylists.map((pl) => {
-                const isExpanded = expandedCommunityId === pl.id;
                 const isLiked = likedCommunityIds.has(pl.id);
                 const revCount = pl.tracks.filter((t) => t.playStyle === 'reverse').length;
                 const instCount = pl.tracks.filter((t) => t.playStyle === 'instrumental').length;
                 const multCount = pl.tracks.filter((t) => (t.pointsMultiplier ?? 1) > 1).length;
+                const coverTracks = pl.tracks.slice(0, 2);
 
                 return (
                   <div
                     key={pl.id}
-                    className={`rounded-2xl border border-b-4 bg-gradient-to-br p-4 flex flex-col justify-between gap-3 shadow-lg ${pl.accentClass}`}
+                    className="group rounded-2xl border border-white/12 bg-[#140e30] hover:border-pink-400/60 hover:-translate-y-1 transition-all duration-200 overflow-hidden flex flex-col shadow-xl shadow-black/40"
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span className="text-2xl leading-none mt-0.5 shrink-0">{pl.emoji}</span>
-                          <div className="min-w-0">
-                            <div className="font-display text-base font-black text-white leading-tight">
-                              {pl.name}
-                            </div>
-                            <div className="text-[11px] text-white/70 flex flex-wrap items-center gap-1.5 mt-0.5">
-                              <span className="font-bold text-cyan-200">{pl.author}</span>
-                              <span>•</span>
-                              <span>{pl.tracks.length} brani</span>
-                              <span>•</span>
-                              <span>{pl.plays.toLocaleString('it-IT')} partite</span>
-                            </div>
+                    {/* UwUFUFU Iconic Split-Screen YouTube Cover Thumbnail */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setPreviewCommunityPl(pl)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setPreviewCommunityPl(pl);
+                      }}
+                      className="relative aspect-[16/9] w-full bg-black overflow-hidden cursor-pointer select-none"
+                    >
+                      <div className="grid grid-cols-2 w-full h-full">
+                        {coverTracks.map((ct, idx) => (
+                          <div key={`${pl.id}-cov-${idx}`} className="relative w-full h-full overflow-hidden bg-slate-900">
+                            <img
+                              src={`https://i.ytimg.com/vi/${encodeURIComponent(ct.youtubeId)}/hqdefault.jpg`}
+                              alt={ct.title}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
                           </div>
-                        </div>
+                        ))}
+                        {coverTracks.length === 1 && (
+                          <div className="w-full h-full bg-gradient-to-br from-fuchsia-900 to-indigo-950 flex items-center justify-center text-4xl">
+                            {pl.emoji}
+                          </div>
+                        )}
+                      </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                      {/* Signature Center VS/Split Divider Badge */}
+                      <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[2px] bg-white/35 pointer-events-none" />
+                      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#120a2e]/90 border-2 border-pink-400/80 shadow-lg flex items-center justify-center text-base pointer-events-none">
+                        {pl.emoji}
+                      </div>
+
+                      {/* Bottom dark vignette for crisp text readability */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#140e30] via-black/15 to-black/35 pointer-events-none" />
+
+                      {/* Top-Left Category / Difficulty Pill */}
+                      <div className="absolute top-2 left-2 flex items-center gap-1">
+                        <span className="rounded-lg bg-black/75 backdrop-blur-sm border border-white/15 px-2 py-0.5 text-[10px] font-black text-white">
+                          {pl.difficulty}
+                        </span>
+                        {pl.isUserPublished && (
+                          <span className="rounded-lg bg-amber-400 text-slate-950 px-2 py-0.5 text-[10px] font-black">
+                            TUA
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Top-Right Round Count Pill */}
+                      <div className="absolute top-2 right-2 rounded-lg bg-pink-600/95 px-2 py-0.5 text-[10px] font-black text-white shadow">
+                        {pl.tracks.length} ROUND
+                      </div>
+
+                      {/* Bottom Overlay Stats (Plays & Interactive Like) */}
+                      <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-black/65 backdrop-blur-sm px-2 py-0.5 text-white/90">
+                          <Play className="w-3 h-3 fill-current text-pink-400" />
+                          {pl.plays.toLocaleString('it-IT')}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const nextLikes = toggleCommunityPlaylistLike(pl.id);
+                            setLikedCommunityIds(new Set(nextLikes));
+                            setCommunityPlaylists(getAllCommunityPlaylists());
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md backdrop-blur-sm px-2 py-0.5 cursor-pointer transition ${
+                            isLiked
+                              ? 'bg-rose-500 text-white shadow'
+                              : 'bg-black/65 text-white/85 hover:bg-rose-500/80 hover:text-white'
+                          }`}
+                          title="Metti Mi piace"
+                        >
+                          <Heart className={`w-3 h-3 ${isLiked ? 'fill-white' : ''}`} />
+                          {pl.likes}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Clean UwUFUFU Card Body */}
+                    <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
                           <button
                             type="button"
-                            onClick={() => {
-                              const nextLikes = toggleCommunityPlaylistLike(pl.id);
-                              setLikedCommunityIds(new Set(nextLikes));
-                              setCommunityPlaylists(getAllCommunityPlaylists());
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-extrabold cursor-pointer transition ${
-                              isLiked
-                                ? 'border-rose-400 bg-rose-500/30 text-rose-100'
-                                : 'border-white/15 bg-black/30 text-white/75 hover:text-white'
-                            }`}
-                            title="Metti Mi piace"
+                            onClick={() => setPreviewCommunityPl(pl)}
+                            className="font-display text-sm sm:text-base font-black text-white hover:text-pink-300 text-left line-clamp-1 cursor-pointer transition"
                           >
-                            <Heart className={`w-3 h-3 ${isLiked ? 'fill-rose-400 text-rose-400' : ''}`} />
-                            {pl.likes}
+                            {pl.name}
                           </button>
                           {pl.isUserPublished && (
                             <button
@@ -1500,108 +1592,193 @@ export function PlaylistEditor({
                                 setCommunityPlaylists(getAllCommunityPlaylists());
                                 flash(`Playlist "${pl.name}" rimossa dalla Community.`);
                               }}
-                              className="p-1.5 rounded-lg bg-black/30 hover:bg-rose-500/30 text-white/55 hover:text-rose-200 cursor-pointer"
-                              title="Elimina la tua playlist pubblicata"
+                              className="p-1 rounded-md text-white/40 hover:text-rose-300 hover:bg-rose-500/20 cursor-pointer shrink-0"
+                              title="Elimina la tua playlist"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
-                      </div>
 
-                      <p className="text-xs text-white/75 leading-relaxed">{pl.description}</p>
+                        <p className="text-[11px] text-white/65 line-clamp-2 leading-snug">{pl.description}</p>
 
-                      {/* Difficulty & Special Round Badges */}
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
-                        <span className="rounded-md bg-black/35 border border-white/15 px-2 py-0.5 text-white/85">
-                          {pl.difficulty}
-                        </span>
-                        {pl.isUserPublished && (
-                          <span className="rounded-md bg-amber-400/25 border border-amber-300/50 px-2 py-0.5 text-amber-200">
-                            ⭐ Tua Community
+                        {/* Author + Special Mode Mini-Badges */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-white/8 px-2 py-0.5 font-bold text-cyan-200">
+                            <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-br from-pink-500 to-indigo-500 inline-flex items-center justify-center text-[8px] font-black text-white">
+                              {pl.author.replace('@', '').slice(0, 1).toUpperCase()}
+                            </span>
+                            {pl.author}
                           </span>
-                        )}
-                        {revCount > 0 && (
-                          <span className="rounded-md bg-violet-500/25 border border-violet-400/45 px-2 py-0.5 text-violet-100">
-                            ⏪ {revCount} Reverse
-                          </span>
-                        )}
-                        {instCount > 0 && (
-                          <span className="rounded-md bg-pink-500/25 border border-pink-400/45 px-2 py-0.5 text-pink-100">
-                            🎹 {instCount} Strum.
-                          </span>
-                        )}
-                        {multCount > 0 && (
-                          <span className="rounded-md bg-amber-500/25 border border-amber-400/45 px-2 py-0.5 text-amber-200">
-                            ⚡ {multCount} Bonus x2/x3
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Expandable Tracklist Preview */}
-                      {isExpanded && (
-                        <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-1 max-h-48 overflow-y-auto">
-                          {pl.tracks.map((tr, i) => (
-                            <div
-                              key={`${pl.id}-${tr.youtubeId}-${i}`}
-                              className="flex items-center justify-between gap-2 text-[11px] py-0.5 border-b border-white/5 last:border-0"
-                            >
-                              <span className="truncate text-white/90">
-                                <span className="text-white/45 font-mono mr-1.5">{i + 1}.</span>
-                                <strong>{tr.title}</strong> <span className="text-white/60">— {tr.artist}</span>
-                              </span>
-                              <span className="flex items-center gap-1 shrink-0 text-[9px] font-black">
-                                {tr.playStyle === 'reverse' && (
-                                  <span className="rounded bg-violet-500/30 px-1 text-violet-100">⏪</span>
-                                )}
-                                {tr.playStyle === 'instrumental' && (
-                                  <span className="rounded bg-pink-500/30 px-1 text-pink-100">🎹</span>
-                                )}
-                                {(tr.pointsMultiplier ?? 1) > 1 && (
-                                  <span className="rounded bg-amber-400 text-slate-950 px-1">
-                                    x{tr.pointsMultiplier}
-                                  </span>
-                                )}
-                              </span>
-                            </div>
-                          ))}
+                          {revCount > 0 && (
+                            <span className="rounded-full bg-violet-500/25 border border-violet-400/40 px-1.5 py-0.5 font-extrabold text-violet-100">
+                              ⏪ {revCount}
+                            </span>
+                          )}
+                          {instCount > 0 && (
+                            <span className="rounded-full bg-pink-500/25 border border-pink-400/40 px-1.5 py-0.5 font-extrabold text-pink-100">
+                              🎹 {instCount}
+                            </span>
+                          )}
+                          {multCount > 0 && (
+                            <span className="rounded-full bg-amber-500/25 border border-amber-400/40 px-1.5 py-0.5 font-extrabold text-amber-200">
+                              ⚡ x2/x3
+                            </span>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </div>
 
-                    {/* Card Actions */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedCommunityId(isExpanded ? null : pl.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-white/75 hover:text-white cursor-pointer"
-                      >
-                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        {isExpanded ? 'Nascondi brani' : `Vedi ${pl.tracks.length} brani`}
-                      </button>
-
-                      <div className="flex items-center gap-1.5">
+                      {/* UwUFUFU Bottom Action Buttons */}
+                      <div className="flex items-center gap-1.5 pt-2 border-t border-white/8">
+                        <button
+                          type="button"
+                          onClick={() => handleUseCommunityPlaylist(pl, 'replace')}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-fuchsia-600 hover:brightness-110 active:scale-[0.98] text-white py-2 px-3 text-xs font-black cursor-pointer transition shadow-md shadow-pink-500/20"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" /> Gioca
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewCommunityPl(pl)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 px-2.5 py-2 text-xs font-bold text-white/85 cursor-pointer transition"
+                          title="Vedi tutti i brani della playlist"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
                         {tracks.length > 0 && (
                           <button
                             type="button"
                             onClick={() => handleUseCommunityPlaylist(pl, 'append')}
-                            className="inline-flex items-center gap-1 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[11px] font-extrabold text-white cursor-pointer transition"
+                            className="inline-flex items-center justify-center rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 px-2.5 py-2 text-xs font-bold text-white/85 cursor-pointer transition"
+                            title="Aggiungi questi brani in coda alla tua scaletta"
                           >
-                            <Plus className="w-3.5 h-3.5" /> Aggiungi
+                            <Plus className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleUseCommunityPlaylist(pl, 'replace')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer transition shadow"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current" /> Usa playlist
-                        </button>
                       </div>
                     </div>
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* UwUFUFU Playlist Detail Preview Modal */}
+          {previewCommunityPl && (
+            <div
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => setPreviewCommunityPl(null)}
+            >
+              <div
+                className="rounded-3xl border border-white/15 bg-[#120b2e] max-w-xl w-full max-h-[88dvh] overflow-hidden flex flex-col shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Modal Split Cover Header */}
+                <div className="relative h-40 w-full bg-black shrink-0 overflow-hidden">
+                  <div className="grid grid-cols-3 w-full h-full">
+                    {previewCommunityPl.tracks.slice(0, 3).map((tr, i) => (
+                      <img
+                        key={`mod-${tr.youtubeId}-${i}`}
+                        src={`https://i.ytimg.com/vi/${encodeURIComponent(tr.youtubeId)}/hqdefault.jpg`}
+                        alt={tr.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ))}
+                  </div>
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#120b2e] via-[#120b2e]/45 to-black/30" />
+                  <button
+                    type="button"
+                    onClick={() => setPreviewCommunityPl(null)}
+                    className="absolute top-3 right-3 p-2 rounded-full bg-black/70 hover:bg-black text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-pink-300">
+                        <span>{previewCommunityPl.author}</span>
+                        <span>•</span>
+                        <span>{previewCommunityPl.difficulty}</span>
+                        <span>•</span>
+                        <span>{previewCommunityPl.tracks.length} round</span>
+                      </div>
+                      <h3 className="font-display text-xl sm:text-2xl font-black text-white leading-tight truncate">
+                        {previewCommunityPl.emoji} {previewCommunityPl.name}
+                      </h3>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Modal Body: Description + Visual Tracklist */}
+                <div className="p-4 space-y-3 overflow-y-auto flex-1">
+                  <p className="text-xs text-white/75 leading-relaxed">{previewCommunityPl.description}</p>
+                  <div className="space-y-1.5">
+                    {previewCommunityPl.tracks.map((tr, idx) => (
+                      <div
+                        key={`prev-tr-${tr.youtubeId}-${idx}`}
+                        className="rounded-xl border border-white/8 bg-black/35 p-2 flex items-center gap-2.5"
+                      >
+                        <span className="w-6 text-center font-display text-xs font-black text-white/45 shrink-0">
+                          {idx + 1}
+                        </span>
+                        <img
+                          src={`https://i.ytimg.com/vi/${encodeURIComponent(tr.youtubeId)}/mqdefault.jpg`}
+                          alt={tr.title}
+                          loading="lazy"
+                          className="w-14 aspect-video rounded-md object-cover bg-black shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-white truncate">{tr.title}</div>
+                          <div className="text-[11px] text-white/60 truncate">{tr.artist}</div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0 text-[10px] font-black">
+                          {tr.playStyle === 'reverse' && (
+                            <span className="rounded-md bg-violet-500/30 border border-violet-400/50 px-1.5 py-0.5 text-violet-100">
+                              ⏪ Reverse
+                            </span>
+                          )}
+                          {tr.playStyle === 'instrumental' && (
+                            <span className="rounded-md bg-pink-500/30 border border-pink-400/50 px-1.5 py-0.5 text-pink-100">
+                              🎹 Strum.
+                            </span>
+                          )}
+                          {(tr.pointsMultiplier ?? 1) > 1 && (
+                            <span className="rounded-md bg-amber-400 text-slate-950 px-1.5 py-0.5">
+                              ⚡ x{tr.pointsMultiplier}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Modal Footer Actions */}
+                <div className="p-4 border-t border-white/10 bg-black/35 flex flex-wrap items-center justify-end gap-2">
+                  {tracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUseCommunityPlaylist(previewCommunityPl, 'append');
+                        setPreviewCommunityPl(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/18 px-4 py-2.5 text-xs font-extrabold text-white cursor-pointer transition"
+                    >
+                      <Plus className="w-4 h-4" /> Aggiungi in coda
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleUseCommunityPlaylist(previewCommunityPl, 'replace');
+                      setPreviewCommunityPl(null);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-pink-500 to-fuchsia-600 hover:brightness-110 text-white px-5 py-2.5 text-xs sm:text-sm font-black shadow-lg shadow-pink-500/30 cursor-pointer transition"
+                  >
+                    <Play className="w-4 h-4 fill-current" /> GIOCA QUESTA PLAYLIST!
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
