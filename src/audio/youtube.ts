@@ -16,6 +16,7 @@ export interface YouTubeSearchResult {
   title: string;
   artist: string;
   channel: string;
+  description?: string;
   thumbnailUrl: string;
   durationSec: number;
   viewCount?: number;
@@ -243,22 +244,45 @@ function decodeHtmlEntities(input: string): string {
   return el.value;
 }
 
+function parseTopicDescription(description: string): { title: string; artist: string } | null {
+  if (!/provided to youtube by/i.test(description)) return null;
+  const lines = description
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  // Typical auto-generated Topic format: line 0 = "Provided to YouTube by ...", line 1 = "Title · Artist"
+  for (let i = 1; i < Math.min(lines.length, 4); i++) {
+    const line = lines[i];
+    if (line.includes('·')) {
+      const parts = line.split('·').map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        return { title: parts[0], artist: parts[1] };
+      }
+    }
+  }
+  return null;
+}
+
 function buildSearchResult(
   videoId: string,
   rawTitle: string,
   channel: string,
   durationSec: number,
-  viewCount?: number
+  viewCount?: number,
+  description?: string
 ): YouTubeSearchResult {
   const decodedTitle = decodeHtmlEntities(rawTitle).trim();
   const decodedChannel = decodeHtmlEntities(channel).trim();
-  const guessed = guessArtistAndTitle(decodedTitle, decodedChannel);
+  const decodedDesc = description ? decodeHtmlEntities(description).replace(/\s+/g, ' ').trim() : undefined;
+  const topicMeta = description ? parseTopicDescription(decodeHtmlEntities(description)) : null;
+  const guessed = topicMeta ?? guessArtistAndTitle(decodedTitle, decodedChannel);
   return {
     videoId,
     rawTitle: decodedTitle,
     title: guessed.title,
     artist: guessed.artist,
     channel: decodedChannel || 'YouTube',
+    description: decodedDesc,
     thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
     durationSec: Number.isFinite(durationSec) && durationSec > 0 ? Math.floor(durationSec) : 0,
     viewCount: typeof viewCount === 'number' && Number.isFinite(viewCount) ? viewCount : undefined,
@@ -307,7 +331,7 @@ async function searchViaYouTubeDataApi(
   const data = (await res.json()) as {
     items?: Array<{
       id?: { videoId?: string };
-      snippet?: { title?: string; channelTitle?: string };
+      snippet?: { title?: string; channelTitle?: string; description?: string };
     }>;
   };
   const items = Array.isArray(data.items) ? data.items : [];
@@ -317,7 +341,16 @@ async function searchViaYouTubeDataApi(
     const videoId = item.id?.videoId;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId) || seen.has(videoId)) continue;
     seen.add(videoId);
-    results.push(buildSearchResult(videoId, item.snippet?.title || videoId, item.snippet?.channelTitle || '', 0));
+    results.push(
+      buildSearchResult(
+        videoId,
+        item.snippet?.title || videoId,
+        item.snippet?.channelTitle || '',
+        0,
+        undefined,
+        item.snippet?.description
+      )
+    );
   }
   return results;
 }
@@ -348,6 +381,7 @@ async function queryPublicProvider(
         videoId?: string;
         title?: string;
         author?: string;
+        description?: string;
         lengthSeconds?: number;
         viewCount?: number;
         liveNow?: boolean;
@@ -358,7 +392,14 @@ async function queryPublicProvider(
       if (!vid || !/^[a-zA-Z0-9_-]{11}$/.test(vid) || seen.has(vid)) continue;
       seen.add(vid);
       results.push(
-        buildSearchResult(vid, item.title || vid, item.author || '', item.lengthSeconds ?? 0, item.viewCount)
+        buildSearchResult(
+          vid,
+          item.title || vid,
+          item.author || '',
+          item.lengthSeconds ?? 0,
+          item.viewCount,
+          item.description
+        )
       );
       if (results.length >= maxResults) break;
     }
@@ -377,6 +418,7 @@ async function queryPublicProvider(
       type?: string;
       title?: string;
       uploaderName?: string;
+      shortDescription?: string;
       duration?: number;
       views?: number;
     }>;
@@ -393,7 +435,14 @@ async function queryPublicProvider(
     if (typeof item.duration === 'number' && item.duration <= 0) continue; // skip live streams
     seen.add(vid);
     results.push(
-      buildSearchResult(vid, item.title || vid, item.uploaderName || '', item.duration ?? 0, item.views)
+      buildSearchResult(
+        vid,
+        item.title || vid,
+        item.uploaderName || '',
+        item.duration ?? 0,
+        item.views,
+        item.shortDescription
+      )
     );
     if (results.length >= maxResults) break;
   }
@@ -469,12 +518,17 @@ async function raceProviders(
  */
 export async function searchYouTubeVideos(
   query: string,
-  options?: { signal?: AbortSignal; maxResults?: number; musicOnly?: boolean; instrumental?: boolean }
+  options?: { signal?: AbortSignal; maxResults?: number; musicOnly?: boolean; instrumental?: boolean; reverse?: boolean }
 ): Promise<YouTubeSearchResult[]> {
   let cleanQuery = query.trim();
   if (!cleanQuery) return [];
 
-  if (options?.instrumental && !/\b(instrumental|karaoke|base musicale|backing track|senza voce|piano version)\b/i.test(cleanQuery)) {
+  if (options?.reverse && !/\b(revers|backward|al contrario|rovescio)\b/i.test(cleanQuery)) {
+    cleanQuery = `${cleanQuery} backwards reversed`;
+  } else if (
+    options?.instrumental &&
+    !/\b(instrumental|karaoke|base musicale|backing track|senza voce|piano version)\b/i.test(cleanQuery)
+  ) {
     cleanQuery = `${cleanQuery} instrumental karaoke`;
   }
 
@@ -546,15 +600,117 @@ const SOFT_PENALTY_KEYWORDS = [
   'chipmunks',
 ];
 
-function normalizeSongFingerprint(title: string): string {
-  return title
+const DEDUP_NOISE_WORDS = new Set([
+  'official', 'video', 'music', 'audio', 'lyric', 'lyrics', 'testo', 'con', 'sub', 'ita', 'hd', '4k', 'uhd',
+  'remastered', 'remaster', 'version', 'edit', 'radio', 'single', 'album', 'clip', 'videoclip', 'mv', 'hq',
+  'feat', 'ft', 'featuring', 'prod', 'by', 'topic', 'vevo', 'records', 'karaoke', 'instrumental', 'strumentale',
+  'base', 'musicale', 'backing', 'track', 'reversed', 'reverse', 'backwards', 'backward', 'al', 'contrario',
+  'live', 'studio', 'original', 'full', 'song', 'canzone', 'the', 'and', 'di', 'la', 'il', 'le', 'lo', 'gli',
+]);
+
+export interface SongSignature {
+  titleKey: string;
+  fullKey: string;
+  titleTokens: string[];
+  artistTokens: string[];
+  fullTokens: string[];
+}
+
+function cleanTokensForDedup(raw: string): string[] {
+  const withoutParens = raw
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(19\d\d|20\d\d)\b/g, ' ');
+  const norm = withoutParens
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, '')
-    .replace(/\b(feat|ft|featuring|official|video|audio|lyrics|testo|remastered|karaoke|instrumental|base musicale|version|hd|4k)\b.*$/i, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+  const toks = norm
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !DEDUP_NOISE_WORDS.has(w));
+  return Array.from(new Set(toks));
+}
+
+/** Builds a multi-angle normalized signature so duplicate songs with different YouTube titles are caught reliably */
+export function createSongSignature(title: string, artist: string, rawTitle?: string): SongSignature {
+  const cleanArtistStr = /^(youtube|artista sconosciuto|brano locale)$/i.test((artist || '').trim())
+    ? ''
+    : artist || '';
+  const artistTokens = cleanTokensForDedup(cleanArtistStr);
+  const artistSet = new Set(artistTokens);
+
+  let titleTokens = cleanTokensForDedup(title || rawTitle || '');
+  // If title repeated the artist name (e.g. "Vasco Rossi Albachiara"), strip artist tokens from titleTokens when leftovers exist
+  if (artistTokens.length > 0 && titleTokens.length > artistTokens.length) {
+    const stripped = titleTokens.filter((t) => !artistSet.has(t));
+    if (stripped.length > 0) titleTokens = stripped;
+  }
+  if (titleTokens.length === 0) {
+    titleTokens = cleanTokensForDedup(rawTitle || title || '');
+  }
+
+  const fullTokens = Array.from(new Set([...artistTokens, ...titleTokens])).sort();
+  return {
+    titleKey: [...titleTokens].sort().join(' '),
+    fullKey: fullTokens.join(' '),
+    titleTokens,
+    artistTokens,
+    fullTokens,
+  };
+}
+
+function tokenOverlapRatio(a: string[], b: string[]): { minRatio: number; jaccard: number } {
+  if (a.length === 0 || b.length === 0) return { minRatio: 0, jaccard: 0 };
+  const setB = new Set(b);
+  let inter = 0;
+  for (const t of a) {
+    if (setB.has(t)) inter += 1;
+  }
+  const minLen = Math.min(a.length, b.length);
+  const unionLen = a.length + b.length - inter;
+  return {
+    minRatio: minLen > 0 ? inter / minLen : 0,
+    jaccard: unionLen > 0 ? inter / unionLen : 0,
+  };
+}
+
+/** Returns true if two tracks represent the same song even with differently formatted YouTube titles */
+export function areSameSong(a: SongSignature, b: SongSignature): boolean {
+  if (a.titleKey && b.titleKey && a.titleKey === b.titleKey) return true;
+  if (a.fullKey && b.fullKey && a.fullKey === b.fullKey) return true;
+
+  const titleSim = tokenOverlapRatio(a.titleTokens, b.titleTokens);
+  const artistSim = tokenOverlapRatio(a.artistTokens, b.artistTokens);
+  const fullSim = tokenOverlapRatio(a.fullTokens, b.fullTokens);
+
+  // Order-independent full match (e.g. "Vasco Rossi - Albachiara" vs "Albachiara - Vasco Rossi (Official)")
+  if (fullSim.jaccard >= 0.68 || (fullSim.minRatio >= 0.85 && Math.min(a.fullTokens.length, b.fullTokens.length) >= 2)) {
+    return true;
+  }
+
+  // Same/very similar title tokens + compatible artist (or one side missing artist)
+  const artistsCompatible =
+    a.artistTokens.length === 0 || b.artistTokens.length === 0 || artistSim.minRatio >= 0.5;
+  if (artistsCompatible && titleSim.minRatio >= 0.78 && (titleSim.jaccard >= 0.6 || Math.min(a.titleTokens.length, b.titleTokens.length) >= 2)) {
+    return true;
+  }
+
+  // Same artist + moderately high title overlap (e.g. "Albachiara" vs "Albachiara San Siro")
+  if (a.artistTokens.length > 0 && b.artistTokens.length > 0 && artistSim.minRatio >= 0.5 && titleSim.minRatio >= 0.65) {
+    return true;
+  }
+
+  return false;
+}
+
+/** Detects compilations/full albums hidden inside the video description (3+ timestamps or tracklist markers) */
+function isCompilationDescription(description?: string): boolean {
+  if (!description) return false;
+  const timestamps = description.match(/\b\d{1,2}:\d{2}\b/g);
+  if (timestamps && timestamps.length >= 3) return true;
+  if (/\b(tracklist|full album|album completo|01\.\s.+\s02\.\s.+\s03\.)/i.test(description)) return true;
+  return false;
 }
 
 export interface SmartGenerateOptions {
@@ -562,24 +718,39 @@ export interface SmartGenerateOptions {
   seedQueries?: string[];
   count: number;
   instrumental?: boolean;
+  reverse?: boolean;
   excludeVideoIds?: Set<string>;
+  /** Existing tracks in playlist so fuzzy deduplication also avoids repeating songs with different YouTube IDs */
+  excludeTracks?: Array<{ title: string; artist: string; youtubeId?: string }>;
   onProgress?: (status: string) => void;
   signal?: AbortSignal;
 }
 
 /**
- * Automatically selects the best N playable songs on YouTube matching user keywords or a category preset.
- * Supports both regular vocal hits AND Instrumental/Karaoke mode, with multi-source scoring,
- * strict compilation/junk filtering, fuzzy song deduplication, artist diversity and auto-fallback rounds.
+ * Automatically selects the best N playable songs on YouTube matching user keywords, descriptions or a category preset.
+ * Supports normal, Instrumental/Karaoke, and Reverse modes, with description-aware ranking,
+ * compilation detection, deep fuzzy duplicate elimination, artist diversity and auto-fallback rounds.
  */
 export async function generateSmartYouTubeTracks(options: SmartGenerateOptions): Promise<YouTubeSearchResult[]> {
   const targetCount = Math.min(30, Math.max(1, Math.round(options.count)));
   const rawKeywords = (options.keywords || '').trim();
   const userKeywordLower = rawKeywords.toLowerCase();
+  const isReverse =
+    Boolean(options.reverse) ||
+    /\b(revers|backward|al contrario|rovescio)\b/i.test(userKeywordLower);
   const isInstrumental =
-    Boolean(options.instrumental) ||
-    /\b(strumental|instrumental|karaoke|base musicale|senza voce|backing track)\b/i.test(userKeywordLower);
+    !isReverse &&
+    (Boolean(options.instrumental) ||
+      /\b(strumental|instrumental|karaoke|base musicale|senza voce|backing track)\b/i.test(userKeywordLower));
+
   const excludeIds = new Set(options.excludeVideoIds ?? []);
+  const existingSignatures: SongSignature[] = [];
+  if (options.excludeTracks) {
+    for (const tr of options.excludeTracks) {
+      if (tr.youtubeId) excludeIds.add(tr.youtubeId);
+      existingSignatures.push(createSongSignature(tr.title, tr.artist));
+    }
+  }
 
   const toInstrumentalQuery = (q: string, variantIdx: number): string => {
     const clean = q
@@ -591,6 +762,16 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
     return `${clean} ${suffixes[variantIdx % suffixes.length]}`;
   };
 
+  const toReverseQuery = (q: string, variantIdx: number): string => {
+    const clean = q
+      .replace(/\b(official\s+video|official\s+audio|audio\s+canzone|lyrics|ufficiali)\b/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (/\b(revers|backward|al contrario)\b/i.test(clean)) return clean;
+    const suffixes = ['backwards', 'reversed', 'al contrario', 'in reverse'];
+    return `${clean} ${suffixes[variantIdx % suffixes.length]}`;
+  };
+
   // Build targeted sub-queries so we get plenty of high-quality distinct song candidates
   let queries: Array<{ q: string; musicOnly: boolean }> = [];
   if (options.seedQueries && options.seedQueries.length > 0) {
@@ -598,8 +779,8 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
     const neededQueries = targetCount <= 6 ? 2 : targetCount <= 12 ? 3 : targetCount <= 20 ? 4 : 5;
     const pickedSeeds = shuffled.slice(0, Math.min(shuffled.length, neededQueries));
     queries = pickedSeeds.map((q, idx) => ({
-      q: isInstrumental ? toInstrumentalQuery(q, idx) : q,
-      musicOnly: !isInstrumental && idx % 2 === 1,
+      q: isReverse ? toReverseQuery(q, idx) : isInstrumental ? toInstrumentalQuery(q, idx) : q,
+      musicOnly: !isInstrumental && !isReverse && idx % 2 === 1,
     }));
   } else if (rawKeywords) {
     const commaParts = rawKeywords
@@ -609,13 +790,22 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
 
     if (commaParts.length >= 2) {
       queries = commaParts.slice(0, 6).map((part, idx) => ({
-        q: isInstrumental
+        q: isReverse
+          ? toReverseQuery(part, idx)
+          : isInstrumental
           ? toInstrumentalQuery(part, idx)
           : part.split(/\s+/).length <= 2
           ? `${part} official audio`
           : part,
-        musicOnly: !isInstrumental && idx % 2 === 0,
+        musicOnly: !isInstrumental && !isReverse && idx % 2 === 0,
       }));
+    } else if (isReverse) {
+      queries = [
+        { q: toReverseQuery(rawKeywords, 0), musicOnly: false },
+        { q: toReverseQuery(rawKeywords, 1), musicOnly: false },
+      ];
+      if (targetCount >= 8) queries.push({ q: toReverseQuery(rawKeywords, 2), musicOnly: false });
+      if (targetCount >= 14) queries.push({ q: toReverseQuery(rawKeywords, 3), musicOnly: false });
     } else if (isInstrumental) {
       queries = [
         { q: toInstrumentalQuery(rawKeywords, 0), musicOnly: false },
@@ -637,7 +827,9 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
   if (queries.length === 0) return [];
 
   options.onProgress?.(
-    isInstrumental
+    isReverse
+      ? `Ricerca brani reverse su YouTube (${queries.length} fonti)...`
+      : isInstrumental
       ? `Ricerca basi strumentali su YouTube (${queries.length} fonti)...`
       : `Ricerca brani su YouTube (${queries.length} fonti)...`
   );
@@ -661,7 +853,7 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
           allCandidates.push(...res.value);
         }
       }
-      options.onProgress?.(`Analisi di ${allCandidates.length} brani candidati...`);
+      options.onProgress?.(`Analisi titoli e descrizioni di ${allCandidates.length} brani candidati...`);
     }
   };
 
@@ -669,13 +861,15 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
 
   const keywordTokens = rawKeywords
     .toLowerCase()
-    .split(/[^a-z0-9àèéìòù]+/i)
-    .filter((w) => w.length >= 3 && !['con', 'per', 'del', 'della', 'degli', 'delle', 'gli', 'che'].includes(w));
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/i)
+    .filter((w) => w.length >= 3 && !['con', 'per', 'del', 'della', 'degli', 'delle', 'gli', 'che', 'canzoni', 'musica', 'brani'].includes(w));
 
   const allowMix = /\b(mix|remix|medley|mashup|live|cover)\b/i.test(userKeywordLower);
 
   const scoreAndSelect = () => {
-    const scored: Array<{ item: YouTubeSearchResult; score: number; songKey: string; artistKey: string }> = [];
+    const scored: Array<{ item: YouTubeSearchResult; score: number; sig: SongSignature; artistKey: string }> = [];
     const seenVideoIds = new Set<string>(excludeIds);
 
     for (const item of allCandidates) {
@@ -685,14 +879,28 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
       // Strict duration guard: skip shorts (<55s) and compilations/albums (>7:10)
       if (item.durationSec > 0 && (item.durationSec > 430 || item.durationSec < 55)) continue;
       if (!allowMix && ALWAYS_REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
-      if (!isInstrumental && !allowMix && VOCAL_ONLY_REJECT_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+      if (!allowMix && isCompilationDescription(item.description)) continue;
+      if (!isInstrumental && !isReverse && !allowMix && VOCAL_ONLY_REJECT_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+
+      const sig = createSongSignature(item.title, item.artist, item.rawTitle);
+      // Reject songs that already exist in the playlist even under a different YouTube videoId/title!
+      if (existingSignatures.some((ex) => areSameSong(ex, sig))) continue;
 
       let score = 50;
-      const haystack = `${item.rawTitle} ${item.channel}`.toLowerCase();
+      const titleChannelNorm = normalizeComparableText(`${item.rawTitle} ${item.channel}`);
+      const descNorm = normalizeComparableText(item.description || '');
 
-      // Instrumental mode ranking: strongly prefer real instrumental / karaoke / backing tracks
-      if (isInstrumental) {
-        const hasInstrumentalMarker = INSTRUMENTAL_POSITIVE_RX.test(item.rawTitle) || INSTRUMENTAL_POSITIVE_RX.test(item.channel);
+      if (isReverse) {
+        const hasRevMarker = /\b(revers|backward|al contrario|rovescio|backmask)\b/i.test(
+          `${item.rawTitle} ${item.description || ''}`
+        );
+        if (hasRevMarker) score += 70;
+        else score -= 60;
+      } else if (isInstrumental) {
+        const hasInstrumentalMarker =
+          INSTRUMENTAL_POSITIVE_RX.test(item.rawTitle) ||
+          INSTRUMENTAL_POSITIVE_RX.test(item.channel) ||
+          INSTRUMENTAL_POSITIVE_RX.test(item.description || '');
         if (hasInstrumentalMarker) {
           score += 68;
           if (/\b(instrumental|base musicale|karaoke|backing track|senza voce)\b/i.test(item.rawTitle)) {
@@ -702,21 +910,20 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
             score += 14;
           }
         } else {
-          // Strongly penalize regular vocal versions when instrumental mode is active
           score -= 60;
         }
       } else {
-        // Official music channel or clean audio/lyrics upload
         if (/(vevo|topic|official|records|music|sony|universal|warner)/i.test(item.channel)) score += 16;
         if (/(official|audio|lyrics|testo)/i.test(item.rawTitle)) score += 12;
+        if (/provided to youtube by/i.test(item.description || '')) score += 14;
       }
 
       // Ideal Sarabanda song length (1:55 - 5:40)
       if (item.durationSec >= 115 && item.durationSec <= 340) score += 35;
       else if (item.durationSec >= 75 && item.durationSec <= 400) score += 16;
 
-      // Clean "Artist - Title" structure (critical so solution title/artist is clear!)
-      if (/\s[-–—]\s/.test(item.rawTitle)) score += 26;
+      // Clean "Artist - Title" structure
+      if (/\s[-–—]\s/.test(item.rawTitle) || /provided to youtube by/i.test(item.description || '')) score += 26;
 
       // Popularity / recognizability for Sarabanda
       if (item.viewCount !== undefined) {
@@ -726,63 +933,63 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
         else if (item.viewCount >= 80_000) score += 9;
       }
 
-      // Keyword relevance
+      // Keyword relevance across BOTH title/channel AND video description!
       let matchedTokens = 0;
       for (const token of keywordTokens) {
-        if (haystack.includes(token)) {
-          score += 9;
+        if (titleChannelNorm.includes(token)) {
+          score += 10;
+          matchedTokens += 1;
+        } else if (descNorm.includes(token)) {
+          score += 8;
           matchedTokens += 1;
         }
       }
       if (keywordTokens.length > 0 && matchedTokens === 0 && !options.seedQueries?.length) {
-        score -= 18;
+        score -= 20;
       }
 
       // Penalize unwanted variants unless explicitly requested
       const lowerTitle = item.rawTitle.toLowerCase();
       for (const bad of SOFT_PENALTY_KEYWORDS) {
-        if (bad === 'cover' && isInstrumental) continue; // piano/acoustic cover can be valid instrumental
+        if (bad === 'cover' && isInstrumental) continue;
         if (lowerTitle.includes(bad) && !userKeywordLower.includes(bad)) {
           score -= 36;
         }
       }
 
-      // Gentle jitter so repeated generations vary nicely among equally good hits
-      score += Math.random() * 7;
-
-      const songKey = normalizeSongFingerprint(item.title) || item.videoId;
-      const artistKey = normalizeSongFingerprint(item.artist) || normalizeSongFingerprint(item.channel);
-      scored.push({ item, score, songKey, artistKey });
+      score += Math.random() * 6;
+      const artistKey = sig.artistTokens.join(' ') || normalizeComparableText(item.channel);
+      scored.push({ item, score, sig, artistKey });
     }
 
     scored.sort((a, b) => b.score - a.score);
 
     const selected: YouTubeSearchResult[] = [];
-    const usedSongKeys = new Set<string>();
+    const selectedSigs: SongSignature[] = [];
     const artistCounts = new Map<string, number>();
 
     const isBroadQuery = Boolean(options.seedQueries?.length) || keywordTokens.length >= 2 || rawKeywords.includes(',');
     const artistCap = isBroadQuery ? 2 : targetCount;
 
-    // Pass 1: maximize artist diversity + unique songs + quality threshold
+    // Pass 1: deep fuzzy dedup + artist variety + quality threshold
     for (const cand of scored) {
       if (selected.length >= targetCount) break;
-      if (isInstrumental && cand.score < 45) continue;
-      if (usedSongKeys.has(cand.songKey)) continue;
+      if ((isInstrumental || isReverse) && cand.score < 45) continue;
+      if (selectedSigs.some((s) => areSameSong(s, cand.sig))) continue;
       const countForArtist = artistCounts.get(cand.artistKey) ?? 0;
       if (cand.artistKey && countForArtist >= artistCap) continue;
 
-      usedSongKeys.add(cand.songKey);
+      selectedSigs.push(cand.sig);
       if (cand.artistKey) artistCounts.set(cand.artistKey, countForArtist + 1);
       selected.push(cand.item);
     }
 
-    // Pass 2: relax artist cap (still enforcing unique songs)
+    // Pass 2: relax artist cap while STRICTLY keeping fuzzy song uniqueness!
     if (selected.length < targetCount) {
       for (const cand of scored) {
         if (selected.length >= targetCount) break;
-        if (usedSongKeys.has(cand.songKey)) continue;
-        usedSongKeys.add(cand.songKey);
+        if (selectedSigs.some((s) => areSameSong(s, cand.sig))) continue;
+        selectedSigs.push(cand.sig);
         selected.push(cand.item);
       }
     }
@@ -794,8 +1001,13 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
 
   // Automatic extra fallback round if first batch didn't yield enough unique clean songs
   if (selected.length < targetCount && rawKeywords) {
-    options.onProgress?.(`Trovati ${selected.length}/${targetCount} brani, cerco altre alternative...`);
-    const fallbackQueries: Array<{ q: string; musicOnly: boolean }> = isInstrumental
+    options.onProgress?.(`Trovati ${selected.length}/${targetCount} brani unici, cerco altre alternative...`);
+    const fallbackQueries: Array<{ q: string; musicOnly: boolean }> = isReverse
+      ? [
+          { q: `${rawKeywords} backwards`, musicOnly: false },
+          { q: `${rawKeywords} al contrario`, musicOnly: false },
+        ]
+      : isInstrumental
       ? [
           { q: `${rawKeywords} karaoke`, musicOnly: false },
           { q: `${rawKeywords} piano instrumental`, musicOnly: false },
@@ -810,7 +1022,9 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
 
   if (selected.length === 0) {
     throw new Error(
-      isInstrumental
+      isReverse
+        ? 'Nessun brano reverse trovato per queste parole chiave. Prova con hit internazionali o usa file MP3 locali.'
+        : isInstrumental
         ? 'Nessuna base strumentale trovata per queste parole chiave. Prova con un genere o artista più noto.'
         : 'Nessun brano trovato per queste parole chiave. Prova con termini diversi.'
     );
@@ -1046,6 +1260,112 @@ export async function extractInstrumentalForTrack(params: {
   }
 
   return { mode: 'unavailable' };
+}
+
+// === AUTOMATIC REVERSE TRACK EXTRACTOR FOR YOUTUBE SONGS ===
+
+export interface ReverseExtractionResult {
+  mode: 'youtube_reverse' | 'step_fallback';
+  youtubeId?: string;
+}
+
+const REVERSE_POSITIVE_RX = /\b(revers|backward|al\s+contrario|rovescio|backmask|in\s+reverse)\b/i;
+
+/**
+ * Automatically finds a reversed/backwards YouTube version for a given song (matching title, artist & description).
+ * If none exists on YouTube, returns 'step_fallback' so AudioEngine activates rhythmic Reverse-Step playback!
+ */
+export async function extractReverseForTrack(params: {
+  title: string;
+  artist: string;
+  originalYoutubeId?: string;
+  durationSec?: number;
+  signal?: AbortSignal;
+}): Promise<ReverseExtractionResult> {
+  let cleanTitle = params.title
+    .replace(/\((official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^)]*\)/gi, '')
+    .replace(/\[(official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^\]]*\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  let cleanArtist =
+    params.artist && !/^(youtube|artista sconosciuto|brano locale)$/i.test(params.artist.trim())
+      ? params.artist.trim()
+      : '';
+
+  if (!cleanArtist && /\s[-–—]\s/.test(cleanTitle)) {
+    const parsed = guessArtistAndTitle(cleanTitle);
+    cleanArtist = parsed.artist === 'Artista sconosciuto' ? '' : parsed.artist;
+    cleanTitle = parsed.title;
+  }
+
+  if (params.originalYoutubeId && REVERSE_POSITIVE_RX.test(params.title)) {
+    return { mode: 'youtube_reverse', youtubeId: params.originalYoutubeId };
+  }
+
+  const baseQuery = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
+  const titleTokens = tokenizeComparable(cleanTitle);
+  const artistTokens = tokenizeComparable(cleanArtist);
+
+  if (baseQuery.trim().length < 2) {
+    return { mode: 'step_fallback' };
+  }
+
+  const candidates: YouTubeSearchResult[] = [];
+  const pass1 = await Promise.allSettled(
+    [`${baseQuery} backwards`, `${baseQuery} reversed`, `${baseQuery} al contrario`].map((q) =>
+      searchYouTubeVideos(q, {
+        signal: params.signal,
+        maxResults: 10,
+        musicOnly: false,
+      })
+    )
+  );
+  for (const r of pass1) {
+    if (r.status === 'fulfilled') candidates.push(...r.value);
+  }
+
+  const seen = new Set<string>();
+  let best: { videoId: string; score: number } | null = null;
+
+  for (const item of candidates) {
+    if (seen.has(item.videoId)) continue;
+    seen.add(item.videoId);
+    if (params.originalYoutubeId && item.videoId === params.originalYoutubeId) continue;
+    if (item.durationSec > 0 && (item.durationSec < 40 || item.durationSec > 480)) continue;
+    if (ALWAYS_REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
+
+    const textWithDesc = `${item.rawTitle} ${item.description || ''}`;
+    if (!REVERSE_POSITIVE_RX.test(textWithDesc)) continue;
+
+    const candTitleNorm = normalizeComparableText(item.rawTitle);
+    const candAllNorm = normalizeComparableText(`${item.rawTitle} ${item.channel} ${item.description || ''}`);
+
+    const matchedTitle = titleTokens.filter((t) => candTitleNorm.includes(t)).length;
+    const titleRatio = titleTokens.length > 0 ? matchedTitle / titleTokens.length : 0;
+    const matchedArtist = artistTokens.filter((t) => candAllNorm.includes(t)).length;
+    const artistRatio = artistTokens.length > 0 ? matchedArtist / artistTokens.length : 0;
+
+    if (titleTokens.length === 1 && matchedTitle === 0) continue;
+    if (titleTokens.length >= 2 && titleRatio < 0.45 && !(matchedTitle >= 1 && artistRatio >= 0.5)) continue;
+
+    let score = 40 + Math.round(titleRatio * 55) + Math.round(artistRatio * 40);
+    if (REVERSE_POSITIVE_RX.test(item.rawTitle)) score += 30;
+    else score += 14;
+    if (params.durationSec && params.durationSec > 40 && item.durationSec > 40) {
+      const diffRatio = Math.abs(item.durationSec - params.durationSec) / params.durationSec;
+      if (diffRatio <= 0.2) score += 16;
+    }
+
+    if (!best || score > best.score) {
+      best = { videoId: item.videoId, score };
+    }
+  }
+
+  if (best && best.score >= 75) {
+    return { mode: 'youtube_reverse', youtubeId: best.videoId };
+  }
+
+  return { mode: 'step_fallback' };
 }
 
 // Global YouTube IFrame API types

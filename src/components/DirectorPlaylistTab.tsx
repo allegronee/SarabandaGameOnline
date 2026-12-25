@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowUpToLine,
   Check,
+  Dices,
   Edit3,
   GripVertical,
   Loader2,
@@ -14,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { DirectorSecretState } from '../types/game';
+import type { DirectorSecretState, TrackPlayStyle } from '../types/game';
 import type { DirectorAction } from '../net/protocol';
 import {
   fetchYouTubeMetadata,
@@ -35,14 +36,28 @@ interface DirectorPlaylistTabProps {
   tracks: DirectorSecretState['upcomingTracks'];
   currentTrackIndex: number;
   defaultInstrumental?: boolean;
+  defaultReverse?: boolean;
   onAction: (action: DirectorAction) => void;
   onSelectTrackAndGoLive: (index: number) => void;
+}
+
+function nextPlayStyle(cur?: TrackPlayStyle): TrackPlayStyle {
+  if (cur === 'instrumental') return 'reverse';
+  if (cur === 'reverse') return 'normal';
+  return 'instrumental';
+}
+
+function nextMultiplier(cur?: 1 | 2 | 3): 1 | 2 | 3 {
+  if (cur === 2) return 3;
+  if (cur === 3) return 1;
+  return 2;
 }
 
 export function DirectorPlaylistTab({
   tracks,
   currentTrackIndex,
   defaultInstrumental = false,
+  defaultReverse = false,
   onAction,
   onSelectTrackAndGoLive,
 }: DirectorPlaylistTabProps) {
@@ -54,12 +69,14 @@ export function DirectorPlaylistTab({
   const [errorNote, setErrorNote] = useState<string | null>(null);
   const [presetCount, setPresetCount] = useState(10);
   const [genKeywords, setGenKeywords] = useState('');
-  const [instrumentalMode, setInstrumentalMode] = useState(defaultInstrumental);
+  const [styleFilter, setStyleFilter] = useState<TrackPlayStyle>(
+    defaultReverse ? 'reverse' : defaultInstrumental ? 'instrumental' : 'normal'
+  );
   const [generatingPresetId, setGeneratingPresetId] = useState<string | null>(null);
 
   useEffect(() => {
-    setInstrumentalMode(defaultInstrumental);
-  }, [defaultInstrumental]);
+    setStyleFilter(defaultReverse ? 'reverse' : defaultInstrumental ? 'instrumental' : 'normal');
+  }, [defaultInstrumental, defaultReverse]);
 
   // Inline track edit state
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
@@ -114,7 +131,7 @@ export function DirectorPlaylistTab({
         debounceRef.current = null;
       }
     };
-  }, [query, instrumentalMode]);
+  }, [query, styleFilter]);
 
   const runSearch = async (q: string) => {
     abortRef.current?.abort();
@@ -126,7 +143,8 @@ export function DirectorPlaylistTab({
       const found = await searchYouTubeVideos(q, {
         signal: ctrl.signal,
         maxResults: 8,
-        instrumental: instrumentalMode,
+        instrumental: styleFilter === 'instrumental',
+        reverse: styleFilter === 'reverse',
       });
       if (ctrl.signal.aborted) return;
       setResults(found);
@@ -243,13 +261,18 @@ export function DirectorPlaylistTab({
     setErrorNote(null);
     try {
       const existingIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
-      const useInstrumental = Boolean(instrumentalMode || params.preset?.instrumentalOnly);
+      const useReverse = Boolean(params.preset?.reverseOnly || styleFilter === 'reverse');
+      const useInstrumental = Boolean(
+        !useReverse && (params.preset?.instrumentalOnly || styleFilter === 'instrumental')
+      );
       const picked = await generateSmartYouTubeTracks({
         keywords: params.preset ? params.preset.defaultKeywords : kw,
         seedQueries: params.preset?.queries,
         count: presetCount,
         instrumental: useInstrumental,
+        reverse: useReverse,
         excludeVideoIds: existingIds,
+        excludeTracks: tracks.map((t) => ({ title: t.title, artist: t.artist })),
       });
       if (picked.length === 0) {
         setErrorNote('Nessun nuovo brano trovato per questa ricerca.');
@@ -281,7 +304,7 @@ export function DirectorPlaylistTab({
       );
       onAction({ type: 'add_tracks', tracks: prepared });
       flash(
-        `Aggiunti ${prepared.length} brani${useInstrumental ? ' strumentali' : ''} (${
+        `Aggiunti ${prepared.length} brani unici${useReverse ? ' reverse' : useInstrumental ? ' strumentali' : ''} (${
           params.preset ? params.preset.name : kw
         })!`
       );
@@ -313,6 +336,19 @@ export function DirectorPlaylistTab({
         </button>
 
         <div className="flex items-center gap-1.5">
+          {tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onAction({ type: 'apply_custom_mix' });
+                flash('🎲 Mix Casuale applicato (Normale, x2, Strumentale, Reverse)!');
+              }}
+              className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-violet-600/80 to-fuchsia-600/80 hover:brightness-110 px-2.5 py-2 text-xs font-extrabold text-white cursor-pointer"
+              title="Applica Mix Personalizzato casuale sui brani"
+            >
+              <Dices className="w-3.5 h-3.5" /> Mix
+            </button>
+          )}
           {tracks.length > 1 && (
             <button
               type="button"
@@ -418,6 +454,9 @@ export function DirectorPlaylistTab({
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold text-white truncate">{item.title}</div>
                       <div className="text-[11px] text-amber-200/85 truncate">{item.artist}</div>
+                      {item.description && (
+                        <div className="text-[10px] text-white/40 truncate">{item.description}</div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -444,19 +483,28 @@ export function DirectorPlaylistTab({
               <span className="font-bold text-amber-200 inline-flex items-center gap-1">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Generatore Auto & Preset
               </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setInstrumentalMode((v) => !v)}
-                  className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer transition ${
-                    instrumentalMode
-                      ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
-                      : 'border-white/15 bg-white/8 text-white/65'
-                  }`}
-                  title="Cerca solo basi strumentali / karaoke"
-                >
-                  🎹 Strumentali {instrumentalMode ? 'ON' : 'OFF'}
-                </button>
+              <div className="flex items-center gap-1">
+                <div className="inline-flex rounded-lg border border-white/15 bg-black/40 p-0.5 text-[10px] font-extrabold">
+                  {(
+                    [
+                      { id: 'normal', label: '🎵', title: 'Brani normali', active: 'bg-white/20 text-white' },
+                      { id: 'instrumental', label: '🎹', title: 'Strumentali', active: 'bg-pink-500 text-white' },
+                      { id: 'reverse', label: '⏪', title: 'Reverse', active: 'bg-violet-500 text-white' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setStyleFilter(s.id)}
+                      title={s.title}
+                      className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
+                        styleFilter === s.id ? s.active : 'text-white/55 hover:text-white'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
                 {[5, 10, 15].map((n) => (
                   <button
                     key={n}
@@ -484,9 +532,11 @@ export function DirectorPlaylistTab({
                 value={genKeywords}
                 onChange={(e) => setGenKeywords(e.target.value)}
                 placeholder={
-                  instrumentalMode
+                  styleFilter === 'reverse'
+                    ? 'Genera brani reverse (es. rock anni 80, pop...)'
+                    : styleFilter === 'instrumental'
                     ? 'Genera basi strumentali (es. rock anni 80, sanremo...)'
-                    : 'Genera per parole chiave (es. pop 2000, vasco...)'
+                    : 'Parole chiave o descrizione (es. pop 2000, vasco...)'
                 }
                 className="flex-1 rounded-xl bg-black/45 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-amber-400"
               />
@@ -608,6 +658,50 @@ export function DirectorPlaylistTab({
                       {tr.artist} • {tr.source === 'youtube' ? 'YT' : 'MP3'} • Inizio {tr.startTime}s
                     </div>
                   </button>
+
+                  {/* Per-Track Style & Multiplier Pills */}
+                  <div className="flex items-center gap-1 shrink-0" data-no-drag="true">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAction({
+                          type: 'update_track_meta',
+                          trackId: tr.id,
+                          playStyle: nextPlayStyle(tr.playStyle),
+                        })
+                      }
+                      className={`rounded-lg border px-1.5 py-1 text-[10px] font-extrabold cursor-pointer transition ${
+                        tr.playStyle === 'reverse'
+                          ? 'border-violet-400/70 bg-violet-500/25 text-violet-100'
+                          : tr.playStyle === 'instrumental'
+                          ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
+                          : 'border-white/12 bg-white/5 text-white/60'
+                      }`}
+                      title="Stile brano: Normale → Strumentale → Reverse"
+                    >
+                      {tr.playStyle === 'reverse' ? '⏪' : tr.playStyle === 'instrumental' ? '🎹' : '🎵'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAction({
+                          type: 'update_track_meta',
+                          trackId: tr.id,
+                          pointsMultiplier: nextMultiplier(tr.pointsMultiplier),
+                        })
+                      }
+                      className={`rounded-lg border px-1.5 py-1 text-[10px] font-black cursor-pointer transition ${
+                        tr.pointsMultiplier === 3
+                          ? 'border-rose-400/75 bg-rose-500/30 text-rose-100'
+                          : tr.pointsMultiplier === 2
+                          ? 'border-amber-400/75 bg-amber-500/25 text-amber-200'
+                          : 'border-white/12 bg-white/5 text-white/55'
+                      }`}
+                      title="Moltiplicatore punti: 1x → x2 → x3"
+                    >
+                      {tr.pointsMultiplier === 3 ? 'x3' : tr.pointsMultiplier === 2 ? 'x2' : '1x'}
+                    </button>
+                  </div>
 
                   {/* Row Actions: Edit, Up, Down, Delete */}
                   <div className="flex items-center gap-1 shrink-0">

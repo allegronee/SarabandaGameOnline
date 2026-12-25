@@ -16,6 +16,7 @@ export interface CategoryPreset {
   queries: string[];
   defaultKeywords: string;
   instrumentalOnly?: boolean;
+  reverseOnly?: boolean;
 }
 
 export const CATEGORY_PRESETS: CategoryPreset[] = [
@@ -156,6 +157,21 @@ export const CATEGORY_PRESETS: CategoryPreset[] = [
     ],
     defaultKeywords: 'hit famose karaoke instrumental',
     instrumentalOnly: true,
+  },
+  {
+    id: 'reverse_hits',
+    name: 'Canzoni al Contrario (Reverse)',
+    emoji: '⏪',
+    description: 'Grandi classici famosi riprodotti al contrario per sfide impossibili',
+    accentClass: 'border-violet-400/50 bg-violet-950/30 hover:border-violet-400/80',
+    queries: [
+      'famous songs backwards reversed',
+      'rock songs backwards reversed',
+      'canzoni famose al contrario',
+      'pop songs in reverse backwards',
+    ],
+    defaultKeywords: 'hit famose backwards reversed',
+    reverseOnly: true,
   },
 ];
 
@@ -325,7 +341,7 @@ export function buildQuizChoices(correctTrack: Track, allTracks: Track[]): QuizC
 
 export function savePlaylistToStorage(tracks: Track[]) {
   try {
-    // Persist YouTube tracks cleanly (keep cached instrumentalYoutubeId, strip volatile runtime fields)
+    // Persist YouTube tracks cleanly (keep cached instrumental/reverse IDs + custom round modifiers, strip volatile runtime fields)
     const serializable = tracks
       .filter((t) => t.source === 'youtube')
       .map(
@@ -334,6 +350,7 @@ export function savePlaylistToStorage(tracks: Track[]) {
           embedStatus: _s,
           embedError: _e,
           instrumentalStatus: _ist,
+          reverseStatus: _rst,
           ...rest
         }) => rest
       );
@@ -357,6 +374,7 @@ export function loadPlaylistFromStorage(): Track[] {
         startTime: Number.isFinite(t.startTime) ? t.startTime : 0,
         embedStatus: 'untested',
         instrumentalStatus: t.instrumentalYoutubeId ? 'ready' : undefined,
+        reverseStatus: t.reverseYoutubeId ? 'ready' : undefined,
       }));
   } catch {
     return [];
@@ -366,7 +384,7 @@ export function loadPlaylistFromStorage(): Track[] {
 export function exportPlaylistJson(tracks: Track[]): string {
   const payload = {
     app: 'SarabandaGameOnline',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     tracks: tracks.map((t) => ({
       title: t.title,
@@ -376,6 +394,8 @@ export function exportPlaylistJson(tracks: Track[]): string {
       youtubeUrl: t.youtubeUrl,
       fileName: t.fileName,
       startTime: t.startTime,
+      playStyle: t.playStyle,
+      pointsMultiplier: t.pointsMultiplier,
       year: t.year,
     })),
   };
@@ -400,6 +420,10 @@ export function importPlaylistJson(rawJson: string): Track[] {
       youtubeUrl: item.youtubeUrl || (item.youtubeId ? `https://www.youtube.com/watch?v=${item.youtubeId}` : undefined),
       fileName: item.fileName,
       startTime: Number(item.startTime) || 0,
+      playStyle:
+        item.playStyle === 'instrumental' || item.playStyle === 'reverse' ? item.playStyle : undefined,
+      pointsMultiplier:
+        item.pointsMultiplier === 2 || item.pointsMultiplier === 3 ? item.pointsMultiplier : undefined,
       year: item.year,
       embedStatus: 'untested',
     }));

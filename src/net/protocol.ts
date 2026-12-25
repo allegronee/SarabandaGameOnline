@@ -1,4 +1,12 @@
-import type { ControlMode, DirectorSecretState, GameModeId, Player, PublicGameState, ScoringModeId } from '../types/game';
+import type {
+  ControlMode,
+  DirectorSecretState,
+  GameModeId,
+  Player,
+  PublicGameState,
+  ScoringModeId,
+  TrackPlayStyle,
+} from '../types/game';
 
 export type DirectorAction =
   | { type: 'start_game' }
@@ -25,7 +33,16 @@ export type DirectorAction =
     }
   | { type: 'remove_track'; trackId: string }
   | { type: 'move_track'; fromIndex: number; toIndex: number }
-  | { type: 'update_track_meta'; trackId: string; title?: string; artist?: string; startTime?: number }
+  | {
+      type: 'update_track_meta';
+      trackId: string;
+      title?: string;
+      artist?: string;
+      startTime?: number;
+      playStyle?: TrackPlayStyle;
+      pointsMultiplier?: 1 | 2 | 3;
+    }
+  | { type: 'apply_custom_mix' }
   | { type: 'shuffle_tracks' }
   | { type: 'clear_tracks' }
   | { type: 'reveal'; forceVideo?: boolean }

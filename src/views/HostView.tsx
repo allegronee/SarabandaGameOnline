@@ -49,20 +49,24 @@ import type {
   Track,
 } from '../types/game';
 import {
+  buildRandomCustomMix,
   calculateCorrectPoints,
   calculateWrongPenalty,
+  describeScoringSimulation,
   formatScoringComboLabel,
   GAME_MODE_OPTIONS,
   getActiveScoringModes,
   getGameModeMeta,
   getModeTimeLimitSec,
   normalizeScoringModes,
+  QUICK_RULE_PRESETS,
+  resolveEffectiveTrackRound,
   SCORING_MODE_OPTIONS,
   toggleScoringModeInList,
 } from '../utils/gameModes';
 import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
 import { sfx } from '../audio/sfx';
-import { extractInstrumentalForTrack } from '../audio/youtube';
+import { extractInstrumentalForTrack, extractReverseForTrack } from '../audio/youtube';
 import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
 import type { DirectorAction } from '../net/protocol';
 import {
@@ -211,9 +215,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const engine = engineRef.current;
   const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
   const [playbackSeq, setPlaybackSeq] = useState(0);
-  const [extractingInstrumental, setExtractingInstrumental] = useState(false);
+  const [extractingSpecial, setExtractingSpecial] = useState<null | 'instrumental' | 'reverse'>(null);
+  const [lobbyRulesTab, setLobbyRulesTab] = useState<'modes' | 'scoring'>('modes');
   const manualSeekPendingRef = useRef<number | null>(null);
   const instrumentalInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
+  const reverseInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
   const loadSeqRef = useRef(0);
   const prevGameModeRef = useRef<GameModeId>(gameMode);
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
@@ -347,16 +353,20 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         ? Math.round(syncTrack.durationSec)
         : undefined;
 
-    const isInstrPlayback = gameMode === 'instrumental' && phase !== 'revealed';
+    const activeRound = resolveEffectiveTrackRound(gameMode, syncTrack);
+    const isSpecialAudio = phase !== 'revealed' && activeRound.playStyle !== 'normal';
     const effectiveYoutubeId =
-      syncTrack && isInstrPlayback && syncTrack.instrumentalYoutubeId
+      syncTrack && isSpecialAudio && activeRound.playStyle === 'instrumental' && syncTrack.instrumentalYoutubeId
         ? syncTrack.instrumentalYoutubeId
+        : syncTrack && isSpecialAudio && activeRound.playStyle === 'reverse' && syncTrack.reverseYoutubeId
+        ? syncTrack.reverseYoutubeId
         : syncTrack?.youtubeId;
 
     return {
       roomCode,
       controlMode,
       rules,
+      activeRound,
       roundType: is7x30 ? '7x30' : 'classic',
       phase,
       players,
@@ -364,7 +374,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       trackIndex,
       totalTracks: tracks.length,
       isAudioPlaying: audioState.isPlaying,
-      isAudioBuffering: audioState.isBuffering || extractingInstrumental,
+      isAudioBuffering: audioState.isBuffering || extractingSpecial !== null,
       playbackSync: syncTrack
         ? {
             trackId: syncTrack.id,
@@ -424,7 +434,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     audioState.isBuffering,
     audioState.currentTime,
     audioState.duration,
-    extractingInstrumental,
+    extractingSpecial,
     gameMode,
     playbackSeq,
     buzzedPlayerId,
@@ -454,7 +464,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             startTime: currentTrack.startTime,
             youtubeId: currentTrack.youtubeId,
             durationSec: currentTrack.durationSec,
+            playStyle: currentTrack.playStyle,
+            pointsMultiplier: currentTrack.pointsMultiplier,
             instrumentalStatus: currentTrack.instrumentalStatus,
+            reverseStatus: currentTrack.reverseStatus,
           }
         : null,
       upcomingTracks: tracks.map((t, index) => ({
@@ -466,6 +479,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         startTime: t.startTime,
         youtubeId: t.youtubeId,
         durationSec: t.durationSec,
+        playStyle: t.playStyle,
+        pointsMultiplier: t.pointsMultiplier,
       })),
       slots7x30Secret: is7x30 ? slots7x30 : null,
       isAudioPlaying: audioState.isPlaying,
@@ -755,59 +770,120 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     return promise;
   }, []);
 
-  /** Loads a track into AudioEngine, automatically extracting & using its instrumental if Modalità Strumentale is active */
+  // === AUTOMATIC REVERSE EXTRACTION (True PCM on local MP3, Auto Reverse YT + Reverse-Step on YouTube) ===
+  const ensureTrackReverse = useCallback(async (track: Track): Promise<Track> => {
+    if (track.source === 'local') {
+      if (track.reverseStatus !== 'pcm') {
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'pcm' } : t)));
+      }
+      return { ...track, reverseStatus: 'pcm' };
+    }
+
+    if (track.reverseYoutubeId || track.reverseStatus === 'step') {
+      return track;
+    }
+
+    const existing = reverseInFlightRef.current.get(track.id);
+    if (existing) return existing;
+
+    setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'searching' } : t)));
+
+    const promise = extractReverseForTrack({
+      title: track.title,
+      artist: track.artist,
+      originalYoutubeId: track.youtubeId,
+      durationSec: track.durationSec,
+    })
+      .then((res): Track => {
+        const patch: Partial<Track> =
+          res.mode === 'youtube_reverse' && res.youtubeId
+            ? { reverseYoutubeId: res.youtubeId, reverseStatus: 'ready' }
+            : { reverseStatus: 'step' };
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t)));
+        return { ...track, ...patch };
+      })
+      .catch((): Track => {
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'step' } : t)));
+        return { ...track, reverseStatus: 'step' };
+      })
+      .finally(() => {
+        reverseInFlightRef.current.delete(track.id);
+      });
+
+    reverseInFlightRef.current.set(track.id, promise);
+    return promise;
+  }, []);
+
+  /** Unified track loader: automatically handles Normal, Instrumental, and Reverse (both room-level and per-track Custom Mix!) */
   const loadEngineForMode = useCallback(
     (tr: Track, autoPlay: boolean, startOverrideSec?: number) => {
       const mySeq = ++loadSeqRef.current;
-      const isInstr = liveRef.current.rules.gameMode === 'instrumental';
-      if (!isInstr) {
-        setExtractingInstrumental(false);
-        engine.loadTrack(tr, autoPlay, { instrumental: false, startOverrideSec });
+      const { playStyle } = resolveEffectiveTrackRound(liveRef.current.rules.gameMode, tr);
+
+      if (playStyle === 'normal') {
+        setExtractingSpecial(null);
+        engine.loadTrack(tr, autoPlay, { playStyle: 'normal', startOverrideSec });
         return;
       }
 
-      // Already ready (local DSP, cached instrumental YouTube ID, or known unavailable)
-      if (
-        tr.source === 'local' ||
-        tr.instrumentalYoutubeId ||
-        tr.instrumentalStatus === 'unavailable'
-      ) {
-        setExtractingInstrumental(false);
-        engine.loadTrack(tr, autoPlay, { instrumental: true, startOverrideSec });
+      if (playStyle === 'instrumental') {
+        if (tr.source === 'local' || tr.instrumentalYoutubeId || tr.instrumentalStatus === 'unavailable') {
+          setExtractingSpecial(null);
+          engine.loadTrack(tr, autoPlay, { playStyle: 'instrumental', startOverrideSec });
+          return;
+        }
+        engine.pause();
+        setExtractingSpecial('instrumental');
+        const targetId = tr.id;
+        void ensureTrackInstrumental(tr).then((resolved) => {
+          if (mySeq !== loadSeqRef.current) return;
+          setExtractingSpecial(null);
+          const cur = liveRef.current;
+          if (cur.phase === 'revealed') return;
+          const activeId = cur.phase.startsWith('7x30_')
+            ? cur.slots7x30[cur.currentSlot7x30]?.trackId
+            : cur.tracks[cur.trackIndex]?.id;
+          if (activeId !== targetId) return;
+          const shouldPlayNow = autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active');
+          setPlaybackSeq((s) => s + 1);
+          engine.loadTrack(resolved, shouldPlayNow, { playStyle: 'instrumental', startOverrideSec });
+        });
         return;
       }
 
-      // Pause any previous vocal track immediately while extracting the new instrumental
+      // playStyle === 'reverse'
+      if (tr.source === 'local' || tr.reverseYoutubeId || tr.reverseStatus === 'step') {
+        setExtractingSpecial(null);
+        engine.loadTrack(tr, autoPlay, { playStyle: 'reverse', startOverrideSec });
+        return;
+      }
       engine.pause();
-      setExtractingInstrumental(true);
+      setExtractingSpecial('reverse');
       const targetId = tr.id;
-      void ensureTrackInstrumental(tr).then((resolved) => {
-        // Ignore stale requests if user clicked Play / Next / switched mode in the meantime!
+      void ensureTrackReverse(tr).then((resolved) => {
         if (mySeq !== loadSeqRef.current) return;
-        setExtractingInstrumental(false);
+        setExtractingSpecial(null);
         const cur = liveRef.current;
-        if (cur.rules.gameMode !== 'instrumental' || cur.phase === 'revealed') return;
+        if (cur.phase === 'revealed') return;
         const activeId = cur.phase.startsWith('7x30_')
           ? cur.slots7x30[cur.currentSlot7x30]?.trackId
           : cur.tracks[cur.trackIndex]?.id;
         if (activeId !== targetId) return;
         const shouldPlayNow = autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active');
         setPlaybackSeq((s) => s + 1);
-        engine.loadTrack(resolved, shouldPlayNow, {
-          instrumental: true,
-          startOverrideSec,
-        });
+        engine.loadTrack(resolved, shouldPlayNow, { playStyle: 'reverse', startOverrideSec });
       });
     },
-    [engine, ensureTrackInstrumental]
+    [engine, ensureTrackInstrumental, ensureTrackReverse]
   );
 
-  // When switching INTO or OUT OF Modalità Strumentale mid-match, immediately reload the active track!
+  // When switching between audio-modifying modes mid-match (Instrumental / Reverse / Custom / Classic), reload active track cleanly!
   useEffect(() => {
     const prev = prevGameModeRef.current;
     prevGameModeRef.current = gameMode;
     if (prev === gameMode) return;
-    if (prev !== 'instrumental' && gameMode !== 'instrumental') return;
+    const isAudioMode = (m: GameModeId) => m === 'instrumental' || m === 'reverse' || m === 'custom';
+    if (!isAudioMode(prev) && !isAudioMode(gameMode)) return;
 
     const cur = liveRef.current;
     if (cur.phase !== 'ready' && cur.phase !== 'playing') return;
@@ -818,20 +894,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     loadEngineForMode(activeTr, cur.phase === 'playing' && cur.audioState.isPlaying, curPos);
   }, [gameMode, engine, loadEngineForMode]);
 
-  // Pre-extract all tracks on demand (1-click button in Lobby)
+  // Pre-extract all tracks on demand (1-click button in Lobby for Instrumental or Reverse)
   const handlePreExtractAllInstrumentals = useCallback(() => {
     const list = liveRef.current.tracks;
     for (const tr of list) {
-      if (
-        tr.source === 'youtube' &&
-        !tr.instrumentalYoutubeId &&
-        tr.instrumentalStatus !== 'searching'
-      ) {
-        // Reset previous 'unavailable' on explicit manual retry too
+      if (tr.source === 'youtube' && !tr.instrumentalYoutubeId && tr.instrumentalStatus !== 'searching') {
         if (tr.instrumentalStatus === 'unavailable') {
-          setTracks((prev) =>
-            prev.map((t) => (t.id === tr.id ? { ...t, instrumentalStatus: undefined } : t))
-          );
+          setTracks((prev) => prev.map((t) => (t.id === tr.id ? { ...t, instrumentalStatus: undefined } : t)));
           void ensureTrackInstrumental({ ...tr, instrumentalStatus: undefined });
         } else {
           void ensureTrackInstrumental(tr);
@@ -840,24 +909,45 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }
   }, [ensureTrackInstrumental]);
 
-  // Auto pre-extract current + next 2 tracks in background whenever Modalità Strumentale is active!
+  const handlePreExtractAllReverses = useCallback(() => {
+    const list = liveRef.current.tracks;
+    for (const tr of list) {
+      if (tr.source === 'youtube' && !tr.reverseYoutubeId && tr.reverseStatus !== 'searching') {
+        if (tr.reverseStatus === 'step') {
+          setTracks((prev) => prev.map((t) => (t.id === tr.id ? { ...t, reverseStatus: undefined } : t)));
+          void ensureTrackReverse({ ...tr, reverseStatus: undefined });
+        } else {
+          void ensureTrackReverse(tr);
+        }
+      }
+    }
+  }, [ensureTrackReverse]);
+
+  // Auto pre-extract current + next 2 tracks whenever effective round playStyle needs Instrumental or Reverse!
   useEffect(() => {
-    if (gameMode !== 'instrumental' || tracks.length === 0) return;
-    const indices = [trackIndex, trackIndex + 1, trackIndex + 2]
-      .filter((i) => i >= 0 && i < tracks.length);
+    if (tracks.length === 0) return;
+    const indices = [trackIndex, trackIndex + 1, trackIndex + 2].filter((i) => i >= 0 && i < tracks.length);
     for (const idx of indices) {
       const t = tracks[idx];
+      if (!t || t.source !== 'youtube') continue;
+      const { playStyle } = resolveEffectiveTrackRound(gameMode, t);
       if (
-        t &&
-        t.source === 'youtube' &&
+        playStyle === 'instrumental' &&
         !t.instrumentalYoutubeId &&
         t.instrumentalStatus !== 'searching' &&
         t.instrumentalStatus !== 'unavailable'
       ) {
         void ensureTrackInstrumental(t);
+      } else if (
+        playStyle === 'reverse' &&
+        !t.reverseYoutubeId &&
+        t.reverseStatus !== 'searching' &&
+        t.reverseStatus !== 'step'
+      ) {
+        void ensureTrackReverse(t);
       }
     }
-  }, [gameMode, trackIndex, tracks, ensureTrackInstrumental]);
+  }, [gameMode, trackIndex, tracks, ensureTrackInstrumental, ensureTrackReverse]);
 
   // === GAME ACTIONS ===
 
@@ -981,8 +1071,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       if (!activeTrack) return;
       const safeSec = Math.max(0, Math.round(seconds * 10) / 10);
       manualSeekPendingRef.current = a.isPlaying ? null : safeSec;
+      const { playStyle } = resolveEffectiveTrackRound(liveRef.current.rules.gameMode, activeTrack);
       engine.seekTo(safeSec, activeTrack, {
-        instrumental: liveRef.current.rules.gameMode === 'instrumental' && p !== 'revealed',
+        playStyle: p === 'revealed' ? 'normal' : playStyle,
       });
       setPlaybackSeq((s) => s + 1);
     },
@@ -992,14 +1083,19 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const playOriginalForReveal = useCallback(() => {
     const { tracks: list, trackIndex: idx, rules: activeRules } = liveRef.current;
     const tr = list[idx];
-    if (activeRules.gameMode === 'instrumental' && tr) {
-      const curPos = Math.max(tr.startTime || 0, Math.floor(engine.getCurrentTime()));
-      if (tr.source === 'local') {
+    if (!tr) {
+      engine.play();
+      return;
+    }
+    const { playStyle } = resolveEffectiveTrackRound(activeRules.gameMode, tr);
+    if (playStyle !== 'normal') {
+      const curPos = playStyle === 'reverse' ? Math.max(0, tr.startTime || 0) : Math.max(tr.startTime || 0, Math.floor(engine.getCurrentTime()));
+      if (tr.source === 'local' && playStyle === 'instrumental') {
         engine.setVocalRemoval(false);
         engine.play();
       } else {
         setPlaybackSeq((s) => s + 1);
-        engine.loadTrack(tr, true, { instrumental: false, startOverrideSec: curPos });
+        engine.loadTrack(tr, true, { playStyle: 'normal', startOverrideSec: curPos });
       }
       return;
     }
@@ -1032,10 +1128,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       rules: activeRules,
       playerStreaks: streaks,
       lockedPlayerIds: currentLocked,
+      tracks: list,
+      trackIndex: idx,
     } = liveRef.current;
     const winner = plist.find((p) => p.id === pid);
+    const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
     sfx.playCorrect();
-    confetti({ particleCount: 70, spread: 65, origin: { y: 0.65 } });
+    confetti({ particleCount: pointsMultiplier > 1 ? 110 : 70, spread: 70, origin: { y: 0.65 } });
 
     if (winner) {
       const prevStreak = streaks[winner.id] ?? 0;
@@ -1045,6 +1144,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, reactMs, prevStreak, {
         isUnderdog,
         isFirstTryOfRound,
+        pointsMultiplier,
       });
 
       setPlayers((prev) =>
@@ -1101,9 +1201,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     (isTimeout = false) => {
       clearAutoTimer();
       engine.pause();
-      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked, rules: activeRules } = liveRef.current;
+      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked, rules: activeRules, tracks: list, trackIndex: idx } = liveRef.current;
       const culprit = plist.find((p) => p.id === pid);
-      const penalty = calculateWrongPenalty(activeRules);
+      const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
+      const penalty = calculateWrongPenalty(activeRules, pointsMultiplier);
       sfx.playWrong();
 
       const nextLocked = culprit
@@ -1629,15 +1730,33 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           setTracks((prev) =>
             prev.map((t) => {
               if (t.id !== action.trackId) return t;
+              const titleChanged = action.title !== undefined && action.title !== t.title;
+              const artistChanged = action.artist !== undefined && action.artist !== t.artist;
               return {
                 ...t,
                 title: action.title !== undefined ? action.title : t.title,
                 artist: action.artist !== undefined ? action.artist : t.artist,
                 startTime:
                   action.startTime !== undefined ? Math.max(0, Math.round(action.startTime)) : t.startTime,
+                playStyle: action.playStyle !== undefined ? action.playStyle : t.playStyle,
+                pointsMultiplier:
+                  action.pointsMultiplier !== undefined ? action.pointsMultiplier : t.pointsMultiplier,
+                ...(titleChanged || artistChanged
+                  ? {
+                      instrumentalYoutubeId: undefined,
+                      instrumentalStatus: undefined,
+                      reverseYoutubeId: undefined,
+                      reverseStatus: undefined,
+                    }
+                  : {}),
               };
             })
           );
+          break;
+        }
+        case 'apply_custom_mix': {
+          setGameMode('custom');
+          setTracks((prev) => buildRandomCustomMix(prev));
           break;
         }
         case 'shuffle_tracks': {
@@ -1949,6 +2068,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const buzzedPlayer = players.find((p) => p.id === buzzedPlayerId) ?? null;
   const is7x30Phase = phase.startsWith('7x30_');
   const isGameFullscreen = isFullscreen && phase !== 'lobby';
+  const currentRound = resolveEffectiveTrackRound(gameMode, currentTrack);
+  const scoringSim = describeScoringSimulation(rules);
   const shouldShowYouTubeVideo =
     phase === 'revealed' && currentTrack?.source === 'youtube' && showVideoOnReveal;
 
@@ -2394,7 +2515,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 <div className="stage-card rounded-3xl p-4 sm:p-6 xl:p-7 space-y-4 sm:space-y-5 relative overflow-hidden">
                   {/* Stage Header */}
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-xs font-bold text-fuchsia-200">
                         <Tv className="w-3.5 h-3.5" />
                         Brano {tracks.length > 0 ? trackIndex + 1 : 0} / {tracks.length}
@@ -2403,23 +2524,45 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         {controlMode === 'host' ? 'Conduttore' : 'Quiz Auto'} • {getGameModeMeta(gameMode).emoji}{' '}
                         {getGameModeMeta(gameMode).label} • {formatScoringComboLabel(rules)}
                       </span>
-                      {gameMode === 'instrumental' && (
+                      {currentRound.pointsMultiplier > 1 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-slate-950 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider shadow shadow-amber-400/40">
+                          ⚡ PUNTI x{currentRound.pointsMultiplier}!
+                        </span>
+                      )}
+                      {currentRound.playStyle === 'instrumental' && (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
-                            extractingInstrumental || currentTrack?.instrumentalStatus === 'searching'
+                            extractingSpecial === 'instrumental' || currentTrack?.instrumentalStatus === 'searching'
                               ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 animate-pulse'
                               : currentTrack?.instrumentalStatus === 'unavailable'
                               ? 'bg-white/10 border-white/20 text-white/70'
                               : 'bg-pink-500/20 border-pink-400/45 text-pink-200'
                           }`}
                         >
-                          {extractingInstrumental || currentTrack?.instrumentalStatus === 'searching'
+                          {extractingSpecial === 'instrumental' || currentTrack?.instrumentalStatus === 'searching'
                             ? '🎹 Estrazione base...'
                             : currentTrack?.instrumentalStatus === 'dsp'
                             ? '🎹 Strumentale (DSP)'
                             : currentTrack?.instrumentalStatus === 'unavailable'
                             ? '🎹 Base N/D (originale)'
-                            : '🎹 Strumentale attiva'}
+                            : '🎹 Strumentale'}
+                        </span>
+                      )}
+                      {currentRound.playStyle === 'reverse' && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                            extractingSpecial === 'reverse' || currentTrack?.reverseStatus === 'searching'
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 animate-pulse'
+                              : 'bg-violet-500/25 border-violet-400/55 text-violet-100'
+                          }`}
+                        >
+                          {extractingSpecial === 'reverse' || currentTrack?.reverseStatus === 'searching'
+                            ? '⏪ Preparazione Reverse...'
+                            : currentTrack?.reverseStatus === 'pcm'
+                            ? '⏪ Reverse (PCM)'
+                            : currentTrack?.reverseStatus === 'step'
+                            ? '⏪ Reverse (A ritroso)'
+                            : '⏪ Reverse'}
                         </span>
                       )}
                     </div>
@@ -2480,13 +2623,21 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     >
                       <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-5 sm:p-7">
                         {/* Top Status Pill */}
-                        <div className="flex items-center gap-2">
-                          {extractingInstrumental && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-500/25 border border-pink-400/50 px-3 py-1 text-xs font-bold text-pink-100">
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Estrazione base strumentale...
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          {currentRound.pointsMultiplier > 1 && phase !== 'revealed' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-slate-950 px-3.5 py-1 text-xs font-black uppercase tracking-widest shadow-lg shadow-amber-400/35">
+                              ⚡ ROUND PUNTI x{currentRound.pointsMultiplier}!
                             </span>
                           )}
-                          {!extractingInstrumental && audioState.isBuffering && (
+                          {extractingSpecial && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-500/25 border border-pink-400/50 px-3 py-1 text-xs font-bold text-pink-100">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />{' '}
+                              {extractingSpecial === 'reverse'
+                                ? 'Preparazione brano Reverse...'
+                                : 'Estrazione base strumentale...'}
+                            </span>
+                          )}
+                          {!extractingSpecial && audioState.isBuffering && (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/25 border border-amber-400/50 px-3 py-1 text-xs font-bold text-amber-200">
                               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Caricamento audio...
                             </span>
@@ -2670,12 +2821,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       onClick={handleJudgeCorrect}
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
                     >
-                      <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints}
-                      {getActiveScoringModes(rules).some((m) => m !== 'standard' && m !== 'penalty') ||
-                      gameMode === 'speed'
-                        ? '+'
-                        : ''}
-                      ) [Invio]
+                      <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints * currentRound.pointsMultiplier}
+                      {getActiveScoringModes(rules).some((m) => m !== 'standard' && m !== 'penalty') ? '+' : ''})
+                      [Invio]
                     </button>
                     <button
                       type="button"
@@ -2683,7 +2831,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white px-5 py-3.5 font-extrabold text-base shadow-lg shadow-rose-500/30 cursor-pointer transition"
                     >
                       <XCircle className="w-5 h-5" /> ERRORE
-                      {calculateWrongPenalty(rules) > 0 ? ` (-${calculateWrongPenalty(rules)})` : ''} [X]
+                      {calculateWrongPenalty(rules, currentRound.pointsMultiplier) > 0
+                        ? ` (-${calculateWrongPenalty(rules, currentRound.pointsMultiplier)})`
+                        : ''}{' '}
+                      [X]
                     </button>
                     <button
                       type="button"
@@ -2840,20 +2991,20 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 </div>
               </div>
 
-              {/* Room Game Mode & Scoring Rules Card */}
+              {/* Redesigned Room Game Mode & Scoring Rules Card */}
               <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="font-display text-xl font-bold flex items-center gap-2 text-white">
                       <Sparkles className="w-5 h-5 text-amber-400" /> Modalità di Gioco & Punteggio
                     </h2>
                     <p className="text-xs text-white/55 mt-0.5">
-                      Personalizza le regole della partita prima di iniziare (modificabili in qualsiasi momento).
+                      Scegli un preset rapido oppure combina liberamente modalità, punteggi e brani personalizzati.
                     </p>
                   </div>
 
                   {/* Base Points Selector */}
-                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/35 border border-white/10 px-2.5 py-1.5">
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/40 border border-white/10 px-2.5 py-1.5">
                     <span className="text-[11px] font-bold text-white/60 mr-1">Punti base:</span>
                     {[50, 100, 200].map((pts) => (
                       <button
@@ -2872,15 +3023,93 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   </div>
                 </div>
 
-                <div className="space-y-4">
-                  {/* Game Modes (8 distinct modes incl. Instrumental, Flash 5s, One-Shot, Chorus Rush) */}
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-300">
-                      Modalità di Gioco ({GAME_MODE_OPTIONS.length})
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {/* Quick Setup Presets Strip */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/45 mr-1">
+                    Setup rapidi:
+                  </span>
+                  {QUICK_RULE_PRESETS.map((qp) => {
+                    const isSelected = gameMode === qp.gameMode;
+                    return (
+                      <button
+                        key={qp.id}
+                        type="button"
+                        onClick={() => {
+                          setGameMode(qp.gameMode);
+                          setScoringModes(normalizeScoringModes(qp.scoringModes));
+                          setBasePoints(qp.basePoints);
+                          const lim = getModeTimeLimitSec(qp.gameMode);
+                          if (lim) blitzRemainingMsRef.current = lim * 1000;
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold cursor-pointer transition ${
+                          isSelected
+                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                            : 'border-white/12 bg-white/[0.04] text-white/75 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <span>{qp.emoji}</span>
+                        <span>{qp.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Config Summary Bar + Clean 2-Tab Switcher */}
+                <div className="rounded-2xl border border-white/10 bg-black/35 p-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="inline-flex rounded-xl bg-white/6 p-1 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setLobbyRulesTab('modes')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                        lobbyRulesTab === 'modes'
+                          ? 'bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-white shadow'
+                          : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      🎮 Modalità ({GAME_MODE_OPTIONS.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLobbyRulesTab('scoring')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                        lobbyRulesTab === 'scoring'
+                          ? 'bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow'
+                          : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      🏆 Punteggi ({getActiveScoringModes(rules).length})
+                    </button>
+                  </div>
+
+                  {/* Live Scoring Simulator Pill */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/35 px-2.5 py-1 font-bold text-fuchsia-100">
+                      {getGameModeMeta(gameMode).emoji} {getGameModeMeta(gameMode).label}
+                    </span>
+                    <span className="rounded-lg bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-1 font-bold text-emerald-200 tabular-nums">
+                      Esatta: +{scoringSim.minCorrect}
+                      {scoringSim.maxCorrect > scoringSim.minCorrect ? ` → +${scoringSim.maxCorrect}` : ''} pt
+                    </span>
+                    {scoringSim.wrongPenalty > 0 && (
+                      <span className="rounded-lg bg-rose-500/15 border border-rose-400/35 px-2.5 py-1 font-bold text-rose-200 tabular-nums">
+                        Errore: -{scoringSim.wrongPenalty} pt
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* TAB A: GAME MODES */}
+                {lobbyRulesTab === 'modes' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                       {GAME_MODE_OPTIONS.map((opt) => {
                         const active = gameMode === opt.id;
+                        const accentActive =
+                          opt.category === 'custom'
+                            ? 'border-amber-400 bg-amber-500/20 shadow-lg shadow-amber-500/15'
+                            : opt.category === 'audio'
+                            ? 'border-pink-400 bg-pink-500/20 shadow-lg shadow-pink-500/15'
+                            : 'border-fuchsia-400 bg-fuchsia-500/20 shadow-lg shadow-fuchsia-500/15';
                         return (
                           <button
                             key={opt.id}
@@ -2894,17 +3123,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             }}
                             className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
                               active
-                                ? 'border-fuchsia-400 bg-fuchsia-500/20 shadow-lg shadow-fuchsia-500/15'
+                                ? accentActive
                                 : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1.5 font-bold text-sm text-white">
-                              <span className="flex items-center gap-1.5">
+                            <div className="flex items-center justify-between gap-1 font-bold text-sm text-white">
+                              <span className="flex items-center gap-1.5 min-w-0">
                                 <span>{opt.emoji}</span>
-                                <span>{opt.label}</span>
+                                <span className="truncate">{opt.label}</span>
                               </span>
                               {opt.timeLimitSec && (
-                                <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-mono text-amber-300">
+                                <span className="rounded bg-black/40 px-1.5 py-0.5 text-[10px] font-mono text-amber-300 shrink-0">
                                   {opt.timeLimitSec}s
                                 </span>
                               )}
@@ -2915,12 +3144,31 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       })}
                     </div>
 
+                    {gameMode === 'custom' && (
+                      <div className="rounded-xl border border-amber-400/45 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2.5">
+                        <span>
+                          <strong>🎛️ Partita Personalizzata attiva:</strong> scegli nella scaletta qui sotto quali brani
+                          sono <strong>Normale</strong>, <strong>⚡ Punti x2/x3</strong>, <strong>🎹 Strumentale</strong>{' '}
+                          o <strong>⏪ Reverse</strong>!
+                        </span>
+                        {tracks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setTracks((prev) => buildRandomCustomMix(prev))}
+                            className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 px-3 py-1.5 text-[11px] font-extrabold cursor-pointer transition shrink-0"
+                          >
+                            🎲 Distribuisci Mix Casuale
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {gameMode === 'instrumental' && (
                       <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
                           <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
-                          YouTube o MP3 normale nella scaletta — il programma estrae automaticamente la base senza voce
-                          (e mostra il video originale al reveal!).
+                          YouTube o MP3 normale — il programma estrae automaticamente la base senza voce (e mostra il
+                          video originale al reveal!).
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">
@@ -2947,16 +3195,51 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         )}
                       </div>
                     )}
-                  </div>
 
-                  {/* Combinable Scoring Systems (multi-select!) */}
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">
-                        Sistemi di Punteggio Combinabili (selezionane uno o più)
+                    {gameMode === 'reverse' && (
+                      <div className="rounded-xl border border-violet-400/45 bg-violet-500/12 px-3.5 py-2.5 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2.5">
+                        <span>
+                          <strong>⏪ Modalità Reverse attiva:</strong> sui file MP3 locali esegue il{' '}
+                          <strong>reverse audio reale (PCM)</strong>; sui brani YouTube cerca la versione al contrario o
+                          attiva la riproduzione ritmica a ritroso (e al reveal suona dritto originale!).
+                        </span>
+                        {tracks.length > 0 && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="rounded-lg bg-black/35 border border-violet-400/30 px-2.5 py-1 text-[11px] font-bold text-violet-200 tabular-nums">
+                              {
+                                tracks.filter(
+                                  (t) =>
+                                    t.source === 'local' ||
+                                    Boolean(t.reverseYoutubeId) ||
+                                    t.reverseStatus === 'ready' ||
+                                    t.reverseStatus === 'pcm' ||
+                                    t.reverseStatus === 'step'
+                                ).length
+                              }
+                              /{tracks.length} pronti
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handlePreExtractAllReverses}
+                              className="rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
+                            >
+                              Pre-estrai tutti
+                            </button>
+                          </div>
+                        )}
                       </div>
+                    )}
+                  </div>
+                ) : (
+                  /* TAB B: COMBINABLE SCORING SYSTEMS */
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-white/65">
+                        Attiva uno o più modificatori contemporaneamente: si sommano al punteggio base (e al moltiplicatore
+                        x2/x3 del singolo brano!).
+                      </span>
                       <span className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-bold text-cyan-200">
-                        Attivi: {formatScoringComboLabel(rules)}
+                        Combo: {formatScoringComboLabel(rules)}
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -2978,52 +3261,21 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                 <span>{opt.emoji}</span>
                                 <span>{opt.label}</span>
                               </span>
-                              {active && (
-                                <span className="rounded-full bg-cyan-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-extrabold">
-                                  ✓ Attivo
-                                </span>
-                              )}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                  active ? 'bg-cyan-400 text-slate-950' : 'bg-white/8 text-white/55'
+                                }`}
+                              >
+                                {active ? '✓ Attivo' : opt.badgeText}
+                              </span>
                             </div>
                             <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
                           </button>
                         );
                       })}
                     </div>
-
-                    {gameMode === 'instrumental' && (
-                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
-                        <span>
-                          <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
-                          YouTube o MP3 normale nella scaletta — il programma estrae automaticamente la base senza voce
-                          (e mostra il video originale al reveal!).
-                        </span>
-                        {tracks.length > 0 && (
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="rounded-lg bg-black/35 border border-pink-400/30 px-2.5 py-1 text-[11px] font-bold text-pink-200 tabular-nums">
-                              {
-                                tracks.filter(
-                                  (t) =>
-                                    t.source === 'local' ||
-                                    Boolean(t.instrumentalYoutubeId) ||
-                                    t.instrumentalStatus === 'ready' ||
-                                    t.instrumentalStatus === 'dsp'
-                                ).length
-                              }
-                              /{tracks.length} basi pronte
-                            </span>
-                            <button
-                              type="button"
-                              onClick={handlePreExtractAllInstrumentals}
-                              className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
-                            >
-                              Pre-estrai tutte
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
-                </div>
+                )}
               </div>
 
               {/* Playlist Editor Card */}
@@ -3046,6 +3298,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   onSelectTrack={(i) => setTrackIndex(i)}
                   account={account}
                   onRequestLogin={() => setShowAuthModal(true)}
+                  defaultInstrumental={gameMode === 'instrumental'}
+                  defaultReverse={gameMode === 'reverse'}
+                  isCustomMixMode={gameMode === 'custom'}
+                  onEnableCustomMix={() => setGameMode('custom')}
                   defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
                 />
               </div>
@@ -3077,6 +3333,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 }}
                 account={account}
                 onRequestLogin={() => setShowAuthModal(true)}
+                defaultInstrumental={gameMode === 'instrumental'}
+                defaultReverse={gameMode === 'reverse'}
+                isCustomMixMode={gameMode === 'custom'}
+                onEnableCustomMix={() => setGameMode('custom')}
                 defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
               />
             </div>

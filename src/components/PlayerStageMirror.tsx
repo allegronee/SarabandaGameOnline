@@ -77,6 +77,21 @@ export function PlayerStageMirror({
               <span className="rounded-full bg-white/8 border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/75">
                 {gameModeMeta.emoji} {gameModeMeta.label} • {scoringComboText}
               </span>
+              {gameState.activeRound && gameState.activeRound.pointsMultiplier > 1 && (
+                <span className="rounded-full bg-amber-400 text-slate-950 px-2.5 py-0.5 text-[11px] font-black uppercase">
+                  ⚡ PUNTI x{gameState.activeRound.pointsMultiplier}!
+                </span>
+              )}
+              {gameState.activeRound?.playStyle === 'reverse' && (
+                <span className="rounded-full bg-violet-500/25 border border-violet-400/55 px-2.5 py-0.5 text-[11px] font-extrabold text-violet-100">
+                  ⏪ REVERSE
+                </span>
+              )}
+              {gameState.activeRound?.playStyle === 'instrumental' && (
+                <span className="rounded-full bg-pink-500/20 border border-pink-400/50 px-2.5 py-0.5 text-[11px] font-extrabold text-pink-200">
+                  🎹 STRUMENTALE
+                </span>
+              )}
             </div>
 
             {blitzLeftSec !== null && gameState.phase === 'playing' && (

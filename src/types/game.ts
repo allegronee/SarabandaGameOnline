@@ -2,6 +2,8 @@ export type TrackSource = 'youtube' | 'local';
 
 export type EmbedStatus = 'untested' | 'testing' | 'ok' | 'error';
 
+export type TrackPlayStyle = 'normal' | 'instrumental' | 'reverse';
+
 export interface Track {
   id: string;
   title: string;
@@ -20,10 +22,18 @@ export interface Track {
   /** Optional embed verification state for YouTube */
   embedStatus?: EmbedStatus;
   embedError?: string;
+  /** Per-track playback style (used in Custom Mix mode or as explicit per-track override) */
+  playStyle?: TrackPlayStyle;
+  /** Per-track points multiplier (1 = normal, 2 = Punti x2, 3 = Punti x3) */
+  pointsMultiplier?: 1 | 2 | 3;
   /** Auto-extracted instrumental/karaoke YouTube ID for Modalità Strumentale */
   instrumentalYoutubeId?: string;
   /** Auto-extraction status for Modalità Strumentale */
   instrumentalStatus?: 'idle' | 'searching' | 'ready' | 'dsp' | 'unavailable';
+  /** Auto-extracted reversed YouTube ID for Modalità Reverse */
+  reverseYoutubeId?: string;
+  /** Auto-extraction status for Modalità Reverse */
+  reverseStatus?: 'idle' | 'searching' | 'ready' | 'pcm' | 'step';
   /** Optional custom year or hint */
   year?: string;
 }
@@ -32,7 +42,9 @@ export type ControlMode = 'host' | 'auto';
 export type RoundType = 'classic' | '7x30';
 export type GameModeId =
   | 'classic'
+  | 'custom'
   | 'instrumental'
+  | 'reverse'
   | 'speed'
   | 'hardcore'
   | 'blitz'
@@ -122,11 +134,18 @@ export interface PlaybackSyncState {
   seq: number;
 }
 
+export interface ActiveRoundModifiers {
+  playStyle: TrackPlayStyle;
+  pointsMultiplier: 1 | 2 | 3;
+}
+
 /** Public state broadcasted to smartphones (NO SPOILERS while playing!) */
 export interface PublicGameState {
   roomCode: string;
   controlMode: ControlMode;
   rules: RoomRules;
+  /** Effective playback style & multiplier for the current track (no spoilers!) */
+  activeRound?: ActiveRoundModifiers;
   roundType: RoundType;
   phase: GamePhase;
   players: Player[];
@@ -186,7 +205,10 @@ export interface DirectorSecretState {
     startTime: number;
     youtubeId?: string;
     durationSec?: number;
+    playStyle?: TrackPlayStyle;
+    pointsMultiplier?: 1 | 2 | 3;
     instrumentalStatus?: Track['instrumentalStatus'];
+    reverseStatus?: Track['reverseStatus'];
   } | null;
   upcomingTracks: Array<{
     index: number;
@@ -197,6 +219,8 @@ export interface DirectorSecretState {
     startTime: number;
     youtubeId?: string;
     durationSec?: number;
+    playStyle?: TrackPlayStyle;
+    pointsMultiplier?: 1 | 2 | 3;
   }>;
   slots7x30Secret: Slot7x30[] | null;
   isAudioPlaying: boolean;

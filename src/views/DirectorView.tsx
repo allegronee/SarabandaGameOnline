@@ -33,9 +33,11 @@ import type { DirectorSecretState, PublicGameState } from '../types/game';
 import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPeer';
 import type { DirectorAction } from '../net/protocol';
 import {
+  describeScoringSimulation,
   formatScoringComboLabel,
   GAME_MODE_OPTIONS,
   getActiveScoringModes,
+  QUICK_RULE_PRESETS,
   SCORING_MODE_OPTIONS,
   toggleScoringModeInList,
 } from '../utils/gameModes';
@@ -416,11 +418,17 @@ export function DirectorView({
                     {secret.currentTrack.title}
                   </div>
                   <div className="text-base font-semibold text-amber-200">{secret.currentTrack.artist}</div>
-                  <div className="text-[11px] text-white/55 pt-1 flex flex-wrap items-center gap-2">
+                  <div className="text-[11px] text-white/55 pt-1 flex flex-wrap items-center gap-1.5">
                     <span>
                       Sorgente: {secret.currentTrack.source.toUpperCase()} • Inizio: {secret.currentTrack.startTime}s
                     </span>
-                    {gameState.rules?.gameMode === 'instrumental' && (
+                    {(gameState.activeRound?.pointsMultiplier ?? secret.currentTrack.pointsMultiplier ?? 1) > 1 && (
+                      <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-black">
+                        ⚡ PUNTI x{gameState.activeRound?.pointsMultiplier ?? secret.currentTrack.pointsMultiplier}!
+                      </span>
+                    )}
+                    {(gameState.activeRound?.playStyle === 'instrumental' ||
+                      gameState.rules?.gameMode === 'instrumental') && (
                       <span className="rounded bg-pink-500/20 border border-pink-400/40 px-1.5 py-0.5 text-[10px] font-bold text-pink-200">
                         {secret.currentTrack.instrumentalStatus === 'searching'
                           ? '🎹 Estrazione base...'
@@ -428,7 +436,19 @@ export function DirectorView({
                           ? '🎹 Base DSP attiva'
                           : secret.currentTrack.instrumentalStatus === 'unavailable'
                           ? '🎹 Base N/D (originale)'
-                          : '🎹 Base strumentale pronta'}
+                          : '🎹 Base strumentale'}
+                      </span>
+                    )}
+                    {(gameState.activeRound?.playStyle === 'reverse' ||
+                      gameState.rules?.gameMode === 'reverse') && (
+                      <span className="rounded bg-violet-500/25 border border-violet-400/50 px-1.5 py-0.5 text-[10px] font-bold text-violet-100">
+                        {secret.currentTrack.reverseStatus === 'searching'
+                          ? '⏪ Preparazione Reverse...'
+                          : secret.currentTrack.reverseStatus === 'pcm'
+                          ? '⏪ Reverse PCM Reale'
+                          : secret.currentTrack.reverseStatus === 'step'
+                          ? '⏪ Reverse Step'
+                          : '⏪ Reverse Attivo'}
                       </span>
                     )}
                   </div>
@@ -815,6 +835,8 @@ export function DirectorView({
               <DirectorPlaylistTab
                 tracks={secret.upcomingTracks}
                 currentTrackIndex={gameState.trackIndex}
+                defaultInstrumental={gameState.rules?.gameMode === 'instrumental'}
+                defaultReverse={gameState.rules?.gameMode === 'reverse'}
                 onAction={sendAction}
                 onSelectTrackAndGoLive={(index) => {
                   sendAction({ type: 'select_track', index });
@@ -890,10 +912,60 @@ export function DirectorView({
               </div>
             </div>
 
+            {/* Quick Rule Presets */}
+            <div className="stage-card rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                  Preset Rapidi Partita
+                </div>
+                {gameState.rules && (() => {
+                  const sim = describeScoringSimulation(gameState.rules);
+                  return (
+                    <span className="text-[10px] font-semibold text-white/65">
+                      Esatta: +{sim.minCorrect}
+                      {sim.maxCorrect > sim.minCorrect ? ` → +${sim.maxCorrect}` : ''} pt
+                      {sim.wrongPenalty > 0 ? ` • Err: -${sim.wrongPenalty}` : ''}
+                    </span>
+                  );
+                })()}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_RULE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      sendAction({
+                        type: 'set_room_rules',
+                        gameMode: preset.gameMode,
+                        scoringModes: preset.scoringModes,
+                        basePoints: preset.basePoints,
+                      })
+                    }
+                    className="rounded-xl border border-white/15 bg-white/8 hover:bg-white/15 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer transition"
+                  >
+                    {preset.emoji} {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Game Mode */}
             <div className="stage-card rounded-2xl p-4 space-y-2.5">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-fuchsia-300">
-                Modalità di Gioco ({GAME_MODE_OPTIONS.length})
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-fuchsia-300">
+                  Modalità di Gioco ({GAME_MODE_OPTIONS.length})
+                </div>
+                {(gameState.rules?.gameMode === 'custom' || secret.upcomingTracks.length > 0) && (
+                  <button
+                    type="button"
+                    disabled={secret.upcomingTracks.length === 0}
+                    onClick={() => sendAction({ type: 'apply_custom_mix' })}
+                    className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-110 disabled:opacity-40 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer"
+                  >
+                    🎲 Mix Casuale
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {GAME_MODE_OPTIONS.map((opt) => {
@@ -906,7 +978,6 @@ export function DirectorView({
                         sendAction({
                           type: 'set_room_rules',
                           gameMode: opt.id,
-                          scoringModes: opt.suggestedScoringModes,
                         })
                       }
                       className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
