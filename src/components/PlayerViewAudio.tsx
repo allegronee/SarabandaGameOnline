@@ -322,7 +322,7 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
             <>
               <Music2 className="w-4 h-4 text-amber-300 shrink-0" />
               <span className="text-amber-200 font-semibold truncate">
-                MP3 locale: audio riprodotto dallo schermo principale
+                Audio DSP / locale: riprodotto dallo schermo principale
               </span>
             </>
           ) : !audioEnabled ? (

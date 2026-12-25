@@ -66,7 +66,6 @@ import {
 } from '../utils/gameModes';
 import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
 import { sfx } from '../audio/sfx';
-import { extractInstrumentalForTrack, extractReverseForTrack } from '../audio/youtube';
 import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
 import type { DirectorAction } from '../net/protocol';
 import {
@@ -355,12 +354,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     const activeRound = resolveEffectiveTrackRound(gameMode, syncTrack);
     const isSpecialAudio = phase !== 'revealed' && activeRound.playStyle !== 'normal';
-    const effectiveYoutubeId =
-      syncTrack && isSpecialAudio && activeRound.playStyle === 'instrumental' && syncTrack.instrumentalYoutubeId
-        ? syncTrack.instrumentalYoutubeId
-        : syncTrack && isSpecialAudio && activeRound.playStyle === 'reverse' && syncTrack.reverseYoutubeId
-        ? syncTrack.reverseYoutubeId
-        : syncTrack?.youtubeId;
 
     return {
       roomCode,
@@ -378,8 +371,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       playbackSync: syncTrack
         ? {
             trackId: syncTrack.id,
-            source: syncTrack.source,
-            youtubeId: effectiveYoutubeId,
+            // During DSP Reverse/Instrumental rounds (before Reveal), audio is synthesized locally on Host TV
+            // so player phones don't accidentally play the unedited forward vocal YouTube track!
+            source: isSpecialAudio ? 'local' : syncTrack.source,
+            youtubeId: isSpecialAudio ? undefined : syncTrack.youtubeId,
             startTime: syncStart,
             durationSec: syncDur,
             positionSec: syncPos,
@@ -722,99 +717,87 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     };
   }, []);
 
-  // === AUTOMATIC INSTRUMENTAL EXTRACTION (for ANY YouTube or local track when gameMode === 'instrumental') ===
-  const ensureTrackInstrumental = useCallback(async (track: Track): Promise<Track> => {
-    if (track.source === 'local') {
-      if (track.instrumentalStatus !== 'dsp') {
-        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'dsp' } : t)));
+  // === PROGRAM-GENERATED DSP INSTRUMENTAL (STFT Spectral Vocal Remover for ANY YouTube or local track!) ===
+  const ensureTrackInstrumental = useCallback(
+    async (track: Track): Promise<Track> => {
+      if (engine.hasPrecomputedDsp(track, 'instrumental')) {
+        if (track.instrumentalStatus !== 'dsp') {
+          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'dsp' } : t)));
+        }
+        return { ...track, instrumentalStatus: 'dsp' };
       }
-      return { ...track, instrumentalStatus: 'dsp' };
-    }
 
-    // Already cached or already checked
-    if (
-      track.instrumentalYoutubeId ||
-      track.instrumentalStatus === 'unavailable'
-    ) {
-      return track;
-    }
-
-    const existing = instrumentalInFlightRef.current.get(track.id);
-    if (existing) return existing;
-
-    setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'searching' } : t)));
-
-    const promise = extractInstrumentalForTrack({
-      title: track.title,
-      artist: track.artist,
-      originalYoutubeId: track.youtubeId,
-      durationSec: track.durationSec,
-    })
-      .then((res): Track => {
-        const patch: Partial<Track> =
-          res.mode === 'youtube_instrumental' && res.youtubeId
-            ? { instrumentalYoutubeId: res.youtubeId, instrumentalStatus: 'ready' }
-            : { instrumentalStatus: 'unavailable' };
-        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t)));
-        return { ...track, ...patch };
-      })
-      .catch((): Track => {
-        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'unavailable' } : t)));
-        return { ...track, instrumentalStatus: 'unavailable' };
-      })
-      .finally(() => {
-        instrumentalInFlightRef.current.delete(track.id);
-      });
-
-    instrumentalInFlightRef.current.set(track.id, promise);
-    return promise;
-  }, []);
-
-  // === AUTOMATIC REVERSE EXTRACTION (True PCM on local MP3, Auto Reverse YT + Reverse-Step on YouTube) ===
-  const ensureTrackReverse = useCallback(async (track: Track): Promise<Track> => {
-    if (track.source === 'local') {
-      if (track.reverseStatus !== 'pcm') {
-        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'pcm' } : t)));
+      if (track.instrumentalStatus === 'unavailable') {
+        return track;
       }
-      return { ...track, reverseStatus: 'pcm' };
-    }
 
-    if (track.reverseYoutubeId || track.reverseStatus === 'step') {
-      return track;
-    }
+      const existing = instrumentalInFlightRef.current.get(track.id);
+      if (existing) return existing;
 
-    const existing = reverseInFlightRef.current.get(track.id);
-    if (existing) return existing;
+      setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'searching' } : t)));
 
-    setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'searching' } : t)));
+      const promise = engine
+        .precomputeDspTrack(track, 'instrumental')
+        .then((res): Track => {
+          const status = res ? ('dsp' as const) : ('unavailable' as const);
+          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: status } : t)));
+          return { ...track, instrumentalStatus: status };
+        })
+        .catch((): Track => {
+          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'unavailable' } : t)));
+          return { ...track, instrumentalStatus: 'unavailable' };
+        })
+        .finally(() => {
+          instrumentalInFlightRef.current.delete(track.id);
+        });
 
-    const promise = extractReverseForTrack({
-      title: track.title,
-      artist: track.artist,
-      originalYoutubeId: track.youtubeId,
-      durationSec: track.durationSec,
-    })
-      .then((res): Track => {
-        const patch: Partial<Track> =
-          res.mode === 'youtube_reverse' && res.youtubeId
-            ? { reverseYoutubeId: res.youtubeId, reverseStatus: 'ready' }
-            : { reverseStatus: 'step' };
-        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t)));
-        return { ...track, ...patch };
-      })
-      .catch((): Track => {
-        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'step' } : t)));
-        return { ...track, reverseStatus: 'step' };
-      })
-      .finally(() => {
-        reverseInFlightRef.current.delete(track.id);
-      });
+      instrumentalInFlightRef.current.set(track.id, promise);
+      return promise;
+    },
+    [engine]
+  );
 
-    reverseInFlightRef.current.set(track.id, promise);
-    return promise;
-  }, []);
+  // === PROGRAM-GENERATED TRUE PCM REVERSE (for ANY YouTube or local track — zero YouTube reverse search!) ===
+  const ensureTrackReverse = useCallback(
+    async (track: Track): Promise<Track> => {
+      if (engine.hasPrecomputedDsp(track, 'reverse')) {
+        if (track.reverseStatus !== 'pcm') {
+          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'pcm' } : t)));
+        }
+        return { ...track, reverseStatus: 'pcm' };
+      }
 
-  /** Unified track loader: automatically handles Normal, Instrumental, and Reverse (both room-level and per-track Custom Mix!) */
+      if (track.reverseStatus === 'step') {
+        return track;
+      }
+
+      const existing = reverseInFlightRef.current.get(track.id);
+      if (existing) return existing;
+
+      setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'searching' } : t)));
+
+      const promise = engine
+        .precomputeDspTrack(track, 'reverse')
+        .then((res): Track => {
+          const status = res ? ('pcm' as const) : ('step' as const);
+          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: status } : t)));
+          return { ...track, reverseStatus: status };
+        })
+        .catch((): Track => {
+          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'step' } : t)));
+          return { ...track, reverseStatus: 'step' };
+        })
+        .finally(() => {
+          reverseInFlightRef.current.delete(track.id);
+        });
+
+      reverseInFlightRef.current.set(track.id, promise);
+      return promise;
+    },
+    [engine]
+  );
+
+  /** Unified track loader: automatically synthesizes Instrumental DSP or Reverse PCM locally in the program! */
   const loadEngineForMode = useCallback(
     (tr: Track, autoPlay: boolean, startOverrideSec?: number) => {
       const mySeq = ++loadSeqRef.current;
@@ -827,7 +810,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       }
 
       if (playStyle === 'instrumental') {
-        if (tr.source === 'local' || tr.instrumentalYoutubeId || tr.instrumentalStatus === 'unavailable') {
+        if (engine.hasPrecomputedDsp(tr, 'instrumental') || tr.instrumentalStatus === 'unavailable') {
           setExtractingSpecial(null);
           engine.loadTrack(tr, autoPlay, { playStyle: 'instrumental', startOverrideSec });
           return;
@@ -852,7 +835,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       }
 
       // playStyle === 'reverse'
-      if (tr.source === 'local' || tr.reverseYoutubeId || tr.reverseStatus === 'step') {
+      if (engine.hasPrecomputedDsp(tr, 'reverse') || tr.reverseStatus === 'step') {
         setExtractingSpecial(null);
         engine.loadTrack(tr, autoPlay, { playStyle: 'reverse', startOverrideSec });
         return;
@@ -894,11 +877,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     loadEngineForMode(activeTr, cur.phase === 'playing' && cur.audioState.isPlaying, curPos);
   }, [gameMode, engine, loadEngineForMode]);
 
-  // Pre-extract all tracks on demand (1-click button in Lobby for Instrumental or Reverse)
+  // Pre-synthesize DSP tracks on demand (1-click button in Lobby for Instrumental or Reverse)
   const handlePreExtractAllInstrumentals = useCallback(() => {
     const list = liveRef.current.tracks;
     for (const tr of list) {
-      if (tr.source === 'youtube' && !tr.instrumentalYoutubeId && tr.instrumentalStatus !== 'searching') {
+      if (!engine.hasPrecomputedDsp(tr, 'instrumental') && tr.instrumentalStatus !== 'searching') {
         if (tr.instrumentalStatus === 'unavailable') {
           setTracks((prev) => prev.map((t) => (t.id === tr.id ? { ...t, instrumentalStatus: undefined } : t)));
           void ensureTrackInstrumental({ ...tr, instrumentalStatus: undefined });
@@ -907,12 +890,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         }
       }
     }
-  }, [ensureTrackInstrumental]);
+  }, [engine, ensureTrackInstrumental]);
 
   const handlePreExtractAllReverses = useCallback(() => {
     const list = liveRef.current.tracks;
     for (const tr of list) {
-      if (tr.source === 'youtube' && !tr.reverseYoutubeId && tr.reverseStatus !== 'searching') {
+      if (!engine.hasPrecomputedDsp(tr, 'reverse') && tr.reverseStatus !== 'searching') {
         if (tr.reverseStatus === 'step') {
           setTracks((prev) => prev.map((t) => (t.id === tr.id ? { ...t, reverseStatus: undefined } : t)));
           void ensureTrackReverse({ ...tr, reverseStatus: undefined });
@@ -921,33 +904,33 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         }
       }
     }
-  }, [ensureTrackReverse]);
+  }, [engine, ensureTrackReverse]);
 
-  // Auto pre-extract current + next 2 tracks whenever effective round playStyle needs Instrumental or Reverse!
+  // Auto pre-synthesize current + next 2 tracks in background whenever effective round playStyle needs Instrumental or Reverse!
   useEffect(() => {
     if (tracks.length === 0) return;
     const indices = [trackIndex, trackIndex + 1, trackIndex + 2].filter((i) => i >= 0 && i < tracks.length);
     for (const idx of indices) {
       const t = tracks[idx];
-      if (!t || t.source !== 'youtube') continue;
+      if (!t) continue;
       const { playStyle } = resolveEffectiveTrackRound(gameMode, t);
       if (
         playStyle === 'instrumental' &&
-        !t.instrumentalYoutubeId &&
+        !engine.hasPrecomputedDsp(t, 'instrumental') &&
         t.instrumentalStatus !== 'searching' &&
         t.instrumentalStatus !== 'unavailable'
       ) {
         void ensureTrackInstrumental(t);
       } else if (
         playStyle === 'reverse' &&
-        !t.reverseYoutubeId &&
+        !engine.hasPrecomputedDsp(t, 'reverse') &&
         t.reverseStatus !== 'searching' &&
         t.reverseStatus !== 'step'
       ) {
         void ensureTrackReverse(t);
       }
     }
-  }, [gameMode, trackIndex, tracks, ensureTrackInstrumental, ensureTrackReverse]);
+  }, [gameMode, trackIndex, tracks, engine, ensureTrackInstrumental, ensureTrackReverse]);
 
   // === GAME ACTIONS ===
 
@@ -1089,14 +1072,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }
     const { playStyle } = resolveEffectiveTrackRound(activeRules.gameMode, tr);
     if (playStyle !== 'normal') {
-      const curPos = playStyle === 'reverse' ? Math.max(0, tr.startTime || 0) : Math.max(tr.startTime || 0, Math.floor(engine.getCurrentTime()));
-      if (tr.source === 'local' && playStyle === 'instrumental') {
-        engine.setVocalRemoval(false);
-        engine.play();
-      } else {
-        setPlaybackSeq((s) => s + 1);
-        engine.loadTrack(tr, true, { playStyle: 'normal', startOverrideSec: curPos });
-      }
+      const curPos = Math.max(0, tr.startTime || 0);
+      setPlaybackSeq((s) => s + 1);
+      engine.loadTrack(tr, true, { playStyle: 'normal', startOverrideSec: curPos });
       return;
     }
     engine.play();
@@ -1676,6 +1654,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               youtubeUrl: t.youtubeUrl || `https://www.youtube.com/watch?v=${t.youtubeId}`,
               startTime: Math.max(0, Math.round(t.startTime ?? 0)),
               durationSec: t.durationSec,
+              playStyle: t.playStyle,
+              pointsMultiplier: t.pointsMultiplier,
               embedStatus: 'untested' as const,
             }));
           if (incoming.length === 0) break;
@@ -3166,30 +3146,26 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     {gameMode === 'instrumental' && (
                       <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>🎹 Estrazione Strumentale Automatica attiva:</strong> inserisci qualsiasi canzone
-                          YouTube o MP3 normale — il programma estrae automaticamente la base senza voce (e mostra il
-                          video originale al reveal!).
+                          <strong>🎹 Strumentale Generata dal Programma (DSP STFT):</strong> carica qualsiasi canzone
+                          originale da YouTube o MP3 — il programma rimuove la voce in autonomia preservando bassi e
+                          strumenti (e mostra il video originale al reveal!).
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="rounded-lg bg-black/35 border border-pink-400/30 px-2.5 py-1 text-[11px] font-bold text-pink-200 tabular-nums">
                               {
                                 tracks.filter(
-                                  (t) =>
-                                    t.source === 'local' ||
-                                    Boolean(t.instrumentalYoutubeId) ||
-                                    t.instrumentalStatus === 'ready' ||
-                                    t.instrumentalStatus === 'dsp'
+                                  (t) => engine.hasPrecomputedDsp(t, 'instrumental') || t.instrumentalStatus === 'dsp'
                                 ).length
                               }
-                              /{tracks.length} basi pronte
+                              /{tracks.length} pronte
                             </span>
                             <button
                               type="button"
                               onClick={handlePreExtractAllInstrumentals}
                               className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
                             >
-                              Pre-estrai tutte
+                              Pre-genera tutte
                             </button>
                           </div>
                         )}
@@ -3199,9 +3175,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     {gameMode === 'reverse' && (
                       <div className="rounded-xl border border-violet-400/45 bg-violet-500/12 px-3.5 py-2.5 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>⏪ Modalità Reverse attiva:</strong> sui file MP3 locali esegue il{' '}
-                          <strong>reverse audio reale (PCM)</strong>; sui brani YouTube cerca la versione al contrario o
-                          attiva la riproduzione ritmica a ritroso (e al reveal suona dritto originale!).
+                          <strong>⏪ Reverse Generato dal Programma (PCM Reale):</strong> carica qualsiasi canzone
+                          originale da YouTube o MP3 — il programma inverte i campioni audio in autonomia (e al reveal
+                          suona dritto con il video originale!).
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">
@@ -3209,9 +3185,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               {
                                 tracks.filter(
                                   (t) =>
-                                    t.source === 'local' ||
-                                    Boolean(t.reverseYoutubeId) ||
-                                    t.reverseStatus === 'ready' ||
+                                    engine.hasPrecomputedDsp(t, 'reverse') ||
                                     t.reverseStatus === 'pcm' ||
                                     t.reverseStatus === 'step'
                                 ).length
@@ -3223,7 +3197,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               onClick={handlePreExtractAllReverses}
                               className="rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
                             >
-                              Pre-estrai tutti
+                              Pre-genera tutti
                             </button>
                           </div>
                         )}

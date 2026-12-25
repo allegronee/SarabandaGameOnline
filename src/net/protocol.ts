@@ -28,6 +28,8 @@ export type DirectorAction =
         youtubeUrl: string;
         startTime?: number;
         durationSec?: number;
+        playStyle?: TrackPlayStyle;
+        pointsMultiplier?: 1 | 2 | 3;
       }>;
       replace?: boolean;
     }

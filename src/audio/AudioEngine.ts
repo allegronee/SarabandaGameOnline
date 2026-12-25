@@ -1,5 +1,10 @@
 import type { Track, TrackPlayStyle } from '../types/game';
 import { describeYouTubeError, loadYouTubeIframeAPI, type YTPlayer } from './youtube';
+import {
+  createInstrumentalAudioBufferAsync,
+  createReversedAudioBuffer,
+} from './dspProcessor';
+import { fetchTrackPcmBuffer } from './trackAudioFetcher';
 
 export interface AudioEngineState {
   isPlaying: boolean;
@@ -8,6 +13,9 @@ export interface AudioEngineState {
   currentTime: number;
   duration: number;
   source: 'local' | 'youtube' | null;
+  /** True when the program's own Web Audio DSP (PCM Reverse or STFT Instrumental) is actively playing */
+  dspActive: boolean;
+  dspStyle: TrackPlayStyle;
 }
 
 type StateListener = (state: AudioEngineState) => void;
@@ -19,25 +27,33 @@ export interface LoadTrackOptions {
   startOverrideSec?: number;
 }
 
+interface CachedDspBuffer {
+  buffer: AudioBuffer;
+  isHighlightClip: boolean;
+  origin: 'local' | 'itunes_master' | 'youtube_stream';
+}
+
 export class AudioEngine {
   private localAudio: HTMLAudioElement;
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private normalGain: GainNode | null = null;
   private vocalCancelGain: GainNode | null = null;
-  private reverseGain: GainNode | null = null;
+  private dspGain: GainNode | null = null;
   private vocalRemovalEnabled = false;
   private localSourceConnected = false;
 
-  // True PCM Reverse engine (Web Audio AudioBufferSourceNode) for local MP3/WAV tracks
-  private reversedBufferCache = new Map<string, AudioBuffer>();
-  private activeReverseBuffer: AudioBuffer | null = null;
-  private activeReverseSource: AudioBufferSourceNode | null = null;
-  private reverseOffsetSec = 0;
-  private reverseStartedAtCtxTime = 0;
-  private reverseLoadSeq = 0;
+  // Unified Program-Generated DSP PCM Buffer Engine (for BOTH YouTube & Local Reverse + Instrumental!)
+  private processedBufferCache = new Map<string, CachedDspBuffer>();
+  private processedInflight = new Map<string, Promise<CachedDspBuffer | null>>();
+  private activeDspEntry: CachedDspBuffer | null = null;
+  private activeDspSource: AudioBufferSourceNode | null = null;
+  private dspOffsetSec = 0;
+  private dspStartedAtCtxTime = 0;
+  private dspLoadSeq = 0;
+  private dspAbortCtrl: AbortController | null = null;
 
-  // YouTube IFrame Player + Reverse-Step fallback timer
+  // YouTube IFrame Player + emergency Reverse-Step fallback timer
   private ytPlayer: YTPlayer | null = null;
   private ytReady = false;
   private ytInitPromise: Promise<void> | null = null;
@@ -48,7 +64,7 @@ export class AudioEngine {
   private reverseStepCursorSec = 60;
 
   private currentTrack: Track | null = null;
-  private activeBackend: 'local' | 'local_reverse' | 'youtube' | null = null;
+  private activeBackend: 'local' | 'pcm_dsp' | 'youtube' | null = null;
   private activeYoutubeVideoId: string | null = null;
   private activePlayStyle: TrackPlayStyle = 'normal';
   private volume = 85;
@@ -59,6 +75,8 @@ export class AudioEngine {
     currentTime: 0,
     duration: 0,
     source: null,
+    dspActive: false,
+    dspStyle: 'normal',
   };
   private listeners = new Set<StateListener>();
 
@@ -163,10 +181,10 @@ export class AudioEngine {
       this.analyser.smoothingTimeConstant = 0.78;
       this.analyser.connect(this.audioCtx.destination);
     }
-    if (!this.reverseGain && this.audioCtx && this.analyser) {
-      this.reverseGain = this.audioCtx.createGain();
-      this.reverseGain.gain.value = this.volume / 100;
-      this.reverseGain.connect(this.analyser);
+    if (!this.dspGain && this.audioCtx && this.analyser) {
+      this.dspGain = this.audioCtx.createGain();
+      this.dspGain.gain.value = this.volume / 100;
+      this.dspGain.connect(this.analyser);
     }
     return this.audioCtx;
   }
@@ -183,13 +201,12 @@ export class AudioEngine {
     try {
       const src = ctx.createMediaElementSource(this.localAudio);
 
-      // Path 1: Normal untouched stereo playback
       this.normalGain = ctx.createGain();
       this.normalGain.gain.value = this.vocalRemovalEnabled ? 0 : 1;
       src.connect(this.normalGain);
       this.normalGain.connect(this.analyser);
 
-      // Path 2: Real-time Bass-Preserved Mid-Side Vocal Remover DSP (L - R above 170Hz + low-passed bass below 165Hz)
+      // Real-time fallback vocal remover for local media element
       this.vocalCancelGain = ctx.createGain();
       this.vocalCancelGain.gain.value = this.vocalRemovalEnabled ? 1 : 0;
 
@@ -209,16 +226,15 @@ export class AudioEngine {
 
       const sideHighPass = ctx.createBiquadFilter();
       sideHighPass.type = 'highpass';
-      sideHighPass.frequency.value = 170;
+      sideHighPass.frequency.value = 175;
       sideBus.connect(sideHighPass);
       sideHighPass.connect(this.vocalCancelGain);
 
-      // Preserve kick & bassline below 165Hz so the instrumental stays punchy
       const bassLowPass = ctx.createBiquadFilter();
       bassLowPass.type = 'lowpass';
-      bassLowPass.frequency.value = 165;
+      bassLowPass.frequency.value = 170;
       const bassGain = ctx.createGain();
-      bassGain.gain.value = 0.78;
+      bassGain.gain.value = 0.85;
       src.connect(bassLowPass);
       bassLowPass.connect(bassGain);
       bassGain.connect(this.vocalCancelGain);
@@ -226,20 +242,89 @@ export class AudioEngine {
       this.vocalCancelGain.connect(this.analyser);
       this.localSourceConnected = true;
     } catch {
-      // Fallback gracefully without FFT/DSP graph
+      // Fallback gracefully without FFT graph
     }
   }
 
-  private stopReverseSourceNode() {
-    if (this.activeReverseSource) {
+  private getDspCacheKey(track: Track, style: 'instrumental' | 'reverse'): string {
+    const base =
+      track.source === 'local' && track.localUrl
+        ? `local:${track.localUrl}`
+        : track.youtubeId
+        ? `yt:${track.youtubeId}`
+        : `meta:${track.artist.toLowerCase()}|${track.title.toLowerCase()}`;
+    return `${base}::${style}`;
+  }
+
+  /**
+   * Acquires the track's real PCM stereo audio and synthesizes the Reverse or Instrumental
+   * AudioBuffer 100% locally via our Web Audio DSP engine. Cached per session.
+   */
+  public async precomputeDspTrack(
+    track: Track,
+    style: 'instrumental' | 'reverse',
+    signal?: AbortSignal
+  ): Promise<CachedDspBuffer | null> {
+    const key = this.getDspCacheKey(track, style);
+    const cached = this.processedBufferCache.get(key);
+    if (cached) return cached;
+
+    const inflight = this.processedInflight.get(key);
+    if (inflight) return inflight;
+
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return null;
+
+    const task = (async (): Promise<CachedDspBuffer | null> => {
+      const decoded = await fetchTrackPcmBuffer(ctx, track, signal);
+      if (!decoded || signal?.aborted) return null;
+
       try {
-        this.activeReverseSource.onended = null;
-        this.activeReverseSource.stop();
-        this.activeReverseSource.disconnect();
+        const processed =
+          style === 'reverse'
+            ? createReversedAudioBuffer(ctx, decoded.buffer)
+            : await createInstrumentalAudioBufferAsync(ctx, decoded.buffer, signal);
+
+        if (signal?.aborted) return null;
+        const entry: CachedDspBuffer = {
+          buffer: processed,
+          isHighlightClip: decoded.isHighlightClip,
+          origin: decoded.origin,
+        };
+        // Keep cache bounded
+        if (this.processedBufferCache.size >= 16) {
+          const oldest = this.processedBufferCache.keys().next().value;
+          if (oldest) this.processedBufferCache.delete(oldest);
+        }
+        this.processedBufferCache.set(key, entry);
+        return entry;
+      } catch {
+        return null;
+      }
+    })();
+
+    this.processedInflight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      this.processedInflight.delete(key);
+    }
+  }
+
+  public hasPrecomputedDsp(track: Track, style: 'instrumental' | 'reverse'): boolean {
+    return this.processedBufferCache.has(this.getDspCacheKey(track, style));
+  }
+
+  private stopDspSourceNode() {
+    if (this.activeDspSource) {
+      try {
+        this.activeDspSource.onended = null;
+        this.activeDspSource.stop();
+        this.activeDspSource.disconnect();
       } catch {
         // ignore
       }
-      this.activeReverseSource = null;
+      this.activeDspSource = null;
     }
   }
 
@@ -272,54 +357,29 @@ export class AudioEngine {
     }, 1700);
   }
 
-  private async getOrBuildReversedBuffer(url: string): Promise<AudioBuffer | null> {
-    const cached = this.reversedBufferCache.get(url);
-    if (cached) return cached;
-
+  private startDspBufferAt(offsetSec: number) {
     const ctx = this.ensureAudioContext();
-    if (!ctx) return null;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const arr = await res.arrayBuffer();
-      const decoded = await ctx.decodeAudioData(arr);
+    const entry = this.activeDspEntry;
+    if (!ctx || !entry || !this.dspGain) return;
 
-      const rev = ctx.createBuffer(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
-      for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
-        const srcData = decoded.getChannelData(ch);
-        const dstData = rev.getChannelData(ch);
-        const len = srcData.length;
-        for (let i = 0; i < len; i++) {
-          dstData[i] = srcData[len - 1 - i];
-        }
-      }
-      this.reversedBufferCache.set(url, rev);
-      return rev;
-    } catch {
-      return null;
-    }
-  }
-
-  private startReverseBufferAt(offsetSec: number) {
-    const ctx = this.ensureAudioContext();
-    const buf = this.activeReverseBuffer;
-    if (!ctx || !buf || !this.reverseGain) return;
-
-    this.stopReverseSourceNode();
-    const safeOffset = Math.max(0, Math.min(Math.max(0, buf.duration - 0.1), offsetSec));
+    this.stopDspSourceNode();
+    const buf = entry.buffer;
+    const safeOffset = Math.max(0, Math.min(Math.max(0, buf.duration - 0.15), offsetSec));
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(this.reverseGain);
-    this.reverseGain.gain.value = this.volume / 100;
+    // Loop short 30s highlight clips smoothly so the music never stops mid-round while players think
+    src.loop = entry.isHighlightClip;
+    src.connect(this.dspGain);
+    this.dspGain.gain.value = this.volume / 100;
 
-    this.reverseOffsetSec = safeOffset;
-    this.reverseStartedAtCtxTime = ctx.currentTime;
-    this.activeReverseSource = src;
+    this.dspOffsetSec = safeOffset;
+    this.dspStartedAtCtxTime = ctx.currentTime;
+    this.activeDspSource = src;
 
     src.onended = () => {
-      if (this.activeReverseSource === src) {
-        this.activeReverseSource = null;
-        this.reverseOffsetSec = 0;
+      if (this.activeDspSource === src && !src.loop) {
+        this.activeDspSource = null;
+        this.dspOffsetSec = 0;
         this.emit({ isPlaying: false, isBuffering: false, currentTime: 0 });
       }
     };
@@ -332,22 +392,33 @@ export class AudioEngine {
         error: null,
         currentTime: safeOffset,
         duration: buf.duration,
+        dspActive: true,
+        dspStyle: this.activePlayStyle,
       });
     } catch {
       this.emit({
         isPlaying: false,
         isBuffering: false,
-        error: 'Clicca Play sull’Host per sbloccare l’audio reverse.',
+        error: 'Clicca Play sull’Host per sbloccare l’audio elaborato.',
       });
     }
   }
 
-  private loadLocalReversed(url: string, startSec: number, autoPlay: boolean) {
-    this.activeBackend = 'local_reverse';
+  private loadWithProgramDsp(
+    track: Track,
+    style: 'instrumental' | 'reverse',
+    startSec: number,
+    autoPlay: boolean
+  ) {
+    this.dspAbortCtrl?.abort();
+    const ctrl = new AbortController();
+    this.dspAbortCtrl = ctrl;
+
+    this.activeBackend = 'pcm_dsp';
     this.activeYoutubeVideoId = null;
     this.reverseStepActive = false;
     this.stopReverseStepLoop();
-    this.stopReverseSourceNode();
+    this.stopDspSourceNode();
     this.localAudio.pause();
     try {
       if (this.ytReady && this.ytPlayer) this.ytPlayer.pauseVideo();
@@ -355,26 +426,89 @@ export class AudioEngine {
       // ignore
     }
 
-    const seq = ++this.reverseLoadSeq;
-    this.emit({ isBuffering: true, error: null });
+    const seq = ++this.dspLoadSeq;
 
-    void this.getOrBuildReversedBuffer(url).then((buf) => {
-      if (seq !== this.reverseLoadSeq || this.activeBackend !== 'local_reverse') return;
-      if (!buf) {
-        // Fallback to normal local playback if decode failed
-        this.loadLocalUrl(url, startSec, autoPlay, false);
+    // Fast path: if already precomputed in memory, start synchronously (0ms latency!)
+    const cached = this.processedBufferCache.get(this.getDspCacheKey(track, style));
+    if (cached) {
+      this.activeDspEntry = cached;
+      const effectiveStart = this.computeDspStartOffset(cached, startSec, style);
+      this.dspOffsetSec = effectiveStart;
+      this.emit({
+        duration: cached.buffer.duration,
+        currentTime: effectiveStart,
+        isBuffering: false,
+        dspActive: true,
+        dspStyle: style,
+      });
+      if (autoPlay) {
+        this.startDspBufferAt(effectiveStart);
+      } else {
+        this.emit({ isPlaying: false, isBuffering: false });
+      }
+      return;
+    }
+
+    this.activeDspEntry = null;
+    this.emit({ isBuffering: true, error: null, dspActive: true, dspStyle: style });
+
+    void this.precomputeDspTrack(track, style, ctrl.signal).then((entry) => {
+      if (seq !== this.dspLoadSeq || this.activeBackend !== 'pcm_dsp' || ctrl.signal.aborted) return;
+
+      if (!entry) {
+        // Graceful fallback if audio stream could not be acquired for this specific track
+        if (track.source === 'local' && track.localUrl) {
+          this.loadLocalUrl(track.localUrl, startSec, autoPlay, style === 'instrumental');
+          return;
+        }
+        if (track.youtubeId) {
+          this.loadYouTubeById(track.youtubeId, startSec, autoPlay, style === 'reverse');
+          return;
+        }
+        this.emit({
+          isPlaying: false,
+          isBuffering: false,
+          dspActive: false,
+          error: 'Impossibile decodificare l’audio del brano.',
+        });
         return;
       }
-      this.activeReverseBuffer = buf;
-      const clampedStart = Math.max(0, Math.min(Math.max(0, buf.duration - 1), startSec));
-      this.reverseOffsetSec = clampedStart;
-      this.emit({ duration: buf.duration, currentTime: clampedStart, isBuffering: false });
+
+      this.activeDspEntry = entry;
+      const effectiveStart = this.computeDspStartOffset(entry, startSec, style);
+      this.dspOffsetSec = effectiveStart;
+      this.emit({
+        duration: entry.buffer.duration,
+        currentTime: effectiveStart,
+        isBuffering: false,
+        dspActive: true,
+        dspStyle: style,
+      });
+
       if (autoPlay) {
-        this.startReverseBufferAt(clampedStart);
+        this.startDspBufferAt(effectiveStart);
       } else {
         this.emit({ isPlaying: false, isBuffering: false });
       }
     });
+  }
+
+  private computeDspStartOffset(
+    entry: CachedDspBuffer,
+    requestedStartSec: number,
+    style: 'instrumental' | 'reverse'
+  ): number {
+    const dur = entry.buffer.duration;
+    if (entry.isHighlightClip) {
+      // 30s studio highlight clip is already centered on the recognizable chorus/hook: start at 0s
+      // (unless user explicitly scrubbed inside the 0..dur-3s window)
+      return requestedStartSec > 0 && requestedStartSec < dur - 3 ? requestedStartSec : 0;
+    }
+    if (style === 'reverse' && requestedStartSec > 0 && requestedStartSec < dur - 2) {
+      // Map forward cue point to corresponding reversed position if full track
+      return Math.max(0, Math.min(dur - 2, dur - requestedStartSec));
+    }
+    return Math.max(0, Math.min(Math.max(0, dur - 2), requestedStartSec));
   }
 
   public mountYouTubeContainer(container: HTMLElement | null) {
@@ -449,22 +583,6 @@ export class AudioEngine {
             },
             onError: (e) => {
               if (this.activeBackend !== 'youtube') return;
-              // If an auto-extracted instrumental/reverse YouTube video has embed blocked, fall back smoothly to original video!
-              if (
-                this.activePlayStyle !== 'normal' &&
-                this.currentTrack?.youtubeId &&
-                this.activeYoutubeVideoId &&
-                this.activeYoutubeVideoId !== this.currentTrack.youtubeId
-              ) {
-                const useStep = this.activePlayStyle === 'reverse';
-                this.loadYouTubeById(
-                  this.currentTrack.youtubeId,
-                  Math.max(0, this.currentTrack.startTime || 0),
-                  true,
-                  useStep
-                );
-                return;
-              }
               this.emit({
                 isPlaying: false,
                 isBuffering: false,
@@ -495,8 +613,9 @@ export class AudioEngine {
   }
 
   private loadLocalUrl(url: string, startSec: number, autoPlay: boolean, vocalRemoval: boolean) {
-    this.reverseLoadSeq += 1;
-    this.stopReverseSourceNode();
+    this.dspAbortCtrl?.abort();
+    this.dspLoadSeq += 1;
+    this.stopDspSourceNode();
     this.reverseStepActive = false;
     this.stopReverseStepLoop();
 
@@ -550,8 +669,9 @@ export class AudioEngine {
   }
 
   private loadYouTubeById(videoId: string, startSeconds: number, autoPlay: boolean, reverseStep = false) {
-    this.reverseLoadSeq += 1;
-    this.stopReverseSourceNode();
+    this.dspAbortCtrl?.abort();
+    this.dspLoadSeq += 1;
+    this.stopDspSourceNode();
     this.stopReverseStepLoop();
 
     this.activeBackend = 'youtube';
@@ -589,45 +709,34 @@ export class AudioEngine {
       isBuffering: autoPlay,
       currentTime: startSec,
       duration: track.durationSec && track.durationSec > 0 ? track.durationSec : 0,
+      dspActive: playStyle !== 'normal',
+      dspStyle: playStyle,
     });
 
-    if (track.source === 'local') {
-      if (!track.localUrl) {
-        this.emit({
-          isPlaying: false,
-          isBuffering: false,
-          error: 'File locale mancante (ricarica il file dal PC nella scaletta).',
-        });
-        return;
-      }
-      if (playStyle === 'reverse') {
-        this.loadLocalReversed(track.localUrl, startSec, autoPlay);
-        return;
-      }
-      this.loadLocalUrl(track.localUrl, startSec, autoPlay, playStyle === 'instrumental');
+    if (track.source === 'local' && !track.localUrl) {
+      this.emit({
+        isPlaying: false,
+        isBuffering: false,
+        dspActive: false,
+        error: 'File locale mancante (ricarica il file dal PC nella scaletta).',
+      });
       return;
     }
 
-    // YouTube track routing by playStyle
-    if (playStyle === 'instrumental' && track.instrumentalYoutubeId) {
-      this.loadYouTubeById(track.instrumentalYoutubeId, startSec, autoPlay, false);
+    // Program-Generated DSP for BOTH Reverse and Instrumental (Local MP3/WAV AND YouTube!)
+    if (playStyle === 'reverse' || playStyle === 'instrumental') {
+      this.loadWithProgramDsp(track, playStyle, startSec, autoPlay);
       return;
     }
 
-    if (playStyle === 'reverse') {
-      if (track.reverseYoutubeId) {
-        this.loadYouTubeById(track.reverseYoutubeId, startSec, autoPlay, false);
-        return;
-      }
-      if (track.youtubeId) {
-        // Automatic rhythmic Reverse-Step fallback when no reversed upload exists on YouTube
-        this.loadYouTubeById(track.youtubeId, startSec, autoPlay, true);
-        return;
-      }
+    // Normal Forward Playback (original track / Reveal video)
+    if (track.source === 'local' && track.localUrl) {
+      this.loadLocalUrl(track.localUrl, startSec, autoPlay, false);
+      return;
     }
 
     if (!track.youtubeId) {
-      this.emit({ isPlaying: false, isBuffering: false, error: 'ID YouTube mancante.' });
+      this.emit({ isPlaying: false, isBuffering: false, dspActive: false, error: 'ID YouTube mancante.' });
       return;
     }
     this.loadYouTubeById(track.youtubeId, startSec, autoPlay, false);
@@ -635,11 +744,11 @@ export class AudioEngine {
 
   public play() {
     if (!this.currentTrack) return;
-    if (this.activeBackend === 'local_reverse') {
-      if (this.activeReverseBuffer) {
-        this.startReverseBufferAt(this.reverseOffsetSec);
-      } else if (this.currentTrack.localUrl) {
-        this.loadLocalReversed(this.currentTrack.localUrl, this.reverseOffsetSec, true);
+    if (this.activeBackend === 'pcm_dsp') {
+      if (this.activeDspEntry) {
+        this.startDspBufferAt(this.dspOffsetSec);
+      } else if (this.activePlayStyle === 'reverse' || this.activePlayStyle === 'instrumental') {
+        this.loadWithProgramDsp(this.currentTrack, this.activePlayStyle, this.dspOffsetSec, true);
       }
       return;
     }
@@ -660,9 +769,9 @@ export class AudioEngine {
   public pause() {
     const pos = this.getCurrentTime();
     this.stopReverseStepLoop();
-    if (this.activeBackend === 'local_reverse') {
-      this.reverseOffsetSec = pos;
-      this.stopReverseSourceNode();
+    if (this.activeBackend === 'pcm_dsp') {
+      this.dspOffsetSec = pos;
+      this.stopDspSourceNode();
     } else if (this.activeBackend === 'local') {
       this.localAudio.pause();
     } else if (this.ytReady && this.ytPlayer) {
@@ -676,8 +785,8 @@ export class AudioEngine {
   }
 
   public getDuration(): number {
-    if (this.activeBackend === 'local_reverse') {
-      return this.activeReverseBuffer?.duration || this.currentTrack?.durationSec || 0;
+    if (this.activeBackend === 'pcm_dsp') {
+      return this.activeDspEntry?.buffer.duration || this.currentTrack?.durationSec || 0;
     }
     if (this.activeBackend === 'local') {
       return Number.isFinite(this.localAudio.duration) && this.localAudio.duration > 0
@@ -695,7 +804,11 @@ export class AudioEngine {
     return this.currentTrack?.durationSec || 0;
   }
 
-  public seekTo(seconds: number, fallbackTrack?: Track | null, options?: { playStyle?: TrackPlayStyle; instrumental?: boolean }) {
+  public seekTo(
+    seconds: number,
+    fallbackTrack?: Track | null,
+    options?: { playStyle?: TrackPlayStyle; instrumental?: boolean }
+  ) {
     if (!this.currentTrack && fallbackTrack) {
       this.loadTrack(fallbackTrack, false, {
         playStyle: options?.playStyle ?? (options?.instrumental ? 'instrumental' : 'normal'),
@@ -709,10 +822,10 @@ export class AudioEngine {
     const safeSec = Math.max(0, Math.min(maxSec, seconds));
     const wasPlaying = this.state.isPlaying;
 
-    if (this.activeBackend === 'local_reverse') {
-      this.reverseOffsetSec = safeSec;
-      if (wasPlaying && this.activeReverseBuffer) {
-        this.startReverseBufferAt(safeSec);
+    if (this.activeBackend === 'pcm_dsp') {
+      this.dspOffsetSec = safeSec;
+      if (wasPlaying && this.activeDspEntry) {
+        this.startDspBufferAt(safeSec);
       } else {
         this.emit({ currentTime: safeSec, ...(dur > 0 ? { duration: dur } : {}) });
       }
@@ -749,13 +862,17 @@ export class AudioEngine {
   }
 
   public getCurrentTime(): number {
-    if (this.activeBackend === 'local_reverse') {
-      if (this.activeReverseSource && this.audioCtx && this.state.isPlaying) {
-        const elapsed = Math.max(0, this.audioCtx.currentTime - this.reverseStartedAtCtxTime);
-        const dur = this.activeReverseBuffer?.duration ?? 0;
-        return dur > 0 ? Math.min(dur, this.reverseOffsetSec + elapsed) : this.reverseOffsetSec + elapsed;
+    if (this.activeBackend === 'pcm_dsp') {
+      const dur = this.activeDspEntry?.buffer.duration ?? 0;
+      if (this.activeDspSource && this.audioCtx && this.state.isPlaying) {
+        const elapsed = Math.max(0, this.audioCtx.currentTime - this.dspStartedAtCtxTime);
+        const raw = this.dspOffsetSec + elapsed;
+        if (dur > 0) {
+          return this.activeDspSource.loop ? raw % dur : Math.min(dur, raw);
+        }
+        return raw;
       }
-      return this.reverseOffsetSec;
+      return this.dspOffsetSec;
     }
     if (this.activeBackend === 'local') {
       return Number.isFinite(this.localAudio.currentTime) ? this.localAudio.currentTime : 0;
@@ -777,8 +894,9 @@ export class AudioEngine {
   }
 
   public stopAll() {
-    this.reverseLoadSeq += 1;
-    this.stopReverseSourceNode();
+    this.dspAbortCtrl?.abort();
+    this.dspLoadSeq += 1;
+    this.stopDspSourceNode();
     this.stopReverseStepLoop();
     this.reverseStepActive = false;
     this.localAudio.pause();
@@ -795,25 +913,20 @@ export class AudioEngine {
   public setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(100, vol));
     this.localAudio.volume = this.volume / 100;
-    if (this.reverseGain) {
-      this.reverseGain.gain.value = this.volume / 100;
+    if (this.dspGain) {
+      this.dspGain.gain.value = this.volume / 100;
     }
-    try {
-      if (this.ytReady && this.ytPlayer) {
+    if (this.ytReady && this.ytPlayer) {
+      try {
         this.ytPlayer.setVolume(this.volume);
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   }
 
-  public getVolume(): number {
-    return this.volume;
-  }
-
-  /** Populates frequency bins when playing local / reversed PCM audio; returns false for YouTube/idle */
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
-    if ((this.activeBackend === 'local' || this.activeBackend === 'local_reverse') && this.analyser && this.state.isPlaying) {
+    if ((this.activeBackend === 'local' || this.activeBackend === 'pcm_dsp') && this.analyser) {
       this.analyser.getByteFrequencyData(target);
       return true;
     }
@@ -822,7 +935,6 @@ export class AudioEngine {
 
   public destroy() {
     this.stopAll();
-    this.reversedBufferCache.clear();
     try {
       this.ytPlayer?.destroy();
     } catch {
@@ -830,6 +942,9 @@ export class AudioEngine {
     }
     this.ytPlayer = null;
     this.ytReady = false;
+    this.ytInitPromise = null;
+    this.processedBufferCache.clear();
+    this.processedInflight.clear();
     this.listeners.clear();
   }
 }
