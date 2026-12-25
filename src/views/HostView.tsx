@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Crown,
   Eye,
   EyeOff,
@@ -21,6 +25,7 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Sliders,
   Smartphone,
   Sparkles,
   Timer,
@@ -213,9 +218,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   }
   const engine = engineRef.current;
   const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
+  const [autoNormalize, setAutoNormalize] = useState<boolean>(() => engine.isAutoNormalizeEnabled());
   const [playbackSeq, setPlaybackSeq] = useState(0);
   const [extractingSpecial, setExtractingSpecial] = useState<null | 'instrumental' | 'reverse'>(null);
-  const [lobbyRulesTab, setLobbyRulesTab] = useState<'modes' | 'scoring'>('modes');
+  const [lobbyStep, setLobbyStep] = useState<'rules' | 'playlist' | 'waiting'>(() =>
+    restored && (restored.players?.length ?? 0) > 0 ? 'waiting' : 'rules'
+  );
+  const [copiedJoinLink, setCopiedJoinLink] = useState(false);
   const manualSeekPendingRef = useRef<number | null>(null);
   const instrumentalInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
   const reverseInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
@@ -2305,6 +2314,22 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 className="w-16 2xl:w-24 accent-fuchsia-500 cursor-pointer"
                 title={`Volume musica: ${volume}%`}
               />
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !autoNormalize;
+                  setAutoNormalize(next);
+                  engine.setAutoNormalize(next);
+                }}
+                className={`rounded-lg px-1.5 py-0.5 text-[10px] font-extrabold cursor-pointer transition whitespace-nowrap ${
+                  autoNormalize
+                    ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+                    : 'bg-white/5 border border-white/10 text-white/45 hover:text-white'
+                }`}
+                title="Normalizzazione automatica del volume: riproduce tutte le canzoni e versioni (Normale, Strumentale, Reverse) allo stesso volume"
+              >
+                {autoNormalize ? 'Norm ON' : 'Norm OFF'}
+              </button>
             </div>
 
             <button
@@ -2438,7 +2463,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         {/* Left / Center Stage Column */}
         <div
           className={`space-y-5 ${
-            isGameFullscreen && !showSidebarInFullscreen ? 'lg:col-span-12' : 'lg:col-span-8 xl:col-span-9'
+            phase === 'lobby'
+              ? 'lg:col-span-12 max-w-[1400px] mx-auto w-full'
+              : isGameFullscreen && !showSidebarInFullscreen
+              ? 'lg:col-span-12'
+              : 'lg:col-span-8 xl:col-span-9'
           }`}
         >
           {/* Persistent YouTube Player Container — NEVER unmounts across Lobby / Classic / 7x30! */}
@@ -2911,185 +2940,186 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
           )}
 
-          {/* LOBBY VIEW */}
+          {/* KAHOOT-STYLE MATCH CREATOR & WAITING LOBBY */}
           {phase === 'lobby' && (
             <div className="space-y-5">
-              {/* Hero Join Panel */}
-              <div className="stage-card rounded-3xl p-5 sm:p-7">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                  <div className="md:col-span-7 space-y-4">
-                    <div className="inline-flex items-center gap-2 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-xs font-bold uppercase tracking-widest text-fuchsia-200">
-                      <Sparkles className="w-3.5 h-3.5" /> Studio Pronto
-                    </div>
-                    <h1 className="font-display text-3xl sm:text-4xl font-extrabold leading-tight">
-                      Collega gli smartphone e{' '}
-                      <span className="text-amber-300 neon-gold">inizia la sfida!</span>
-                    </h1>
-                    <p className="text-sm text-white/75 leading-relaxed">
-                      I concorrenti inquadrano il QR Code con la fotocamera del telefono (nessuna app da installare) e
-                      lo usano come <strong>Buzzer in tempo reale</strong>. Vuoi condurre dallo smartphone? Apri{' '}
-                      <button
-                        type="button"
-                        onClick={() => setQrModal('director')}
-                        className="underline font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
-                      >
-                        Regia Mobile (PIN {directorPin})
-                      </button>
-                      .
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        disabled={tracks.length === 0}
-                        onClick={handleStartGame}
-                        className="inline-flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 hover:brightness-110 disabled:opacity-40 px-7 py-4 text-base sm:text-lg font-extrabold shadow-xl shadow-fuchsia-500/30 cursor-pointer transition"
-                      >
-                        <Play className="w-5 h-5 fill-current" /> INIZIA LA PARTITA!
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={tracks.length === 0}
-                        onClick={() => setShow7x30Modal(true)}
-                        className="inline-flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-5 py-4 text-sm font-extrabold text-amber-200 cursor-pointer transition"
-                      >
-                        <Flame className="w-5 h-5" /> Vai dritto al 7x30
-                      </button>
-                    </div>
+              {/* Kahoot-Style 3-Step Studio Navigation Bar */}
+              <div className="rounded-3xl border border-white/15 bg-gradient-to-r from-[#1a0d47]/95 via-[#25115c]/95 to-[#161042]/95 p-3 sm:p-4 shadow-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  {/* 3 Interactive Steps */}
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    {(
+                      [
+                        {
+                          id: 'rules' as const,
+                          num: 1,
+                          title: 'Modalità & Regole',
+                          sub: `${getGameModeMeta(gameMode).emoji} ${getGameModeMeta(gameMode).label}`,
+                          activeBg: 'bg-fuchsia-600 border-fuchsia-300 border-b-fuchsia-800 text-white shadow-lg shadow-fuchsia-600/30',
+                          done: true,
+                        },
+                        {
+                          id: 'playlist' as const,
+                          num: 2,
+                          title: 'Scaletta Brani',
+                          sub: tracks.length > 0 ? `${tracks.length} brani pronti` : 'Aggiungi canzoni',
+                          activeBg: 'bg-cyan-500 border-cyan-200 border-b-cyan-800 text-slate-950 shadow-lg shadow-cyan-500/30',
+                          done: tracks.length > 0,
+                        },
+                        {
+                          id: 'waiting' as const,
+                          num: 3,
+                          title: "Sala d'Attesa",
+                          sub: `PIN ${roomCode} • ${players.filter((p) => p.connected).length} giocatori`,
+                          activeBg: 'bg-emerald-500 border-emerald-200 border-b-emerald-800 text-slate-950 shadow-lg shadow-emerald-500/30',
+                          done: players.length > 0,
+                        },
+                      ] as const
+                    ).map((step) => {
+                      const active = lobbyStep === step.id;
+                      return (
+                        <button
+                          key={step.id}
+                          type="button"
+                          onClick={() => setLobbyStep(step.id)}
+                          className={`flex-1 min-w-[165px] rounded-2xl border border-b-4 px-3.5 py-2.5 text-left transition cursor-pointer flex items-center gap-3 ${
+                            active
+                              ? step.activeBg
+                              : 'border-white/15 border-b-black/40 bg-white/[0.05] hover:bg-white/[0.1] text-white'
+                          }`}
+                        >
+                          <span
+                            className={`w-8 h-8 rounded-xl font-display text-sm font-black flex items-center justify-center shrink-0 ${
+                              active
+                                ? 'bg-black/25 text-current'
+                                : step.done
+                                ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                                : 'bg-white/10 text-white/75'
+                            }`}
+                          >
+                            {!active && step.done && step.num !== 1 ? <Check className="w-4 h-4" /> : step.num}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-display text-xs sm:text-sm font-extrabold leading-tight truncate">
+                              {step.title}
+                            </div>
+                            <div
+                              className={`text-[11px] font-semibold truncate mt-0.5 ${
+                                active ? 'opacity-85' : 'text-white/60'
+                              }`}
+                            >
+                              {step.sub}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  <div className="md:col-span-5 flex justify-center">
-                    <QRBadge
-                      url={playerJoinUrl}
-                      label={`CODICE STANZA: ${roomCode}`}
-                      sublabel="Scansiona con lo smartphone per entrare come Buzzer"
-                      size={176}
-                      accent="cyan"
-                    />
-                  </div>
+                  {/* Quick Launch CTA always accessible */}
+                  <button
+                    type="button"
+                    disabled={tracks.length === 0}
+                    onClick={handleStartGame}
+                    className="inline-flex items-center gap-2 rounded-2xl border-b-4 border-emerald-800 bg-emerald-500 hover:bg-emerald-400 active:translate-y-0.5 disabled:opacity-40 text-slate-950 px-5 py-3 text-xs sm:text-sm font-black uppercase tracking-wider shadow-lg shadow-emerald-500/25 cursor-pointer transition shrink-0"
+                    title={tracks.length === 0 ? 'Aggiungi almeno 1 brano nella scaletta' : 'Avvia subito la partita'}
+                  >
+                    <Play className="w-4 h-4 fill-current" /> AVVIA
+                  </button>
                 </div>
               </div>
 
-              {/* Redesigned Room Game Mode & Scoring Rules Card */}
-              <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-xl font-bold flex items-center gap-2 text-white">
-                      <Sparkles className="w-5 h-5 text-amber-400" /> Modalità di Gioco & Punteggio
-                    </h2>
-                    <p className="text-xs text-white/55 mt-0.5">
-                      Scegli un preset rapido oppure combina liberamente modalità, punteggi e brani personalizzati.
-                    </p>
-                  </div>
+              {/* STEP 1: KAHOOT MODE & RULES STUDIO */}
+              {lobbyStep === 'rules' && (
+                <div className="space-y-5">
+                  {/* Quick Kahoot-Style Mode Presets Hero */}
+                  <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-200 mb-1.5">
+                          <Sparkles className="w-3.5 h-3.5" /> Step 1 di 3 • Crea Partita
+                        </div>
+                        <h1 className="font-display text-2xl sm:text-3xl font-black text-white">
+                          Scegli come vuoi giocare!
+                        </h1>
+                      </div>
 
-                  {/* Base Points Selector */}
-                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/40 border border-white/10 px-2.5 py-1.5">
-                    <span className="text-[11px] font-bold text-white/60 mr-1">Punti base:</span>
-                    {[50, 100, 200].map((pts) => (
-                      <button
-                        key={pts}
-                        type="button"
-                        onClick={() => setBasePoints(pts)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
-                          basePoints === pts
-                            ? 'bg-amber-400 text-slate-950 shadow'
-                            : 'bg-white/8 text-white/75 hover:bg-white/15'
-                        }`}
-                      >
-                        {pts}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                      {/* Quick Setup Pills */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {QUICK_RULE_PRESETS.map((qp) => {
+                          const isSelected = gameMode === qp.gameMode;
+                          return (
+                            <button
+                              key={qp.id}
+                              type="button"
+                              onClick={() => {
+                                setGameMode(qp.gameMode);
+                                setScoringModes(normalizeScoringModes(qp.scoringModes));
+                                setBasePoints(qp.basePoints);
+                                const lim = getModeTimeLimitSec(qp.gameMode);
+                                if (lim) blitzRemainingMsRef.current = lim * 1000;
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border border-b-2 px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                                isSelected
+                                  ? 'border-amber-300 border-b-amber-600 bg-amber-400 text-slate-950 shadow'
+                                  : 'border-white/15 border-b-black/40 bg-white/[0.06] text-white/85 hover:bg-white/12'
+                              }`}
+                            >
+                              <span>{qp.emoji}</span>
+                              <span>{qp.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                {/* Quick Setup Presets Strip */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/45 mr-1">
-                    Setup rapidi:
-                  </span>
-                  {QUICK_RULE_PRESETS.map((qp) => {
-                    const isSelected = gameMode === qp.gameMode;
-                    return (
-                      <button
-                        key={qp.id}
-                        type="button"
-                        onClick={() => {
-                          setGameMode(qp.gameMode);
-                          setScoringModes(normalizeScoringModes(qp.scoringModes));
-                          setBasePoints(qp.basePoints);
-                          const lim = getModeTimeLimitSec(qp.gameMode);
-                          if (lim) blitzRemainingMsRef.current = lim * 1000;
-                        }}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold cursor-pointer transition ${
-                          isSelected
-                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                            : 'border-white/12 bg-white/[0.04] text-white/75 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <span>{qp.emoji}</span>
-                        <span>{qp.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Active Config Summary Bar + Clean 2-Tab Switcher */}
-                <div className="rounded-2xl border border-white/10 bg-black/35 p-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="inline-flex rounded-xl bg-white/6 p-1 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setLobbyRulesTab('modes')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
-                        lobbyRulesTab === 'modes'
-                          ? 'bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-white shadow'
-                          : 'text-white/65 hover:text-white'
-                      }`}
-                    >
-                      🎮 Modalità ({GAME_MODE_OPTIONS.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLobbyRulesTab('scoring')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
-                        lobbyRulesTab === 'scoring'
-                          ? 'bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow'
-                          : 'text-white/65 hover:text-white'
-                      }`}
-                    >
-                      🏆 Punteggi ({getActiveScoringModes(rules).length})
-                    </button>
-                  </div>
-
-                  {/* Live Scoring Simulator Pill */}
-                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/35 px-2.5 py-1 font-bold text-fuchsia-100">
-                      {getGameModeMeta(gameMode).emoji} {getGameModeMeta(gameMode).label}
-                    </span>
-                    <span className="rounded-lg bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-1 font-bold text-emerald-200 tabular-nums">
-                      Esatta: +{scoringSim.minCorrect}
-                      {scoringSim.maxCorrect > scoringSim.minCorrect ? ` → +${scoringSim.maxCorrect}` : ''} pt
-                    </span>
-                    {scoringSim.wrongPenalty > 0 && (
-                      <span className="rounded-lg bg-rose-500/15 border border-rose-400/35 px-2.5 py-1 font-bold text-rose-200 tabular-nums">
-                        Errore: -{scoringSim.wrongPenalty} pt
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* TAB A: GAME MODES */}
-                {lobbyRulesTab === 'modes' ? (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                      {GAME_MODE_OPTIONS.map((opt) => {
+                    {/* Vibrant Kahoot Color-Blocked Mode Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                      {GAME_MODE_OPTIONS.map((opt, idx) => {
                         const active = gameMode === opt.id;
-                        const accentActive =
-                          opt.category === 'custom'
-                            ? 'border-amber-400 bg-amber-500/20 shadow-lg shadow-amber-500/15'
-                            : opt.category === 'audio'
-                            ? 'border-pink-400 bg-pink-500/20 shadow-lg shadow-pink-500/15'
-                            : 'border-fuchsia-400 bg-fuchsia-500/20 shadow-lg shadow-fuchsia-500/15';
+                        const kahootPalettes = [
+                          {
+                            idle: 'border-blue-400/35 border-b-blue-800/80 bg-blue-600/20 hover:bg-blue-600/30',
+                            active: 'border-blue-300 border-b-blue-900 bg-blue-600 text-white shadow-xl shadow-blue-600/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-amber-400/40 border-b-amber-800/80 bg-amber-500/20 hover:bg-amber-500/30',
+                            active: 'border-amber-200 border-b-amber-800 bg-amber-500 text-slate-950 shadow-xl shadow-amber-500/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-pink-400/40 border-b-pink-800/80 bg-pink-600/20 hover:bg-pink-600/30',
+                            active: 'border-pink-200 border-b-pink-900 bg-pink-600 text-white shadow-xl shadow-pink-600/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-violet-400/40 border-b-violet-800/80 bg-violet-600/20 hover:bg-violet-600/30',
+                            active: 'border-violet-200 border-b-violet-900 bg-violet-600 text-white shadow-xl shadow-violet-600/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-emerald-400/40 border-b-emerald-800/80 bg-emerald-600/20 hover:bg-emerald-600/30',
+                            active: 'border-emerald-200 border-b-emerald-900 bg-emerald-500 text-slate-950 shadow-xl shadow-emerald-500/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-rose-400/40 border-b-rose-800/80 bg-rose-600/20 hover:bg-rose-600/30',
+                            active: 'border-rose-200 border-b-rose-900 bg-rose-600 text-white shadow-xl shadow-rose-600/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-cyan-400/40 border-b-cyan-800/80 bg-cyan-600/20 hover:bg-cyan-600/30',
+                            active: 'border-cyan-200 border-b-cyan-900 bg-cyan-500 text-slate-950 shadow-xl shadow-cyan-500/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-orange-400/40 border-b-orange-800/80 bg-orange-600/20 hover:bg-orange-600/30',
+                            active: 'border-orange-200 border-b-orange-900 bg-orange-500 text-slate-950 shadow-xl shadow-orange-500/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-fuchsia-400/40 border-b-fuchsia-800/80 bg-fuchsia-600/20 hover:bg-fuchsia-600/30',
+                            active: 'border-fuchsia-200 border-b-fuchsia-900 bg-fuchsia-600 text-white shadow-xl shadow-fuchsia-600/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-indigo-400/40 border-b-indigo-800/80 bg-indigo-600/20 hover:bg-indigo-600/30',
+                            active: 'border-indigo-200 border-b-indigo-900 bg-indigo-500 text-white shadow-xl shadow-indigo-500/35 ring-2 ring-white/70',
+                          },
+                        ];
+                        const pal = kahootPalettes[idx % kahootPalettes.length];
                         return (
                           <button
                             key={opt.id}
@@ -3101,41 +3131,53 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                 blitzRemainingMsRef.current = opt.timeLimitSec * 1000;
                               }
                             }}
-                            className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
-                              active
-                                ? accentActive
-                                : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
+                            className={`rounded-2xl border border-b-4 p-3.5 text-left transition cursor-pointer active:translate-y-0.5 flex flex-col justify-between min-h-[108px] ${
+                              active ? pal.active : `${pal.idle} text-white`
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1 font-bold text-sm text-white">
-                              <span className="flex items-center gap-1.5 min-w-0">
-                                <span>{opt.emoji}</span>
-                                <span className="truncate">{opt.label}</span>
-                              </span>
-                              {opt.timeLimitSec && (
-                                <span className="rounded bg-black/40 px-1.5 py-0.5 text-[10px] font-mono text-amber-300 shrink-0">
-                                  {opt.timeLimitSec}s
-                                </span>
-                              )}
+                            <div className="flex items-start justify-between gap-1.5">
+                              <span className="text-2xl leading-none">{opt.emoji}</span>
+                              <div className="flex items-center gap-1">
+                                {opt.timeLimitSec && (
+                                  <span className="rounded-lg bg-black/30 px-1.5 py-0.5 text-[10px] font-mono font-extrabold">
+                                    {opt.timeLimitSec}s
+                                  </span>
+                                )}
+                                {active && (
+                                  <span className="w-5 h-5 rounded-full bg-white text-slate-950 flex items-center justify-center shadow">
+                                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                            <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
+                            <div className="mt-2">
+                              <div className="font-display text-sm font-black leading-tight">{opt.label}</div>
+                              <p
+                                className={`text-[11px] mt-1 leading-snug ${
+                                  active ? 'opacity-90 font-semibold' : 'text-white/70'
+                                }`}
+                              >
+                                {opt.shortDesc}
+                              </p>
+                            </div>
                           </button>
                         );
                       })}
                     </div>
 
+                    {/* Contextual DSP / Custom Mode Info Strip */}
                     {gameMode === 'custom' && (
-                      <div className="rounded-xl border border-amber-400/45 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="rounded-2xl border border-amber-400/50 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>🎛️ Partita Personalizzata attiva:</strong> scegli nella scaletta qui sotto quali brani
-                          sono <strong>Normale</strong>, <strong>⚡ Punti x2/x3</strong>, <strong>🎹 Strumentale</strong>{' '}
-                          o <strong>⏪ Reverse</strong>!
+                          <strong>🎛️ Partita Personalizzata:</strong> nello Step 2 imposti per ogni canzone lo stile (
+                          <strong>Normale, 🎹 Strumentale, ⏪ Reverse</strong>) e i punti (
+                          <strong>1x, ⚡ x2, 🔥 x3</strong>)!
                         </span>
                         {tracks.length > 0 && (
                           <button
                             type="button"
                             onClick={() => setTracks((prev) => buildRandomCustomMix(prev))}
-                            className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 px-3 py-1.5 text-[11px] font-extrabold cursor-pointer transition shrink-0"
+                            className="rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 px-3 py-1.5 text-[11px] font-black cursor-pointer transition shrink-0"
                           >
                             🎲 Distribuisci Mix Casuale
                           </button>
@@ -3144,11 +3186,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     )}
 
                     {gameMode === 'instrumental' && (
-                      <div className="rounded-xl border border-pink-400/40 bg-pink-500/12 px-3.5 py-2.5 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="rounded-2xl border border-pink-400/45 bg-pink-500/15 px-4 py-3 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>🎹 Strumentale Generata dal Programma (DSP STFT):</strong> carica qualsiasi canzone
-                          originale da YouTube o MP3 — il programma rimuove la voce in autonomia preservando bassi e
-                          strumenti (e mostra il video originale al reveal!).
+                          <strong>🎹 Strumentale DSP del Programma:</strong> carica qualsiasi brano originale YouTube o
+                          MP3 — il programma rimuove la voce in autonomia e mostra il video originale al reveal.
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">
@@ -3163,7 +3204,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             <button
                               type="button"
                               onClick={handlePreExtractAllInstrumentals}
-                              className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
+                              className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-black cursor-pointer"
                             >
                               Pre-genera tutte
                             </button>
@@ -3173,11 +3214,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     )}
 
                     {gameMode === 'reverse' && (
-                      <div className="rounded-xl border border-violet-400/45 bg-violet-500/12 px-3.5 py-2.5 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="rounded-2xl border border-violet-400/50 bg-violet-500/15 px-4 py-3 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>⏪ Reverse Generato dal Programma (PCM Reale):</strong> carica qualsiasi canzone
-                          originale da YouTube o MP3 — il programma inverte i campioni audio in autonomia (e al reveal
-                          suona dritto con il video originale!).
+                          <strong>⏪ Reverse PCM del Programma:</strong> carica qualsiasi brano originale YouTube o MP3
+                          — il programma inverte l’audio in tempo reale (al reveal suona dritto originale!).
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">
@@ -3195,7 +3235,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             <button
                               type="button"
                               onClick={handlePreExtractAllReverses}
-                              className="rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition"
+                              className="rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 px-3 py-1 text-[11px] font-black cursor-pointer"
                             >
                               Pre-genera tutti
                             </button>
@@ -3204,81 +3244,438 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       </div>
                     )}
                   </div>
-                ) : (
-                  /* TAB B: COMBINABLE SCORING SYSTEMS */
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-white/65">
-                        Attiva uno o più modificatori contemporaneamente: si sommano al punteggio base (e al moltiplicatore
-                        x2/x3 del singolo brano!).
-                      </span>
-                      <span className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-bold text-cyan-200">
-                        Combo: {formatScoringComboLabel(rules)}
-                      </span>
+
+                  {/* Scoring, Control Mode & Automatic Volume Normalization Card */}
+                  <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 font-display text-lg font-extrabold text-white">
+                        <Sliders className="w-5 h-5 text-cyan-400" /> Punteggi, Controllo & Audio
+                      </div>
+
+                      {/* Live Scoring Simulator */}
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="rounded-xl bg-emerald-500/15 border border-emerald-400/40 px-3 py-1 font-extrabold text-emerald-200 tabular-nums">
+                          Esatta: +{scoringSim.minCorrect}
+                          {scoringSim.maxCorrect > scoringSim.minCorrect ? ` → +${scoringSim.maxCorrect}` : ''} pt
+                        </span>
+                        {scoringSim.wrongPenalty > 0 && (
+                          <span className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3 py-1 font-extrabold text-rose-200 tabular-nums">
+                            Errore: -{scoringSim.wrongPenalty} pt
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                      {SCORING_MODE_OPTIONS.map((opt) => {
-                        const active = getActiveScoringModes(rules).includes(opt.id);
-                        return (
+
+                    {/* Settings Strip: Control Mode | Base Points | Auto Loudness Normalization */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
+                          Conduzione
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
                           <button
-                            key={opt.id}
                             type="button"
-                            onClick={() => setScoringModes((prev) => toggleScoringModeInList(prev, opt.id))}
-                            className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
-                              active
-                                ? 'border-cyan-400 bg-cyan-500/20 shadow-lg shadow-cyan-500/15'
-                                : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
+                            onClick={() => setControlMode('host')}
+                            className={`rounded-xl py-2 px-2 text-xs font-extrabold cursor-pointer transition ${
+                              controlMode === 'host'
+                                ? 'bg-fuchsia-600 text-white shadow'
+                                : 'bg-white/6 text-white/65 hover:text-white'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1.5 font-bold text-sm text-white">
-                              <span className="flex items-center gap-1.5">
-                                <span>{opt.emoji}</span>
-                                <span>{opt.label}</span>
-                              </span>
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                                  active ? 'bg-cyan-400 text-slate-950' : 'bg-white/8 text-white/55'
-                                }`}
-                              >
-                                {active ? '✓ Attivo' : opt.badgeText}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
+                            🎤 Conduttore
                           </button>
-                        );
-                      })}
+                          <button
+                            type="button"
+                            onClick={() => setControlMode('auto')}
+                            className={`rounded-xl py-2 px-2 text-xs font-extrabold cursor-pointer transition ${
+                              controlMode === 'auto'
+                                ? 'bg-cyan-500 text-slate-950 shadow'
+                                : 'bg-white/6 text-white/65 hover:text-white'
+                            }`}
+                          >
+                            🤖 Quiz Auto
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
+                          Punti Base per Round
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[50, 100, 200].map((pts) => (
+                            <button
+                              key={pts}
+                              type="button"
+                              onClick={() => setBasePoints(pts)}
+                              className={`rounded-xl py-2 text-xs font-black cursor-pointer transition ${
+                                basePoints === pts
+                                  ? 'bg-amber-400 text-slate-950 shadow'
+                                  : 'bg-white/6 text-white/75 hover:bg-white/12'
+                              }`}
+                            >
+                              {pts} pt
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
+                          Normalizzazione Volume
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !autoNormalize;
+                            setAutoNormalize(next);
+                            engine.setAutoNormalize(next);
+                          }}
+                          className={`w-full rounded-xl py-2 px-3 text-xs font-extrabold flex items-center justify-between gap-2 cursor-pointer transition border ${
+                            autoNormalize
+                              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                              : 'border-white/10 bg-white/6 text-white/60 hover:text-white'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Volume2 className="w-4 h-4 text-emerald-300" />
+                            Livello uniforme (tutte le versioni)
+                          </span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                              autoNormalize ? 'bg-emerald-400 text-slate-950' : 'bg-white/10 text-white/60'
+                            }`}
+                          >
+                            {autoNormalize ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Combinable Scoring Modifier Cards */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-white/70">Modificatori Punteggio (combinabili):</span>
+                        <span className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-bold text-cyan-200">
+                          {formatScoringComboLabel(rules)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {SCORING_MODE_OPTIONS.map((opt) => {
+                          const active = getActiveScoringModes(rules).includes(opt.id);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setScoringModes((prev) => toggleScoringModeInList(prev, opt.id))}
+                              className={`rounded-2xl border border-b-4 p-3 text-left transition cursor-pointer ${
+                                active
+                                  ? 'border-cyan-300 border-b-cyan-700 bg-cyan-500/20 text-white shadow-lg shadow-cyan-500/15'
+                                  : 'border-white/10 border-b-black/40 bg-white/[0.03] hover:bg-white/[0.07] text-white/85'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5 font-bold text-sm">
+                                <span className="flex items-center gap-1.5">
+                                  <span>{opt.emoji}</span>
+                                  <span>{opt.label}</span>
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                    active ? 'bg-cyan-400 text-slate-950' : 'bg-white/8 text-white/55'
+                                  }`}
+                                >
+                                  {active ? '✓ Attivo' : opt.badgeText}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-white/60 mt-1 leading-snug">{opt.shortDesc}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
-                )}
-              </div>
 
-              {/* Playlist Editor Card */}
-              <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="font-display text-xl font-bold flex items-center gap-2">
-                      <ListMusic className="w-5 h-5 text-fuchsia-400" /> Scaletta Brani ({tracks.length})
-                    </h2>
-                    <p className="text-xs text-white/55 mt-0.5">
-                      Mescola file audio locali (MP3/WAV) e link YouTube. I link YouTube vengono salvati automaticamente.
-                    </p>
+                  {/* Step 1 Footer CTA */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setLobbyStep('waiting')}
+                      className="inline-flex items-center gap-2 rounded-2xl bg-white/8 hover:bg-white/15 border border-white/15 px-4 py-3 text-xs font-bold text-white/80 cursor-pointer transition"
+                    >
+                      <QrCode className="w-4 h-4 text-cyan-300" /> Vai diretto a Sala d'Attesa (PIN {roomCode})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLobbyStep('playlist')}
+                      className="inline-flex items-center gap-2 rounded-2xl border-b-4 border-cyan-800 bg-gradient-to-r from-cyan-400 to-blue-500 hover:brightness-110 active:translate-y-0.5 text-slate-950 px-6 py-3.5 text-sm sm:text-base font-black shadow-xl shadow-cyan-500/25 cursor-pointer transition"
+                    >
+                      Avanti: Scaletta Brani ({tracks.length}) <ArrowRight className="w-5 h-5" />
+                    </button>
                   </div>
                 </div>
+              )}
 
-                <PlaylistEditor
-                  tracks={tracks}
-                  currentTrackIndex={trackIndex}
-                  onChange={setTracks}
-                  onSelectTrack={(i) => setTrackIndex(i)}
-                  account={account}
-                  onRequestLogin={() => setShowAuthModal(true)}
-                  defaultInstrumental={gameMode === 'instrumental'}
-                  defaultReverse={gameMode === 'reverse'}
-                  isCustomMixMode={gameMode === 'custom'}
-                  onEnableCustomMix={() => setGameMode('custom')}
-                  defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
-                />
-              </div>
+              {/* STEP 2: KAHOOT ROUND / PLAYLIST BUILDER */}
+              {lobbyStep === 'playlist' && (
+                <div className="space-y-4">
+                  <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-widest text-cyan-200 mb-1.5">
+                          <ListMusic className="w-3.5 h-3.5" /> Step 2 di 3 • Round & Canzoni
+                        </div>
+                        <h2 className="font-display text-2xl font-black text-white">
+                          Costruisci la Scaletta ({tracks.length} {tracks.length === 1 ? 'brano' : 'brani'})
+                        </h2>
+                        <p className="text-xs text-white/60 mt-0.5">
+                          Genera in automatico con i preset, cerca su YouTube o carica MP3. Puoi personalizzare ogni
+                          singolo round con <strong>🎹 Strumentale</strong>, <strong>⏪ Reverse</strong> e{' '}
+                          <strong>⚡ Punti x2/x3</strong>!
+                        </p>
+                      </div>
+                    </div>
+
+                    <PlaylistEditor
+                      tracks={tracks}
+                      currentTrackIndex={trackIndex}
+                      onChange={setTracks}
+                      onSelectTrack={(i) => setTrackIndex(i)}
+                      account={account}
+                      onRequestLogin={() => setShowAuthModal(true)}
+                      defaultInstrumental={gameMode === 'instrumental'}
+                      defaultReverse={gameMode === 'reverse'}
+                      isCustomMixMode={gameMode === 'custom'}
+                      onEnableCustomMix={() => setGameMode('custom')}
+                      defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
+                    />
+                  </div>
+
+                  {/* Step 2 Footer Navigation */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setLobbyStep('rules')}
+                      className="inline-flex items-center gap-2 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 px-5 py-3 text-sm font-bold text-white cursor-pointer transition"
+                    >
+                      <ArrowLeft className="w-4 h-4" /> Indietro: Modalità
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLobbyStep('waiting')}
+                      className="inline-flex items-center gap-2 rounded-2xl border-b-4 border-emerald-800 bg-gradient-to-r from-emerald-400 to-teal-500 hover:brightness-110 active:translate-y-0.5 text-slate-950 px-6 py-3.5 text-sm sm:text-base font-black shadow-xl shadow-emerald-500/25 cursor-pointer transition"
+                    >
+                      Avanti: Apri Sala d'Attesa (PIN {roomCode}) <ArrowRight className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3: ICONIC KAHOOT LIVE WAITING ROOM (SALA D'ATTESA) */}
+              {lobbyStep === 'waiting' && (
+                <div className="space-y-5">
+                  {/* Massive Kahoot PIN + QR Join Banner */}
+                  <div className="rounded-3xl border-2 border-cyan-400/45 bg-gradient-to-br from-[#1d0f52] via-[#2b1066] to-[#0f1d4d] p-5 sm:p-7 shadow-2xl">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                      <div className="lg:col-span-7 space-y-4">
+                        <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 border border-emerald-400/50 px-3.5 py-1 text-xs font-black uppercase tracking-widest text-emerald-200">
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+                          Step 3 di 3 • Sala d'Attesa Aperta
+                        </div>
+
+                        {/* Huge Kahoot-style GAME PIN White Card */}
+                        <div className="inline-flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-5 rounded-3xl bg-white text-slate-950 px-6 py-4 shadow-2xl border-b-4 border-slate-300">
+                          <div>
+                            <div className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-500">
+                              CODICE STANZA (GAME PIN)
+                            </div>
+                            <div className="font-display text-5xl sm:text-6xl font-black tracking-[0.22em] text-indigo-950 leading-none mt-1 select-all">
+                              {roomCode}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(playerJoinUrl).catch(() => {});
+                              setCopiedJoinLink(true);
+                              window.setTimeout(() => setCopiedJoinLink(false), 2500);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-950 px-3 py-2 text-xs font-extrabold cursor-pointer transition shrink-0"
+                            title="Copia link diretto di ingresso"
+                          >
+                            {copiedJoinLink ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                            {copiedJoinLink ? 'Link copiato!' : 'Copia link'}
+                          </button>
+                        </div>
+
+                        <p className="text-sm text-white/80 leading-relaxed max-w-xl">
+                          I concorrenti inquadrano il QR Code con la fotocamera del telefono (nessuna app richiesta) per
+                          scegliere nome, foto profilo e usare il <strong>Buzzer / View</strong>. Per condurre dal
+                          telefono:{' '}
+                          <button
+                            type="button"
+                            onClick={() => setQrModal('director')}
+                            className="underline font-extrabold text-amber-300 hover:text-amber-200 cursor-pointer"
+                          >
+                            Regia Mobile (PIN {directorPin})
+                          </button>
+                          .
+                        </p>
+
+                        {/* Match Config Recap Pills */}
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setLobbyStep('rules')}
+                            className="rounded-xl border border-fuchsia-400/45 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 px-3 py-1.5 font-bold text-fuchsia-100 cursor-pointer transition"
+                          >
+                            {getGameModeMeta(gameMode).emoji} {getGameModeMeta(gameMode).label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLobbyStep('rules')}
+                            className="rounded-xl border border-cyan-400/45 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 font-bold text-cyan-100 cursor-pointer transition"
+                          >
+                            🏆 {formatScoringComboLabel(rules)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLobbyStep('playlist')}
+                            className={`rounded-xl border px-3 py-1.5 font-bold cursor-pointer transition ${
+                              tracks.length > 0
+                                ? 'border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200'
+                                : 'border-rose-400/60 bg-rose-500/25 text-rose-100 animate-pulse'
+                            }`}
+                          >
+                            🎵 {tracks.length} {tracks.length === 1 ? 'brano' : 'brani'}
+                          </button>
+                          <span className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 font-bold text-emerald-200">
+                            🔊 Volume {autoNormalize ? 'Normalizzato ON' : 'Originale'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-5 flex justify-center">
+                        <QRBadge
+                          url={playerJoinUrl}
+                          label={`STANZA ${roomCode}`}
+                          sublabel="Inquadra con la fotocamera per entrare"
+                          size={196}
+                          accent="cyan"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Kahoot-Style Animated Live Players Wall */}
+                  <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="inline-flex items-center justify-center rounded-2xl bg-amber-400 text-slate-950 font-display text-xl font-black px-3.5 py-1.5 shadow">
+                          {players.filter((p) => p.connected).length}
+                        </span>
+                        <div>
+                          <h2 className="font-display text-xl font-black text-white">
+                            Giocatori in Sala d'Attesa
+                          </h2>
+                          <p className="text-xs text-white/60">
+                            Appena qualcuno scansiona il QR compare qui in tempo reale!
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Launch Buttons */}
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={tracks.length === 0}
+                          onClick={() => setShow7x30Modal(true)}
+                          className="inline-flex items-center gap-2 rounded-2xl border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-4 py-3 text-xs sm:text-sm font-extrabold text-amber-200 cursor-pointer transition"
+                        >
+                          <Flame className="w-4 h-4" /> Vai dritto al 7x30
+                        </button>
+                        <button
+                          type="button"
+                          disabled={tracks.length === 0}
+                          onClick={handleStartGame}
+                          className="inline-flex items-center gap-2.5 rounded-2xl border-b-4 border-emerald-800 bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 active:translate-y-0.5 disabled:opacity-40 text-slate-950 px-7 py-3.5 text-base sm:text-lg font-black uppercase tracking-wider shadow-xl shadow-emerald-500/30 cursor-pointer transition"
+                        >
+                          <Play className="w-5 h-5 fill-current" /> INIZIA LA PARTITA!
+                        </button>
+                      </div>
+                    </div>
+
+                    {tracks.length === 0 && (
+                      <div className="rounded-2xl border border-rose-400/50 bg-rose-500/15 px-4 py-3 text-xs sm:text-sm font-bold text-rose-100 flex flex-wrap items-center justify-between gap-2">
+                        <span>⚠️ La scaletta è ancora vuota: aggiungi almeno un brano prima di avviare!</span>
+                        <button
+                          type="button"
+                          onClick={() => setLobbyStep('playlist')}
+                          className="rounded-xl bg-white text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer"
+                        >
+                          Aggiungi brani ora
+                        </button>
+                      </div>
+                    )}
+
+                    {players.length === 0 ? (
+                      <div className="rounded-2xl border-2 border-dashed border-white/15 bg-black/25 py-10 px-4 text-center space-y-2">
+                        <Users className="w-10 h-10 text-cyan-300/60 mx-auto animate-bounce" />
+                        <div className="font-display text-lg font-bold text-white/85">
+                          In attesa dei concorrenti...
+                        </div>
+                        <p className="text-xs text-white/55 max-w-md mx-auto">
+                          Fai inquadrare il QR Code qui sopra oppure avvia comunque la partita per giocare dal vivo in
+                          studio!
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-3 pt-1">
+                        {players.map((p) => (
+                          <div
+                            key={p.id}
+                            className={`group inline-flex items-center gap-2.5 rounded-2xl border border-b-4 px-4 py-2.5 shadow-lg transition ${
+                              p.connected
+                                ? 'border-white/25 border-b-black/50 bg-white/12 hover:bg-white/18 text-white'
+                                : 'border-white/10 border-b-black/40 bg-white/5 text-white/50 opacity-70'
+                            }`}
+                          >
+                            <PlayerAvatar
+                              avatar={p.avatar}
+                              name={p.name}
+                              color={p.color}
+                              className="w-10 h-10 text-xl border-2 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-display text-base font-extrabold leading-tight break-words">
+                                {p.name}
+                              </div>
+                              <div className="text-[10px] font-bold flex items-center gap-1 text-white/65">
+                                <span
+                                  className={`w-2 h-2 rounded-full ${
+                                    p.connected ? 'bg-emerald-400' : 'bg-rose-400'
+                                  }`}
+                                />
+                                {p.connected ? 'Pronto' : 'Disconnesso'}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                peerRef.current?.kickPlayer(p.id);
+                                setPlayers((prev) => prev.filter((x) => x.id !== p.id));
+                              }}
+                              className="ml-1 p-1 rounded-lg opacity-50 group-hover:opacity-100 hover:bg-rose-500/35 text-white/75 hover:text-rose-200 cursor-pointer transition"
+                              title={`Rimuovi ${p.name}`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -3317,27 +3714,26 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           )}
         </div>
 
-        {/* Right Sidebar: Scoreboard & Live Players */}
-        {(!isGameFullscreen || showSidebarInFullscreen) && (
+        {/* Right Sidebar: Scoreboard & Live Players (shown during active match; Lobby uses full-width Kahoot Waiting Room!) */}
+        {phase !== 'lobby' && (!isGameFullscreen || showSidebarInFullscreen) && (
         <aside className="lg:col-span-4 xl:col-span-3 space-y-4 lg:sticky lg:top-[74px]">
           <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold uppercase tracking-wider flex items-center gap-2 text-amber-300">
                 <Users className="w-4 h-4" /> Classifica ({players.length})
               </h2>
-              {phase !== 'lobby' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    engine.stopAll();
-                    clearAutoTimer();
-                    setPhase('lobby');
-                  }}
-                  className="text-[11px] font-semibold text-white/55 hover:text-white underline cursor-pointer"
-                >
-                  Lobby
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  engine.stopAll();
+                  clearAutoTimer();
+                  setLobbyStep('waiting');
+                  setPhase('lobby');
+                }}
+                className="text-[11px] font-semibold text-white/55 hover:text-white underline cursor-pointer"
+              >
+                Lobby
+              </button>
             </div>
 
             <div className="lg:max-h-[calc(100dvh-18rem)] lg:overflow-y-auto lg:pr-1">

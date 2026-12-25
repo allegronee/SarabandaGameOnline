@@ -3,8 +3,22 @@ import { describeYouTubeError, loadYouTubeIframeAPI, type YTPlayer } from './you
 import {
   createInstrumentalAudioBufferAsync,
   createReversedAudioBuffer,
+  measureActiveRms,
+  TARGET_LOUDNESS_RMS,
 } from './dspProcessor';
 import { fetchTrackPcmBuffer } from './trackAudioFetcher';
+
+const AUTO_NORM_STORAGE_KEY = 'sarabanda_auto_normalize_v1';
+const NORMALIZED_YT_HEADROOM = 0.82; // Leaves +1.7dB headroom on YouTube so quiet tracks can be boosted
+const DSP_REFERENCE_TRIM = 0.84; // Aligns TARGET_LOUDNESS_RMS (0.16) to match YouTube -14 LUFS @ 82%
+
+function loadAutoNormalizePref(): boolean {
+  try {
+    return localStorage.getItem(AUTO_NORM_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 export interface AudioEngineState {
   isPlaying: boolean;
@@ -37,11 +51,20 @@ export class AudioEngine {
   private localAudio: HTMLAudioElement;
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private localAutoGain: GainNode | null = null;
   private normalGain: GainNode | null = null;
   private vocalCancelGain: GainNode | null = null;
   private dspGain: GainNode | null = null;
   private vocalRemovalEnabled = false;
   private localSourceConnected = false;
+
+  // Automatic Loudness Normalization across ALL tracks & versions (Normal / Reverse / Instrumental / YT / MP3)
+  private autoNormalize = loadAutoNormalizePref();
+  private trackLoudnessCompCache = new Map<string, number>();
+  private currentTrackLoudnessComp = 1.0;
+  private localAgcTimer: number | null = null;
+  private localTimeDomainBuf: Float32Array<ArrayBuffer> | null = null;
 
   // Unified Program-Generated DSP PCM Buffer Engine (for BOTH YouTube & Local Reverse + Instrumental!)
   private processedBufferCache = new Map<string, CachedDspBuffer>();
@@ -160,6 +183,158 @@ export class AudioEngine {
     return this.vocalRemovalEnabled;
   }
 
+  public isAutoNormalizeEnabled(): boolean {
+    return this.autoNormalize;
+  }
+
+  public setAutoNormalize(enabled: boolean) {
+    this.autoNormalize = enabled;
+    try {
+      localStorage.setItem(AUTO_NORM_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    this.applyNormalizedOutputVolume();
+  }
+
+  private getEffectiveYoutubeVolume(): number {
+    if (!this.autoNormalize) return Math.round(this.volume);
+    const scaled = this.volume * NORMALIZED_YT_HEADROOM * this.currentTrackLoudnessComp;
+    return Math.round(Math.max(0, Math.min(100, scaled)));
+  }
+
+  private getEffectiveDspGain(): number {
+    const base = this.volume / 100;
+    return this.autoNormalize ? base * DSP_REFERENCE_TRIM : base;
+  }
+
+  private applyNormalizedOutputVolume() {
+    const baseGain = this.volume / 100;
+    // Local HTMLAudioElement stays at master user volume; localAutoGain handles loudness leveling inside Web Audio
+    this.localAudio.volume = this.autoNormalize ? Math.min(1, baseGain * DSP_REFERENCE_TRIM) : baseGain;
+    if (this.localAutoGain && this.audioCtx) {
+      const targetLocalGain = this.autoNormalize ? this.currentTrackLoudnessComp : 1.0;
+      try {
+        this.localAutoGain.gain.setTargetAtTime(targetLocalGain, this.audioCtx.currentTime, 0.12);
+      } catch {
+        this.localAutoGain.gain.value = targetLocalGain;
+      }
+    }
+    if (this.dspGain) {
+      const g = this.getEffectiveDspGain();
+      if (this.audioCtx) {
+        try {
+          this.dspGain.gain.setTargetAtTime(g, this.audioCtx.currentTime, 0.05);
+        } catch {
+          this.dspGain.gain.value = g;
+        }
+      } else {
+        this.dspGain.gain.value = g;
+      }
+    }
+    if (this.ytReady && this.ytPlayer) {
+      try {
+        this.ytPlayer.setVolume(this.getEffectiveYoutubeVolume());
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private getLoudnessCacheKey(track: Track): string {
+    if (track.source === 'local' && track.localUrl) return `local:${track.localUrl}`;
+    if (track.youtubeId) return `yt:${track.youtubeId}`;
+    return `meta:${track.artist.toLowerCase()}|${track.title.toLowerCase()}`;
+  }
+
+  /**
+   * Measures a track's real active RMS in the background (cached per session) so even normal
+   * YouTube and local MP3 tracks get exact loudness compensation matching DSP Reverse & Instrumental!
+   */
+  private calibrateTrackLoudnessAsync(track: Track) {
+    const key = this.getLoudnessCacheKey(track);
+    const cached = this.trackLoudnessCompCache.get(key);
+    if (cached !== undefined) {
+      this.currentTrackLoudnessComp = cached;
+      this.applyNormalizedOutputVolume();
+      return;
+    }
+
+    this.currentTrackLoudnessComp = 1.0;
+    this.applyNormalizedOutputVolume();
+
+    if (!this.autoNormalize) return;
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+
+    const targetTrackId = track.id;
+    void fetchTrackPcmBuffer(ctx, track)
+      .then((decoded) => {
+        if (!decoded) return;
+        const activeRms = measureActiveRms(decoded.buffer);
+        // For local files we can apply wider gain leveling (0.45..2.2); for YouTube keep smooth range (0.74..1.22)
+        // because YouTube already caps very loud tracks to -14 LUFS.
+        const rawRatio = activeRms > 1e-4 ? TARGET_LOUDNESS_RMS / activeRms : 1.0;
+        const comp =
+          track.source === 'local'
+            ? Math.min(2.2, Math.max(0.45, rawRatio))
+            : Math.min(1.22, Math.max(0.74, rawRatio));
+        this.trackLoudnessCompCache.set(key, comp);
+        if (this.currentTrack?.id === targetTrackId) {
+          this.currentTrackLoudnessComp = comp;
+          this.applyNormalizedOutputVolume();
+        }
+      })
+      .catch(() => {
+        // Non-blocking calibration
+      });
+  }
+
+  private startLocalAgcLoop() {
+    this.stopLocalAgcLoop();
+    this.localAgcTimer = window.setInterval(() => {
+      if (
+        !this.autoNormalize ||
+        this.activeBackend !== 'local' ||
+        !this.state.isPlaying ||
+        !this.analyser ||
+        !this.localAutoGain ||
+        !this.audioCtx
+      ) {
+        return;
+      }
+      if (!this.localTimeDomainBuf || this.localTimeDomainBuf.length !== this.analyser.fftSize) {
+        this.localTimeDomainBuf = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
+      }
+      this.analyser.getFloatTimeDomainData(this.localTimeDomainBuf);
+      let sumSq = 0;
+      for (let i = 0; i < this.localTimeDomainBuf.length; i++) {
+        const s = this.localTimeDomainBuf[i];
+        sumSq += s * s;
+      }
+      const instantRms = Math.sqrt(sumSq / this.localTimeDomainBuf.length);
+      if (instantRms < 0.015) return; // Ignore silence / quiet pauses
+      const targetAtMaster = TARGET_LOUDNESS_RMS * (this.volume / 100) * DSP_REFERENCE_TRIM;
+      if (targetAtMaster < 0.01) return;
+      const errRatio = targetAtMaster / instantRms;
+      const curGain = this.localAutoGain.gain.value || 1.0;
+      // Gentle slow slew toward target loudness (zero pumping!)
+      const nextGain = Math.min(2.2, Math.max(0.45, curGain * (1 + (errRatio - 1) * 0.14)));
+      try {
+        this.localAutoGain.gain.setTargetAtTime(nextGain, this.audioCtx.currentTime, 0.35);
+      } catch {
+        this.localAutoGain.gain.value = nextGain;
+      }
+    }, 220);
+  }
+
+  private stopLocalAgcLoop() {
+    if (this.localAgcTimer !== null) {
+      window.clearInterval(this.localAgcTimer);
+      this.localAgcTimer = null;
+    }
+  }
+
   private ensureAudioContext(): AudioContext | null {
     if (!this.audioCtx) {
       try {
@@ -181,17 +356,28 @@ export class AudioEngine {
       this.analyser.smoothingTimeConstant = 0.78;
       this.analyser.connect(this.audioCtx.destination);
     }
-    if (!this.dspGain && this.audioCtx && this.analyser) {
+    // Studio Broadcast Loudness Compressor right before the analyser/speakers
+    // Keeps Normal, Instrumental, and Reverse audio at a uniform, punchy level with zero clipping!
+    if (!this.masterCompressor && this.audioCtx && this.analyser) {
+      this.masterCompressor = this.audioCtx.createDynamicsCompressor();
+      this.masterCompressor.threshold.value = -16;
+      this.masterCompressor.knee.value = 12;
+      this.masterCompressor.ratio.value = 4;
+      this.masterCompressor.attack.value = 0.008;
+      this.masterCompressor.release.value = 0.22;
+      this.masterCompressor.connect(this.analyser);
+    }
+    if (!this.dspGain && this.audioCtx && this.masterCompressor) {
       this.dspGain = this.audioCtx.createGain();
-      this.dspGain.gain.value = this.volume / 100;
-      this.dspGain.connect(this.analyser);
+      this.dspGain.gain.value = this.getEffectiveDspGain();
+      this.dspGain.connect(this.masterCompressor);
     }
     return this.audioCtx;
   }
 
   private ensureLocalAnalyser() {
     const ctx = this.ensureAudioContext();
-    if (!ctx || !this.analyser) return;
+    if (!ctx || !this.masterCompressor) return;
 
     if (this.localSourceConnected) {
       this.setVocalRemoval(this.vocalRemovalEnabled);
@@ -201,10 +387,15 @@ export class AudioEngine {
     try {
       const src = ctx.createMediaElementSource(this.localAudio);
 
+      // Adaptive loudness leveling gain node for local MP3/WAV tracks
+      this.localAutoGain = ctx.createGain();
+      this.localAutoGain.gain.value = this.autoNormalize ? this.currentTrackLoudnessComp : 1.0;
+      this.localAutoGain.connect(this.masterCompressor);
+
       this.normalGain = ctx.createGain();
       this.normalGain.gain.value = this.vocalRemovalEnabled ? 0 : 1;
       src.connect(this.normalGain);
-      this.normalGain.connect(this.analyser);
+      this.normalGain.connect(this.localAutoGain);
 
       // Real-time fallback vocal remover for local media element
       this.vocalCancelGain = ctx.createGain();
@@ -239,7 +430,7 @@ export class AudioEngine {
       bassLowPass.connect(bassGain);
       bassGain.connect(this.vocalCancelGain);
 
-      this.vocalCancelGain.connect(this.analyser);
+      this.vocalCancelGain.connect(this.localAutoGain);
       this.localSourceConnected = true;
     } catch {
       // Fallback gracefully without FFT graph
@@ -370,7 +561,7 @@ export class AudioEngine {
     // Loop short 30s highlight clips smoothly so the music never stops mid-round while players think
     src.loop = entry.isHighlightClip;
     src.connect(this.dspGain);
-    this.dspGain.gain.value = this.volume / 100;
+    this.dspGain.gain.value = this.getEffectiveDspGain();
 
     this.dspOffsetSec = safeOffset;
     this.dspStartedAtCtxTime = ctx.currentTime;
@@ -547,7 +738,7 @@ export class AudioEngine {
           events: {
             onReady: (e) => {
               this.ytReady = true;
-              e.target.setVolume(this.volume);
+              e.target.setVolume(this.getEffectiveYoutubeVolume());
               if (this.pendingYtCommand) {
                 const cmd = this.pendingYtCommand;
                 this.pendingYtCommand = null;
@@ -631,6 +822,8 @@ export class AudioEngine {
 
     this.setVocalRemoval(vocalRemoval);
     this.ensureLocalAnalyser();
+    this.applyNormalizedOutputVolume();
+    if (this.autoNormalize) this.startLocalAgcLoop();
     const needsLoad = this.localAudio.src !== url;
     if (needsLoad) {
       this.localAudio.src = url;
@@ -686,7 +879,7 @@ export class AudioEngine {
     this.runWhenYtReady(() => {
       if (!this.ytPlayer) return;
       this.ytPlayer.unMute();
-      this.ytPlayer.setVolume(this.volume);
+      this.ytPlayer.setVolume(this.getEffectiveYoutubeVolume());
       if (autoPlay) {
         this.ytPlayer.loadVideoById({ videoId, startSeconds: effectiveStart });
       } else {
@@ -729,7 +922,9 @@ export class AudioEngine {
       return;
     }
 
-    // Normal Forward Playback (original track / Reveal video)
+    // Normal Forward Playback (original track / Reveal video) — calibrate loudness automatically!
+    this.calibrateTrackLoudnessAsync(track);
+
     if (track.source === 'local' && track.localUrl) {
       this.loadLocalUrl(track.localUrl, startSec, autoPlay, false);
       return;
@@ -754,13 +949,15 @@ export class AudioEngine {
     }
     if (this.activeBackend === 'local') {
       this.ensureLocalAnalyser();
+      this.applyNormalizedOutputVolume();
+      if (this.autoNormalize) this.startLocalAgcLoop();
       this.localAudio.play().catch(() => {
         this.emit({ error: 'Interazione richiesta dal browser: ripremi Play.' });
       });
     } else {
       this.runWhenYtReady(() => {
         this.ytPlayer?.unMute();
-        this.ytPlayer?.setVolume(this.volume);
+        this.ytPlayer?.setVolume(this.getEffectiveYoutubeVolume());
         this.ytPlayer?.playVideo();
       });
     }
@@ -769,6 +966,7 @@ export class AudioEngine {
   public pause() {
     const pos = this.getCurrentTime();
     this.stopReverseStepLoop();
+    this.stopLocalAgcLoop();
     if (this.activeBackend === 'pcm_dsp') {
       this.dspOffsetSec = pos;
       this.stopDspSourceNode();
@@ -898,6 +1096,7 @@ export class AudioEngine {
     this.dspLoadSeq += 1;
     this.stopDspSourceNode();
     this.stopReverseStepLoop();
+    this.stopLocalAgcLoop();
     this.reverseStepActive = false;
     this.localAudio.pause();
     try {
@@ -912,17 +1111,7 @@ export class AudioEngine {
 
   public setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(100, vol));
-    this.localAudio.volume = this.volume / 100;
-    if (this.dspGain) {
-      this.dspGain.gain.value = this.volume / 100;
-    }
-    if (this.ytReady && this.ytPlayer) {
-      try {
-        this.ytPlayer.setVolume(this.volume);
-      } catch {
-        // ignore
-      }
-    }
+    this.applyNormalizedOutputVolume();
   }
 
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {

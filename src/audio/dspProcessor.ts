@@ -3,7 +3,10 @@
  * Generates 100% locally in the browser:
  *  1. True PCM Reverse AudioBuffer (sample-exact reversal of every channel)
  *  2. STFT Spectral Stereo Center-Channel Vocal Remover (Bass-Preserved Instrumental)
+ *  3. Unified Broadcast Loudness Normalization (active-window RMS matching + soft limiter)
  */
+
+export const TARGET_LOUDNESS_RMS = 0.16; // Calibrated to broadcast ~-14 LUFS / YouTube loudness reference
 
 const FFT_SIZE = 2048;
 const HOP_SIZE = 512; // 75% overlap -> exact COLA with squared Hann window (sum = 1.5)
@@ -79,8 +82,78 @@ function fftInPlace(re: Float32Array, im: Float32Array, inverse: boolean): void 
 }
 
 /**
- * Generates a 100% true sample-reversed copy of an AudioBuffer.
- * Applies a subtle 15ms anti-click fade at both edges.
+ * Measures active-window RMS of an AudioBuffer, ignoring near-silence blocks (< 0.012 RMS)
+ * so quiet intros/outros never cause over-amplification.
+ */
+export function measureActiveRms(buffer: AudioBuffer): number {
+  const len = buffer.length;
+  const chCount = buffer.numberOfChannels;
+  if (len === 0 || chCount === 0) return TARGET_LOUDNESS_RMS;
+
+  const ch0 = buffer.getChannelData(0);
+  const ch1 = chCount >= 2 ? buffer.getChannelData(1) : ch0;
+  const blockSize = Math.max(512, Math.floor(buffer.sampleRate * 0.2)); // 200ms blocks
+  const activeBlockRms: number[] = [];
+
+  for (let start = 0; start < len; start += blockSize) {
+    const end = Math.min(len, start + blockSize);
+    let sumSq = 0;
+    let count = 0;
+    for (let i = start; i < end; i += 4) {
+      const l = ch0[i];
+      const r = ch1[i];
+      sumSq += 0.5 * (l * l + r * r);
+      count++;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, count));
+    if (rms > 0.012) {
+      activeBlockRms.push(rms);
+    }
+  }
+
+  if (activeBlockRms.length === 0) return TARGET_LOUDNESS_RMS;
+  // Use the upper-65% integrated active loudness (similar to EBU R128 gated loudness)
+  activeBlockRms.sort((a, b) => a - b);
+  const gateIdx = Math.floor(activeBlockRms.length * 0.35);
+  let sum = 0;
+  let n = 0;
+  for (let i = gateIdx; i < activeBlockRms.length; i++) {
+    sum += activeBlockRms[i] * activeBlockRms[i];
+    n++;
+  }
+  return Math.sqrt(sum / Math.max(1, n));
+}
+
+/**
+ * Normalizes an AudioBuffer in-place to exact target active loudness (TARGET_LOUDNESS_RMS)
+ * with a transparent soft-knee peak limiter above 0.90 so every track & version plays
+ * at the exact same consistent volume without clipping.
+ */
+export function normalizeAudioBufferLoudness(
+  buffer: AudioBuffer,
+  targetRms: number = TARGET_LOUDNESS_RMS
+): number {
+  const measured = measureActiveRms(buffer);
+  const gain = measured > 1e-4 ? Math.min(3.4, Math.max(0.32, targetRms / measured)) : 1.0;
+
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      let v = data[i] * gain;
+      if (v > 0.9) {
+        v = 0.9 + 0.08 * Math.tanh((v - 0.9) / 0.08);
+      } else if (v < -0.9) {
+        v = -0.9 - 0.08 * Math.tanh((-v - 0.9) / 0.08);
+      }
+      data[i] = v;
+    }
+  }
+  return gain;
+}
+
+/**
+ * Generates a 100% true sample-reversed copy of an AudioBuffer,
+ * loudness-normalized to TARGET_LOUDNESS_RMS with a 15ms anti-click edge fade.
  */
 export function createReversedAudioBuffer(ctx: AudioContext, src: AudioBuffer): AudioBuffer {
   const out = ctx.createBuffer(src.numberOfChannels, src.length, src.sampleRate);
@@ -99,6 +172,7 @@ export function createReversedAudioBuffer(ctx: AudioContext, src: AudioBuffer): 
       output[last - i] *= g;
     }
   }
+  normalizeAudioBufferLoudness(out, TARGET_LOUDNESS_RMS);
   return out;
 }
 
@@ -128,16 +202,6 @@ export async function createInstrumentalAudioBufferAsync(
   const inR = isStereo ? src.getChannelData(1) : inL;
   const outL = out.getChannelData(0);
   const outR = isStereo ? out.getChannelData(1) : outL;
-
-  // Measure source RMS (sampled sparsely for speed) so we can match playback loudness cleanly
-  let srcEnergy = 0;
-  let srcCount = 0;
-  for (let i = 0; i < len; i += 8) {
-    const v = 0.5 * (inL[i] + inR[i]);
-    srcEnergy += v * v;
-    srcCount++;
-  }
-  const srcRms = Math.sqrt(srcEnergy / Math.max(1, srcCount));
 
   const lRe = new Float32Array(FFT_SIZE);
   const lIm = new Float32Array(FFT_SIZE);
@@ -310,27 +374,8 @@ export async function createInstrumentalAudioBufferAsync(
     }
   }
 
-  // Loudness match + gentle soft peak limiter so instrumental sounds full and never clips
-  let outEnergy = 0;
-  let outCount = 0;
-  for (let i = 0; i < len; i += 8) {
-    const v = isStereo ? 0.5 * (outL[i] + outR[i]) : outL[i];
-    outEnergy += v * v;
-    outCount++;
-  }
-  const outRms = Math.sqrt(outEnergy / Math.max(1, outCount));
-  const targetGain = outRms > 1e-5 ? Math.min(2.4, Math.max(0.8, (srcRms * 0.95) / outRms)) : 1.0;
-
-  for (let i = 0; i < len; i++) {
-    let vl = outL[i] * targetGain;
-    if (vl > 0.92 || vl < -0.92) vl = Math.tanh(vl);
-    outL[i] = vl;
-    if (isStereo) {
-      let vr = outR[i] * targetGain;
-      if (vr > 0.92 || vr < -0.92) vr = Math.tanh(vr);
-      outR[i] = vr;
-    }
-  }
+  // Normalize instrumental to the exact same broadcast target loudness as Reverse & Normal tracks!
+  normalizeAudioBufferLoudness(out, TARGET_LOUDNESS_RMS);
 
   return out;
 }

@@ -9,6 +9,8 @@ interface PlayerViewAudioProps {
 
 const STORAGE_KEY = 'sarabanda_view_audio_enabled';
 
+const NORMALIZED_YT_VOLUME = 82; // Matches Host's normalized -14 LUFS headroom baseline
+
 function loadAudioPref(): boolean {
   try {
     return localStorage.getItem(STORAGE_KEY) !== '0';
@@ -109,7 +111,7 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
           events: {
             onReady: (e) => {
               if (cancelled) return;
-              e.target.setVolume(100);
+              e.target.setVolume(NORMALIZED_YT_VOLUME);
               setYtReady(true);
             },
             onStateChange: (e) => {
@@ -182,7 +184,7 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
       setYtError(null);
       try {
         player.unMute();
-        player.setVolume(100);
+        player.setVolume(NORMALIZED_YT_VOLUME);
         if (sameVideoLoaded && playbackSync.isPlaying) {
           // Instant seek on already-loaded video when Director scrubs timeline
           player.seekTo(targetSec, true);
@@ -210,7 +212,7 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
     if (playbackSync.isPlaying) {
       try {
         player.unMute();
-        player.setVolume(100);
+        player.setVolume(NORMALIZED_YT_VOLUME);
         const cur = player.getCurrentTime();
         if (Number.isFinite(cur) && Math.abs(cur - targetSec) > 2.2) {
           player.seekTo(targetSec, true);
@@ -261,7 +263,7 @@ export function PlayerViewAudio({ playbackSync }: PlayerViewAudioProps) {
 
     try {
       player.unMute();
-      player.setVolume(100);
+      player.setVolume(NORMALIZED_YT_VOLUME);
       const targetSec = getTargetSec(sync);
       const key = `${sync.trackId}:${sync.seq}`;
       if (loadedKeyRef.current !== key) {
