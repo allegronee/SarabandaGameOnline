@@ -355,28 +355,46 @@ export function PlayerStageMirror({
                 )}
 
               {/* === DOCKED QUIZ CHOICES OR BUZZER BAR === */}
-              {isBuzzedByMe && gameState.controlMode === 'auto' && gameState.quizChoices ? (
+              {gameState.controlMode === 'auto' &&
+              gameState.quizChoices &&
+              ((gameState.phase === 'playing' && !isLocked) || isBuzzedByMe) ? (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                    <span>Scegli la risposta ora!</span>
-                    {autoAnswerLeftSec !== null && (
+                    <span>{isBuzzedByMe ? 'Scegli la risposta ora!' : '🤖 Quiz Automatico — Scegli subito!'}</span>
+                    {autoAnswerLeftSec !== null && isBuzzedByMe && (
                       <span className="font-display text-lg text-cyan-300 tabular-nums">
                         {autoAnswerLeftSec.toFixed(1)}s
                       </span>
                     )}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {gameState.quizChoices.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => onQuizChoice(c.id)}
-                        className="text-left rounded-2xl border-2 border-cyan-400/40 bg-indigo-950/75 hover:bg-indigo-900/85 active:scale-[0.98] px-4 py-3.5 shadow-lg transition cursor-pointer"
-                      >
-                        <div className="font-bold text-sm sm:text-base leading-tight text-white">{c.label}</div>
-                        {c.sublabel && <div className="text-xs text-cyan-200/75 mt-0.5">{c.sublabel}</div>}
-                      </button>
-                    ))}
+                    {gameState.quizChoices.map((c, idx) => {
+                      const kahootColors = [
+                        'border-rose-300/60 border-b-rose-800 bg-rose-600 active:bg-rose-500 text-white',
+                        'border-blue-300/60 border-b-blue-800 bg-blue-600 active:bg-blue-500 text-white',
+                        'border-amber-200/70 border-b-amber-800 bg-amber-500 active:bg-amber-400 text-slate-950',
+                        'border-emerald-200/70 border-b-emerald-800 bg-emerald-500 active:bg-emerald-400 text-slate-950',
+                      ];
+                      const letters = ['A', 'B', 'C', 'D'];
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => onQuizChoice(c.id)}
+                          className={`text-left rounded-2xl border-2 border-b-4 active:scale-[0.98] px-4 py-3.5 shadow-lg transition cursor-pointer flex items-center gap-3 ${
+                            kahootColors[idx % 4]
+                          }`}
+                        >
+                          <span className="w-8 h-8 rounded-xl bg-black/25 font-display text-sm font-black flex items-center justify-center shrink-0">
+                            {letters[idx] ?? idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-sm sm:text-base leading-tight truncate">{c.label}</div>
+                            {c.sublabel && <div className="text-xs opacity-85 mt-0.5 truncate">{c.sublabel}</div>}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ) : (

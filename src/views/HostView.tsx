@@ -221,6 +221,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [autoNormalize, setAutoNormalize] = useState<boolean>(() => engine.isAutoNormalizeEnabled());
   const [playbackSeq, setPlaybackSeq] = useState(0);
   const [extractingSpecial, setExtractingSpecial] = useState<null | 'instrumental' | 'reverse'>(null);
+  const [autoAdvanceSec, setAutoAdvanceSec] = useState<number | null>(null);
+  const [autoAdvancePaused, setAutoAdvancePaused] = useState(false);
   const [lobbyStep, setLobbyStep] = useState<'rules' | 'playlist' | 'waiting'>(() =>
     restored && (restored.players?.length ?? 0) > 0 ? 'waiting' : 'rules'
   );
@@ -956,7 +958,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setBuzzedReactionMs(null);
       setBuzzTimings([]);
       setLockedPlayerIds([]);
-      setQuizChoices(null);
+      setQuizChoices(liveRef.current.controlMode === 'auto' ? buildQuizChoices(tr, list) : null);
+      setAutoAdvancePaused(false);
+      setAutoAdvanceSec(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
       blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
@@ -974,8 +978,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
   const handleStartGame = useCallback(() => {
     sfx.unlock();
-    if (liveRef.current.tracks.length === 0) return;
-    loadClassicTrack(liveRef.current.trackIndex, false);
+    const { tracks: list, trackIndex: idx, controlMode: mode } = liveRef.current;
+    if (list.length === 0) return;
+    // In Automatic Quiz mode, start playing immediately without requiring an extra Play click!
+    loadClassicTrack(idx, mode === 'auto');
   }, [loadClassicTrack]);
 
   const handlePlay = useCallback(() => {
@@ -992,7 +998,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setBuzzedPlayerId(null);
       setBuzzedReactionMs(null);
       setBuzzTimings([]);
-      setQuizChoices(null);
+      setQuizChoices(liveRef.current.controlMode === 'auto' ? buildQuizChoices(tr, list) : null);
+      setAutoAdvancePaused(false);
+      setAutoAdvanceSec(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
       blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
@@ -1038,7 +1046,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setBuzzedPlayerId(null);
     setBuzzedReactionMs(null);
     setBuzzTimings([]);
-    setQuizChoices(null);
+    setQuizChoices(liveRef.current.controlMode === 'auto' ? buildQuizChoices(tr, list) : null);
+    setAutoAdvancePaused(false);
+    setAutoAdvanceSec(null);
     setLastOutcome(null);
     setWrongPopupInfo(null);
     blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
@@ -1106,76 +1116,84 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     [clearAutoTimer, playOriginalForReveal]
   );
 
-  const handleJudgeCorrect = useCallback(() => {
-    clearAutoTimer();
-    const {
-      buzzedPlayerId: pid,
-      players: plist,
-      buzzedReactionMs: reactMs,
-      rules: activeRules,
-      playerStreaks: streaks,
-      lockedPlayerIds: currentLocked,
-      tracks: list,
-      trackIndex: idx,
-    } = liveRef.current;
-    const winner = plist.find((p) => p.id === pid);
-    const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
-    sfx.playCorrect();
-    confetti({ particleCount: pointsMultiplier > 1 ? 110 : 70, spread: 70, origin: { y: 0.65 } });
+  const handleJudgeCorrect = useCallback(
+    (overridePlayerId?: string, overrideReactionMs?: number | null) => {
+      clearAutoTimer();
+      const {
+        buzzedPlayerId: pid,
+        players: plist,
+        buzzedReactionMs: reactMs,
+        rules: activeRules,
+        playerStreaks: streaks,
+        lockedPlayerIds: currentLocked,
+        tracks: list,
+        trackIndex: idx,
+      } = liveRef.current;
+      const effectivePid = overridePlayerId ?? pid;
+      const effectiveReactMs = overrideReactionMs !== undefined ? overrideReactionMs : reactMs;
+      const winner = plist.find((p) => p.id === effectivePid);
+      const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
+      sfx.playCorrect();
+      confetti({ particleCount: pointsMultiplier > 1 ? 110 : 70, spread: 70, origin: { y: 0.65 } });
 
-    if (winner) {
-      const prevStreak = streaks[winner.id] ?? 0;
-      const highestScore = Math.max(0, ...plist.map((p) => p.score));
-      const isUnderdog = highestScore > 0 && winner.score < highestScore;
-      const isFirstTryOfRound = currentLocked.length === 0;
-      const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, reactMs, prevStreak, {
-        isUnderdog,
-        isFirstTryOfRound,
-        pointsMultiplier,
-      });
+      if (winner) {
+        const prevStreak = streaks[winner.id] ?? 0;
+        const highestScore = Math.max(0, ...plist.map((p) => p.score));
+        const isUnderdog = highestScore > 0 && winner.score < highestScore;
+        const isFirstTryOfRound = currentLocked.length === 0;
+        const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, effectiveReactMs, prevStreak, {
+          isUnderdog,
+          isFirstTryOfRound,
+          pointsMultiplier,
+        });
 
-      setPlayers((prev) =>
-        prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + earnedPts } : p))
-      );
-      setPlayerStreaks((prev) => ({ ...prev, [winner.id]: prevStreak + 1 }));
+        setPlayers((prev) =>
+          prev.map((p) => (p.id === winner.id ? { ...p, score: p.score + earnedPts } : p))
+        );
+        setPlayerStreaks((prev) => ({ ...prev, [winner.id]: prevStreak + 1 }));
 
-      const timeSuffix = reactMs !== null ? ` • ${reactMs.toLocaleString('it-IT')} ms` : '';
-      const bonusSuffix = bonusLabel ? ` (${bonusLabel})` : '';
-      setLastOutcome({
-        eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        type: 'correct',
-        playerId: winner.id,
-        playerName: winner.name,
-        pointsDelta: earnedPts,
-        reactionMs: reactMs ?? undefined,
-        message: `${winner.name} INDOVINA! +${earnedPts} pt${bonusSuffix}${timeSuffix}`,
-      });
-      const topScore = Math.max(winner.score + earnedPts, ...plist.map((p) => p.score));
-      recordHostSessionActivity({ roomCode: liveRef.current.publicState.roomCode, totalPlayers: plist.length, topScore });
-      telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true, winner.name);
-    } else {
-      telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true);
-      setLastOutcome({
-        eventId: `ev_${Date.now().toString(36)}`,
-        type: 'correct',
-        message: 'Risposta esatta!',
-      });
-    }
-    setBuzzedPlayerId(null);
-    setQuizChoices(null);
-    setBlitzDeadlineMs(null);
-    setPhase('revealed');
-    playOriginalForReveal();
-  }, [clearAutoTimer, playOriginalForReveal]);
+        const timeSuffix = effectiveReactMs !== null ? ` • ${effectiveReactMs.toLocaleString('it-IT')} ms` : '';
+        const bonusSuffix = bonusLabel ? ` (${bonusLabel})` : '';
+        setLastOutcome({
+          eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'correct',
+          playerId: winner.id,
+          playerName: winner.name,
+          pointsDelta: earnedPts,
+          reactionMs: effectiveReactMs ?? undefined,
+          message: `${winner.name} INDOVINA! +${earnedPts} pt${bonusSuffix}${timeSuffix}`,
+        });
+        const topScore = Math.max(winner.score + earnedPts, ...plist.map((p) => p.score));
+        recordHostSessionActivity({ roomCode: liveRef.current.publicState.roomCode, totalPlayers: plist.length, topScore });
+        telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true, winner.name);
+      } else {
+        telemetryRecordOutcome(telemetrySessionIdRef.current, liveRef.current.publicState.roomCode, true);
+        setLastOutcome({
+          eventId: `ev_${Date.now().toString(36)}`,
+          type: 'correct',
+          message: 'Risposta esatta!',
+        });
+      }
+      setBuzzedPlayerId(null);
+      setQuizChoices(null);
+      setBlitzDeadlineMs(null);
+      setAutoAdvancePaused(false);
+      setPhase('revealed');
+      playOriginalForReveal();
+    },
+    [clearAutoTimer, playOriginalForReveal]
+  );
 
   const handleResumeAfterWrong = useCallback(() => {
     sfx.unlock();
     clearAutoTimer();
+    const { tracks: list, trackIndex: idx, controlMode: mode } = liveRef.current;
+    const tr = list[idx];
     setWrongPopupInfo(null);
     setBuzzedPlayerId(null);
     setBuzzedReactionMs(null);
     setBuzzTimings([]);
-    setQuizChoices(null);
+    setQuizChoices(mode === 'auto' && tr ? buildQuizChoices(tr, list) : null);
     setLastOutcome(null);
     playStartPerfRef.current = null;
     firstBuzzPerfRef.current = null;
@@ -1185,11 +1203,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   }, [clearAutoTimer, engine]);
 
   const handleJudgeWrong = useCallback(
-    (isTimeout = false) => {
+    (isTimeout = false, overridePlayerId?: string) => {
       clearAutoTimer();
       engine.pause();
       const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked, rules: activeRules, tracks: list, trackIndex: idx } = liveRef.current;
-      const culprit = plist.find((p) => p.id === pid);
+      const effectivePid = overridePlayerId ?? pid;
+      const culprit = plist.find((p) => p.id === effectivePid);
       const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
       const penalty = calculateWrongPenalty(activeRules, pointsMultiplier);
       sfx.playWrong();
@@ -1204,7 +1223,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const activePool = connectedPlayers.length > 0 ? connectedPlayers : plist;
       const remainingPlayersCount = activePool.filter((p) => !nextLocked.includes(p.id)).length;
       const allFailed =
-        activeRules.gameMode === 'one_shot' || (activePool.length > 0 && remainingPlayersCount === 0);
+        activeRules.gameMode === 'one_shot' ||
+        (activePool.length > 0 ? remainingPlayersCount === 0 : overridePlayerId === '__studio__');
 
       if (culprit) {
         setLockedPlayerIds(nextLocked);
@@ -1579,13 +1599,63 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     return () => window.clearInterval(timer);
   }, [phase, engine]);
 
-  // Quiz Answer Handler (Auto Mode for both Classic & 7x30)
+  // Quiz Answer Handler (Auto Mode: supports direct Kahoot-style tap during 'playing', 'buzzed', Studio PC & 7x30!)
   const handleQuizAnswer = useCallback(
     (playerId: string, choiceId: string) => {
-      const { phase: p, buzzedPlayerId: buzzed, tracks: list, trackIndex: idx, finalistId: fid, slots7x30: slots, currentSlot7x30: slotIdx } =
-        liveRef.current;
+      const {
+        phase: p,
+        controlMode: mode,
+        buzzedPlayerId: buzzed,
+        lockedPlayerIds: locked,
+        players: plist,
+        tracks: list,
+        trackIndex: idx,
+        finalistId: fid,
+        slots7x30: slots,
+        currentSlot7x30: slotIdx,
+      } = liveRef.current;
 
-      if (p === 'buzzed' && buzzed === playerId) {
+      // Direct Kahoot-style answer while song is playing in Auto Mode!
+      if (p === 'playing' && mode === 'auto') {
+        const tr = list[idx];
+        if (!tr) return;
+        if (playerId !== '__studio__' && locked.includes(playerId)) return;
+
+        const now = performance.now();
+        const baseRef = playStartPerfRef.current ?? phaseOpenedPerfRef.current ?? now;
+        const reactionMs = Math.max(0, Math.round(now - baseRef));
+        const player = plist.find((pl) => pl.id === playerId);
+        if (player) {
+          setBuzzedReactionMs(reactionMs);
+          setBuzzTimings([
+            {
+              playerId: player.id,
+              playerName: player.name,
+              playerAvatar: player.avatar,
+              playerColor: player.color,
+              reactionMs,
+              deltaFromFirstMs: 0,
+              pingMs: player.pingMs,
+              accepted: true,
+            },
+          ]);
+          telemetryRecordBuzz(
+            telemetrySessionIdRef.current,
+            liveRef.current.publicState.roomCode,
+            player.name,
+            reactionMs
+          );
+        }
+
+        if (choiceId === tr.id) {
+          handleJudgeCorrect(playerId, reactionMs);
+        } else {
+          handleJudgeWrong(false, playerId);
+        }
+        return;
+      }
+
+      if (p === 'buzzed' && (buzzed === playerId || playerId === '__studio__')) {
         const tr = list[idx];
         if (!tr) return;
         if (choiceId === tr.id) {
@@ -1956,6 +2026,69 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       peerRef.current = null;
     };
   }, [roomAutoClosed, roomCode, directorPin, isResumingRoom, touchActivity, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction, handleForceCloseByAdmin]);
+
+  // === AUTOMATIC QUIZ DIRECTOR LOOP (generates choices & auto-progresses rounds hands-free!) ===
+  useEffect(() => {
+    if (controlMode !== 'auto') {
+      setAutoAdvanceSec(null);
+      return;
+    }
+
+    // Ensure quiz choices are always ready when switching to Auto mode during an active round
+    if ((phase === 'playing' || phase === 'ready') && !quizChoices && tracks[trackIndex]) {
+      setQuizChoices(buildQuizChoices(tracks[trackIndex], tracks));
+    }
+
+    // Auto-resume after wrong answer popup (2.2s)
+    if (phase === 'wrong_pause') {
+      setAutoAdvanceSec(null);
+      const t = window.setTimeout(() => {
+        if (liveRef.current.controlMode === 'auto' && liveRef.current.phase === 'wrong_pause') {
+          handleResumeAfterWrong();
+        }
+      }, 2200);
+      return () => window.clearTimeout(t);
+    }
+
+    // Auto-advance after Reveal (5s) or All-Wrong (4s) unless paused by Host or at end of playlist
+    if ((phase === 'revealed' || phase === 'all_wrong') && !autoAdvancePaused) {
+      const hasNextTrack = trackIndex + 1 < tracks.length;
+      if (!hasNextTrack) {
+        setAutoAdvanceSec(null);
+        return;
+      }
+      const totalSec = phase === 'all_wrong' ? 4 : 5;
+      setAutoAdvanceSec(totalSec);
+      const startedAt = Date.now();
+      const iv = window.setInterval(() => {
+        const left = Math.max(0, Math.ceil(totalSec - (Date.now() - startedAt) / 1000));
+        setAutoAdvanceSec(left);
+        if (left <= 0) {
+          window.clearInterval(iv);
+          if (
+            liveRef.current.controlMode === 'auto' &&
+            (liveRef.current.phase === 'revealed' || liveRef.current.phase === 'all_wrong')
+          ) {
+            loadClassicTrack(liveRef.current.trackIndex + 1, true);
+          }
+        }
+      }, 250);
+      return () => {
+        window.clearInterval(iv);
+      };
+    }
+
+    setAutoAdvanceSec(null);
+  }, [
+    controlMode,
+    phase,
+    quizChoices,
+    tracks,
+    trackIndex,
+    autoAdvancePaused,
+    handleResumeAfterWrong,
+    loadClassicTrack,
+  ]);
 
   // Keyboard shortcuts for fast TV hosting
   useEffect(() => {
@@ -2471,11 +2604,42 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     {currentTrack.title} <span className="text-amber-300 font-normal">— {currentTrack.artist}</span>
                   </div>
                 </div>
-                {lastOutcome?.playerName && lastOutcome.type === 'correct' && (
-                  <span className="shrink-0 rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-xs font-extrabold text-emerald-200">
-                    {lastOutcome.playerName} +{lastOutcome.pointsDelta ?? basePoints}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {lastOutcome?.playerName && lastOutcome.type === 'correct' && (
+                    <span className="rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-xs font-extrabold text-emerald-200">
+                      {lastOutcome.playerName} +{lastOutcome.pointsDelta ?? basePoints}
+                    </span>
+                  )}
+                  {controlMode === 'auto' && trackIndex + 1 < tracks.length && (
+                    <>
+                      {autoAdvancePaused ? (
+                        <button
+                          type="button"
+                          onClick={() => setAutoAdvancePaused(false)}
+                          className="rounded-lg bg-cyan-500/25 border border-cyan-400/50 px-2.5 py-1 text-[11px] font-extrabold text-cyan-100 cursor-pointer"
+                        >
+                          ▶ Riprendi auto
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setAutoAdvancePaused(true)}
+                          className="rounded-lg bg-cyan-500/20 border border-cyan-400/45 px-2.5 py-1 text-[11px] font-extrabold text-cyan-100 tabular-nums cursor-pointer"
+                          title="Clicca per fermare l'avanzamento automatico"
+                        >
+                          🤖 Avanti tra {autoAdvanceSec ?? 5}s (⏸)
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => loadClassicTrack(trackIndex + 1, true)}
+                        className="rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-2.5 py-1 text-[11px] font-black cursor-pointer"
+                      >
+                        Avanti →
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -2696,7 +2860,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               )}
                             </div>
                           ) : phase === 'revealed' && currentTrack ? (
-                            <div className="space-y-2">
+                            <div className="space-y-3">
                               <div className="text-xs font-bold uppercase tracking-[0.25em] text-emerald-300">
                                 LA CANZONE ERA
                               </div>
@@ -2714,6 +2878,39 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               >
                                 {currentTrack.artist}
                               </div>
+                              {controlMode === 'auto' && trackIndex + 1 < tracks.length && (
+                                <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                                  {autoAdvancePaused ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAutoAdvancePaused(false)}
+                                      className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/25 border border-cyan-400/50 px-3.5 py-1.5 text-xs font-extrabold text-cyan-100 cursor-pointer"
+                                    >
+                                      <Play className="w-3.5 h-3.5 fill-current" /> Riprendi avanzamento auto
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <span className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/45 px-3.5 py-1.5 text-xs font-extrabold text-cyan-100 tabular-nums">
+                                        🤖 Prossimo brano tra {autoAdvanceSec ?? 5}s...
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setAutoAdvancePaused(true)}
+                                        className="rounded-xl bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-bold text-white/85 cursor-pointer"
+                                      >
+                                        ⏸ Resta qui
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => loadClassicTrack(trackIndex + 1, true)}
+                                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer"
+                                  >
+                                    Avanti ora <SkipForward className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <div
@@ -2731,6 +2928,57 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             </div>
                           )}
                         </div>
+
+                        {/* Kahoot-style 4 Quiz Choices on TV in Automatic Quiz Mode */}
+                        {controlMode === 'auto' &&
+                          quizChoices &&
+                          (phase === 'playing' || phase === 'buzzed') && (
+                            <div className="w-full max-w-4xl mx-auto pt-3 space-y-2">
+                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-200/85">
+                                {players.filter((p) => p.connected).length === 0
+                                  ? '🤖 Quiz Automatico (Modalità Studio) — Clicca la risposta giusta!'
+                                  : '🤖 Quiz Automatico — Scegli subito la canzone dal tuo smartphone!'}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {quizChoices.map((c, idx) => {
+                                  const kahootColors = [
+                                    'border-rose-300/60 border-b-rose-800 bg-rose-600/85 hover:bg-rose-500 text-white',
+                                    'border-blue-300/60 border-b-blue-800 bg-blue-600/85 hover:bg-blue-500 text-white',
+                                    'border-amber-200/70 border-b-amber-800 bg-amber-500/90 hover:bg-amber-400 text-slate-950',
+                                    'border-emerald-200/70 border-b-emerald-800 bg-emerald-500/90 hover:bg-emerald-400 text-slate-950',
+                                  ];
+                                  const letters = ['A', 'B', 'C', 'D'];
+                                  const canClickOnTv =
+                                    phase === 'playing' && players.filter((p) => p.connected).length === 0;
+                                  return (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      disabled={!canClickOnTv}
+                                      onClick={() => {
+                                        if (canClickOnTv) handleQuizAnswer('__studio__', c.id);
+                                      }}
+                                      className={`rounded-2xl border border-b-4 px-4 py-3 text-left flex items-center gap-3 shadow-lg transition ${
+                                        kahootColors[idx % 4]
+                                      } ${canClickOnTv ? 'cursor-pointer active:translate-y-0.5' : 'cursor-default'}`}
+                                    >
+                                      <span className="w-8 h-8 rounded-xl bg-black/25 font-display text-sm font-black flex items-center justify-center shrink-0">
+                                        {letters[idx] ?? idx + 1}
+                                      </span>
+                                      <div className="min-w-0">
+                                        <div className="font-display text-sm sm:text-base font-black leading-tight truncate">
+                                          {c.label}
+                                        </div>
+                                        {c.sublabel && (
+                                          <div className="text-xs font-semibold opacity-85 truncate">{c.sublabel}</div>
+                                        )}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
 
                         {/* Bottom Secret Hint (only if Host enabled titles on PC) */}
                         <div className="min-h-[24px] text-center">
@@ -2809,7 +3057,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <button
                       type="button"
-                      onClick={handleJudgeCorrect}
+                      onClick={() => handleJudgeCorrect()}
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
                     >
                       <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints * currentRound.pointsMultiplier}
