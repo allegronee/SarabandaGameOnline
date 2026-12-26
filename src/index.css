@@ -287,6 +287,30 @@
   animation: shimmerSweep 3.8s linear infinite;
 }
 
+@keyframes ytBarLoop {
+  0% { transform: scaleX(0.12); }
+  100% { transform: scaleX(0.92); }
+}
+
+.animate-yt-bar {
+  transform-origin: left center;
+  will-change: transform;
+  animation: ytBarLoop 7s linear infinite;
+}
+
+@keyframes stepPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 14px 2px rgba(251, 191, 36, 0.45);
+  }
+}
+
+.animate-step-glow {
+  animation: stepPulseGlow 1.8s ease-in-out infinite;
+}
+
 /* Clean centered popup entrance */
 @keyframes popupCleanIn {
   0% {

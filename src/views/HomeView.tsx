@@ -52,6 +52,7 @@ import { useI18n } from '../i18n/I18nContext';
 import {
   PhoneMockup,
   SongshotPhoneScreen,
+  type DemoModePreset,
   type SongshotPhoneScreenId,
 } from '../components/PhoneMockup';
 import { PlayerAvatar } from '../components/PlayerAvatar';
@@ -139,7 +140,9 @@ export function HomeView({
   const [previewTab, setPreviewTab] = useState<PreviewTabId>('stage');
   const [showcaseLocked, setShowcaseLocked] = useState(false);
   const [showcaseCycleKey, setShowcaseCycleKey] = useState(0);
-  const [demoSpeed, setDemoSpeed] = useState<'1x' | '0.5x' | '1.5x'>('1.5x');
+  const [demoPreset, setDemoPreset] = useState<DemoModePreset>('progressive');
+  const [demoProgressiveStep, setDemoProgressiveStep] = useState(2);
+  const [demo7x30Slot, setDemo7x30Slot] = useState(0);
   const [heroPairIndex, setHeroPairIndex] = useState(0);
   const [heroMobileScreen, setHeroMobileScreen] = useState<SongshotPhoneScreenId>('buzzer');
   const [playerPreviewMode, setPlayerPreviewMode] = useState<'buzzer' | 'view' | 'quiz'>('view');
@@ -199,6 +202,14 @@ export function HomeView({
   const triggerDemoQuizPick = (id: string) => {
     setDemoQuizPick(id);
     window.setTimeout(() => setDemoQuizPick(null), 2200);
+  };
+
+  const advanceDemoProgressive = () => {
+    setDemoProgressiveStep((cur) => (cur + 1) % 5);
+  };
+
+  const passDemo7x30 = () => {
+    setDemo7x30Slot((cur) => (cur + 1) % 4);
   };
 
   const activeHeroPair = HERO_PHONE_PAIRS[heroPairIndex] ?? HERO_PHONE_PAIRS[0];
@@ -454,13 +465,17 @@ export function HomeView({
                 <PhoneMockup tilt="left">
                   <SongshotPhoneScreen
                     screen={activeHeroPair.left}
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={triggerDemoBuzz}
                     onQuizPick={triggerDemoQuizPick}
                     onTimelineChange={setDemoTimelinePct}
+                    onAdvanceProgressiveStep={advanceDemoProgressive}
+                    onPass7x30={passDemo7x30}
                   />
                 </PhoneMockup>
               </div>
@@ -470,19 +485,23 @@ export function HomeView({
                 <PhoneMockup tilt="right" active>
                   <SongshotPhoneScreen
                     screen={activeHeroPair.right}
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={triggerDemoBuzz}
                     onQuizPick={triggerDemoQuizPick}
                     onTimelineChange={setDemoTimelinePct}
+                    onAdvanceProgressiveStep={advanceDemoProgressive}
+                    onPass7x30={passDemo7x30}
                   />
                 </PhoneMockup>
               </div>
             </div>
 
-            {/* Clean Non-Overlapping Captions + Desktop Pair Switcher + Audio Mode Switcher */}
+            {/* Clean Non-Overlapping Captions + Desktop Pair Switcher + Live Mode/Speed Switcher */}
             <div className="hidden sm:flex flex-col items-center gap-2.5 w-full relative z-30">
               <div className="flex items-center justify-center gap-2 text-[11px] font-extrabold text-white/75">
                 <span className="rounded-full border border-white/15 bg-white/6 px-3 py-1">
@@ -509,20 +528,22 @@ export function HomeView({
                   </button>
                 ))}
               </div>
-              <div className="inline-flex items-center gap-1 rounded-xl bg-black/45 border border-white/10 p-1">
+              <div className="flex flex-wrap items-center justify-center gap-1 rounded-xl bg-black/45 border border-white/10 p-1">
                 {(
                   [
-                    { id: '1x', label: '🎵 1x Normale', active: 'bg-white/20 text-white' },
-                    { id: '0.5x', label: '🐢 0.5x Slow', active: 'bg-violet-500 text-white' },
-                    { id: '1.5x', label: '🚀 1.5x Turbo', active: 'bg-pink-500 text-white' },
+                    { id: 'classic', label: '🎵 1x', active: 'bg-white/20 text-white' },
+                    { id: 'progressive', label: '📈 Progressiva', active: 'bg-cyan-400 text-slate-950' },
+                    { id: 'slow', label: '🐢 0.5x', active: 'bg-violet-500 text-white' },
+                    { id: 'turbo', label: '🚀 1.5x', active: 'bg-pink-500 text-white' },
+                    { id: 'roulette', label: '🎲 Roulette', active: 'bg-fuchsia-600 text-white' },
                   ] as const
                 ).map((s) => (
                   <button
                     key={s.id}
                     type="button"
-                    onClick={() => setDemoSpeed(s.id)}
-                    className={`rounded-lg py-1 px-2.5 text-[10px] font-extrabold cursor-pointer transition ${
-                      demoSpeed === s.id ? s.active : 'text-white/60 hover:text-white'
+                    onClick={() => setDemoPreset(s.id)}
+                    className={`rounded-lg py-1 px-2 text-[10px] font-extrabold cursor-pointer transition ${
+                      demoPreset === s.id ? s.active : 'text-white/60 hover:text-white'
                     }`}
                   >
                     {s.label}
@@ -552,13 +573,17 @@ export function HomeView({
               <PhoneMockup active>
                 <SongshotPhoneScreen
                   screen={heroMobileScreen}
-                  demoSpeed={demoSpeed}
+                  demoPreset={demoPreset}
                   demoBuzzMs={demoBuzzMs}
                   demoQuizPick={demoQuizPick}
                   demoTimelinePct={demoTimelinePct}
+                  demoProgressiveStep={demoProgressiveStep}
+                  demo7x30Slot={demo7x30Slot}
                   onBuzz={triggerDemoBuzz}
                   onQuizPick={triggerDemoQuizPick}
                   onTimelineChange={setDemoTimelinePct}
+                  onAdvanceProgressiveStep={advanceDemoProgressive}
+                  onPass7x30={passDemo7x30}
                 />
               </PhoneMockup>
             </div>
@@ -654,16 +679,26 @@ export function HomeView({
                 <PhoneMockup active>
                   <SongshotPhoneScreen
                     screen="finale7x30"
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={() => {
                       setShowcaseLocked(true);
                       triggerDemoBuzz();
                     }}
                     onQuizPick={triggerDemoQuizPick}
                     onTimelineChange={setDemoTimelinePct}
+                    onAdvanceProgressiveStep={() => {
+                      setShowcaseLocked(true);
+                      advanceDemoProgressive();
+                    }}
+                    onPass7x30={() => {
+                      setShowcaseLocked(true);
+                      passDemo7x30();
+                    }}
                   />
                 </PhoneMockup>
               </div>
@@ -762,10 +797,12 @@ export function HomeView({
                 <PhoneMockup active>
                   <SongshotPhoneScreen
                     screen={playerPreviewMode}
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={() => {
                       setShowcaseLocked(true);
                       triggerDemoBuzz();
@@ -775,6 +812,14 @@ export function HomeView({
                       triggerDemoQuizPick(id);
                     }}
                     onTimelineChange={setDemoTimelinePct}
+                    onAdvanceProgressiveStep={() => {
+                      setShowcaseLocked(true);
+                      advanceDemoProgressive();
+                    }}
+                    onPass7x30={() => {
+                      setShowcaseLocked(true);
+                      passDemo7x30();
+                    }}
                   />
                 </PhoneMockup>
               </div>
@@ -857,15 +902,25 @@ export function HomeView({
                 <PhoneMockup active>
                   <SongshotPhoneScreen
                     screen={directorPreviewScreen}
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={triggerDemoBuzz}
                     onQuizPick={triggerDemoQuizPick}
                     onTimelineChange={(pct) => {
                       setShowcaseLocked(true);
                       setDemoTimelinePct(pct);
+                    }}
+                    onAdvanceProgressiveStep={() => {
+                      setShowcaseLocked(true);
+                      advanceDemoProgressive();
+                    }}
+                    onPass7x30={() => {
+                      setShowcaseLocked(true);
+                      passDemo7x30();
                     }}
                   />
                 </PhoneMockup>
@@ -873,20 +928,20 @@ export function HomeView({
 
               <div className="lg:col-span-7 space-y-3">
                 <h3 className="font-display text-xl font-black text-amber-300">
-                  Conduci la serata dal telefono
+                  Regia Audio Ufficiale YouTube
                 </h3>
                 <ul className="space-y-2 text-xs sm:text-sm text-white/75">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Leggi i titoli in segreto sul telefono mentre il maxischermo resta coperto.</span>
+                    <span>Unica sorgente audio durante i round tramite player ufficiale YouTube sempre visibile.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Sposta avanti e indietro la traccia in qualsiasi momento dalla timeline.</span>
+                    <span>Controlla velocità (0.5x–2x), durata clip (5s/15s/30s/Libera), step progressivi e timeline.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Assegna punti, cambia modalità, gestisci la scaletta e avvia la finale 7x30.</span>
+                    <span>Al Reveal la TV mostra il video sincronizzato (con scelta se passare o meno l&apos;audio alla TV).</span>
                   </li>
                 </ul>
                 <button
@@ -894,7 +949,7 @@ export function HomeView({
                   onClick={() => onSelectMode('director')}
                   className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-4 py-2.5 cursor-pointer transition"
                 >
-                  <Mic className="w-4 h-4" /> Apri Regia Mobile
+                  <Mic className="w-4 h-4" /> Apri Regia Audio
                 </button>
               </div>
             </div>
@@ -912,16 +967,23 @@ export function HomeView({
                 <PhoneMockup active>
                   <SongshotPhoneScreen
                     screen="quiz"
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={triggerDemoBuzz}
                     onQuizPick={(id) => {
                       setShowcaseLocked(true);
                       triggerDemoQuizPick(id);
                     }}
                     onTimelineChange={setDemoTimelinePct}
+                    onAdvanceProgressiveStep={() => {
+                      setShowcaseLocked(true);
+                      advanceDemoProgressive();
+                    }}
+                    onPass7x30={passDemo7x30}
                   />
                 </PhoneMockup>
               </div>
@@ -943,6 +1005,15 @@ export function HomeView({
                       <p className="text-[10px] text-white/60 leading-snug">{m.shortDesc}</p>
                     </div>
                   ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                  <span className="text-fuchsia-300">Selettori globali:</span>
+                  <span className="rounded-full border border-fuchsia-400/35 bg-fuchsia-500/12 px-2.5 py-0.5 text-fuchsia-100">
+                    ⚡ Velocità 0.5x | 1x | 1.5x | 2x
+                  </span>
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-amber-100">
+                    ⏱️ Clip 5s | 15s | 30s | Libera
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <span className="text-xs font-bold text-cyan-300">Punteggi combinabili:</span>
@@ -971,13 +1042,20 @@ export function HomeView({
                 <PhoneMockup active>
                   <SongshotPhoneScreen
                     screen="playlist"
-                    demoSpeed={demoSpeed}
+                    demoPreset={demoPreset}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
+                    demoProgressiveStep={demoProgressiveStep}
+                    demo7x30Slot={demo7x30Slot}
                     onBuzz={triggerDemoBuzz}
                     onQuizPick={triggerDemoQuizPick}
                     onTimelineChange={setDemoTimelinePct}
+                    onAdvanceProgressiveStep={() => {
+                      setShowcaseLocked(true);
+                      advanceDemoProgressive();
+                    }}
+                    onPass7x30={passDemo7x30}
                   />
                 </PhoneMockup>
               </div>
