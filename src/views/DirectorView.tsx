@@ -211,7 +211,7 @@ export function DirectorView({
 
           <div className="text-center pt-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-widest text-amber-300 mb-2">
-              <Mic className="w-3.5 h-3.5" /> Modalità Enrico Papi
+              <Mic className="w-3.5 h-3.5" /> Regia SONGUESS
             </div>
             <div className="font-display text-2xl font-extrabold text-white">REGIA MOBILE</div>
             <p className="text-xs text-white/65 mt-1">

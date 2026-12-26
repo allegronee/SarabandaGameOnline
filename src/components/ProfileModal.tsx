@@ -64,7 +64,7 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sarabanda-profilo-${profile.username}.json`;
+    a.download = `songuess-profilo-${profile.username}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

@@ -142,7 +142,7 @@ export function PlaylistEditor({
   // Top-level 2-section switcher: "Crea tu" vs "Community"
   const [playlistSection, setPlaylistSection] = useState<'create' | 'community'>('create');
 
-  // Community Playlists Gallery state (UwUFUFU style)
+  // Community Playlists Gallery state
   const [communityPlaylists, setCommunityPlaylists] = useState<CommunityPlaylist[]>(() => getAllCommunityPlaylists());
   const [likedCommunityIds, setLikedCommunityIds] = useState<Set<string>>(() => getLikedCommunityIds());
   const [communityCategory, setCommunityCategory] = useState<'all' | 'mine' | CommunityCategoryId>('all');
@@ -872,7 +872,7 @@ export function PlaylistEditor({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sarabanda-scaletta-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `songuess-scaletta-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1064,7 +1064,7 @@ export function PlaylistEditor({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sarabanda-database-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `songuess-database-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1264,7 +1264,7 @@ export function PlaylistEditor({
         </button>
       </div>
 
-      {/* SECTION B: UWUFUFU-STYLE COMMUNITY PLAYLISTS GALLERY */}
+      {/* SECTION B: COMMUNITY PLAYLISTS GALLERY */}
       {playlistSection === 'community' && (
         <div className="space-y-4">
           {feedback && (
@@ -1282,10 +1282,10 @@ export function PlaylistEditor({
             </div>
           )}
 
-          {/* UwUFUFU-style Discovery Header: Sort Tabs + Search + Publish CTA */}
+          {/* Discovery Header: Sort Tabs + Search + Publish CTA */}
           <div className="rounded-2xl border border-white/12 bg-[#120b2e]/90 p-3.5 sm:p-4 space-y-3 shadow-xl">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              {/* UwUFUFU Sort Tabs */}
+              {/* Sort Tabs */}
               <div className="inline-flex items-center rounded-xl bg-black/45 border border-white/10 p-1 gap-1 self-start">
                 {(
                   [
@@ -1458,7 +1458,7 @@ export function PlaylistEditor({
             )}
           </div>
 
-          {/* UwUFUFU 3-Column Visual Split-Cover Card Grid */}
+          {/* 3-Column Visual Split-Cover Card Grid */}
           {filteredCommunityPlaylists.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-10 text-center text-xs text-white/60 space-y-2.5">
               <Globe className="w-9 h-9 text-pink-300/50 mx-auto" />
@@ -1491,7 +1491,7 @@ export function PlaylistEditor({
                     key={pl.id}
                     className="group rounded-2xl border border-white/12 bg-[#140e30] hover:border-pink-400/60 hover:-translate-y-1 transition-all duration-200 overflow-hidden flex flex-col shadow-xl shadow-black/40"
                   >
-                    {/* UwUFUFU Iconic Split-Screen YouTube Cover Thumbnail */}
+                    {/* Split-Screen YouTube Cover Thumbnail */}
                     <div
                       role="button"
                       tabIndex={0}
@@ -1573,7 +1573,7 @@ export function PlaylistEditor({
                       </div>
                     </div>
 
-                    {/* Clean UwUFUFU Card Body */}
+                    {/* Card Body */}
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                       <div className="space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
@@ -1628,7 +1628,7 @@ export function PlaylistEditor({
                         </div>
                       </div>
 
-                      {/* UwUFUFU Bottom Action Buttons */}
+                      {/* Bottom Action Buttons */}
                       <div className="flex items-center gap-1.5 pt-2 border-t border-white/8">
                         <button
                           type="button"
@@ -1663,7 +1663,7 @@ export function PlaylistEditor({
             </div>
           )}
 
-          {/* UwUFUFU Playlist Detail Preview Modal */}
+          {/* Playlist Detail Preview Modal */}
           {previewCommunityPl && (
             <div
               className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"

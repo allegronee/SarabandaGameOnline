@@ -948,14 +948,14 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
         if (/provided to youtube by/i.test(item.description || '')) score += 14;
       }
 
-      // Ideal Sarabanda song length (1:55 - 5:40)
+      // Ideal SONGUESS song length (1:55 - 5:40)
       if (item.durationSec >= 115 && item.durationSec <= 340) score += 35;
       else if (item.durationSec >= 75 && item.durationSec <= 400) score += 16;
 
       // Clean "Artist - Title" structure
       if (/\s[-–—]\s/.test(item.rawTitle) || /provided to youtube by/i.test(item.description || '')) score += 26;
 
-      // Popularity / recognizability for Sarabanda
+      // Popularity / recognizability for SONGUESS
       if (item.viewCount !== undefined) {
         if (item.viewCount >= 15_000_000) score += 34;
         else if (item.viewCount >= 3_000_000) score += 25;

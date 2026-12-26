@@ -284,7 +284,7 @@ export function resolveEffectiveTrackRound(
   return { playStyle: style, pointsMultiplier: mult };
 }
 
-/** Assigns a fun TV-show Custom Mix across a playlist (Normal, Punti x2, Instrumental, Reverse, Finale x2) */
+/** Assigns a fun Custom Mix across a playlist (Normal, Punti x2, Instrumental, Reverse, Finale x2) */
 export function buildRandomCustomMix<T extends { playStyle?: TrackPlayStyle; pointsMultiplier?: 1 | 2 | 3 }>(
   tracks: T[]
 ): T[] {

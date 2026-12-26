@@ -80,7 +80,7 @@ export function HomeView({
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
 
-  // Kahoot-style Quick PIN Join from Home
+  // Quick PIN Join from Home
   const [quickPin, setQuickPin] = useState('');
 
   // Interactive Showcase State
@@ -146,7 +146,7 @@ export function HomeView({
             </div>
             <div className="leading-tight">
               <div className="font-display text-lg sm:text-xl font-black tracking-wide bg-gradient-to-r from-amber-300 via-fuchsia-300 to-cyan-300 bg-clip-text text-transparent">
-                SARABANDA
+                SONGUESS
               </div>
               <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/50 hidden sm:block">
                 Live Music Quiz Studio
@@ -294,7 +294,7 @@ export function HomeView({
           </div>
         )}
 
-        {/* HERO SECTION + KAHOOT QUICK JOIN */}
+        {/* HERO SECTION + QUICK PIN JOIN */}
         <section className="animate-fade-up grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
             <div className="inline-flex items-center gap-2 rounded-full border border-fuchsia-400/45 bg-fuchsia-500/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-[0.18em] text-fuchsia-200">
@@ -304,18 +304,18 @@ export function HomeView({
             <h1 className="font-display text-4xl sm:text-5xl xl:text-6xl font-black leading-[1.08] tracking-tight text-white">
               Il palco di{' '}
               <span className="bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-                Sarabanda
+                SONGUESS
               </span>
               , con smartphone come buzzer!
             </h1>
 
             <p className="text-sm sm:text-base text-white/75 leading-relaxed max-w-2xl">
-              Crea una partita stile <strong>Kahoot</strong> in 30 secondi: usa il Database Interno, YouTube o i tuoi
-              MP3, attiva <strong>Reverse PCM</strong> e <strong>Strumentale DSP</strong> generati in automatico dal
+              Crea una partita guidata in 30 secondi: usa il Database Interno, le playlist della Community o i tuoi MP3,
+              attiva <strong>Reverse PCM</strong> e <strong>Strumentale DSP</strong> generati in automatico dal
               programma, volume sempre normalizzato e gran finale <strong>7x30</strong>!
             </p>
 
-            {/* Primary CTA + Inline Kahoot PIN Entry */}
+            {/* Primary CTA + Inline Game PIN Entry */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
               <button
                 type="button"
@@ -485,7 +485,7 @@ export function HomeView({
                 Anteprima Interattiva Completa
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-black text-white mt-0.5">
-                Scopri tutto ciò che puoi fare in Sarabanda
+                Scopri tutto ciò che puoi fare in SONGUESS
               </h2>
             </div>
 
@@ -544,7 +544,7 @@ export function HomeView({
                 <div className="w-10 h-10 rounded-xl bg-amber-500/25 border border-amber-400/45 flex items-center justify-center text-amber-200">
                   <Flame className="w-5 h-5" />
                 </div>
-                <h3 className="font-display text-lg font-extrabold text-white">Il Mitico Finale 7x30</h3>
+                <h3 className="font-display text-lg font-extrabold text-white">Sfida Finale 7x30</h3>
                 <p className="text-xs text-white/70 leading-relaxed">
                   7 canzoni in 30 secondi con tasto <strong>PASSO!</strong>, cronometro gigante e giuria istantanea
                   dalla TV o dalla Regia Mobile!
@@ -654,7 +654,7 @@ export function HomeView({
 
               <div className="md:col-span-7 space-y-3">
                 <h3 className="font-display text-xl font-black text-amber-300">
-                  Conduci la serata dal telefono come Enrico Papi!
+                  Conduci la serata dal telefono in totale controllo!
                 </h3>
                 <ul className="space-y-2 text-xs sm:text-sm text-white/75">
                   <li className="flex items-start gap-2">
@@ -725,7 +725,7 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 5: DATABASE BRANI, COMMUNITY UWUFUFU & YOUTUBE */}
+          {/* PREVIEW TAB 5: DATABASE BRANI, COMMUNITY & PLAYLIST */}
           {previewTab === 'library' && (
             <div className="space-y-4 animate-fade-up">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -765,7 +765,7 @@ export function HomeView({
                 <span>
                   📚 <strong>{dbSongsCount} brani</strong> nel Database Interno •{' '}
                   <strong>{CATEGORY_PRESETS.length + customPresetsCount} preset</strong> •{' '}
-                  <strong>Playlist Community stile UwUFUFU</strong> creabili dai giocatori!
+                  <strong>Playlist Community visuali</strong> creabili e condivisibili dai giocatori!
                 </span>
                 <button
                   type="button"
@@ -779,13 +779,13 @@ export function HomeView({
           )}
         </section>
 
-        {/* HOW TO PLAY IN 3 KAHOOT STEPS */}
+        {/* HOW TO PLAY IN 3 STEPS */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {[
             {
               step: '1',
               title: 'Scegli Modalità & Playlist',
-              desc: 'Crea in 30s con i 3 step stile Kahoot: scegli tra 10 modalità, genera brani o prendi una playlist dalla Community.',
+              desc: 'Crea in 30s con i 3 step guidati: scegli tra 10 modalità, genera brani o prendi una playlist dalla Community.',
               accent: 'from-fuchsia-600/20 to-indigo-950/50 border-fuchsia-400/35 text-fuchsia-300',
             },
             {
@@ -830,8 +830,8 @@ export function HomeView({
               <div>
                 <h3 className="font-display text-xl font-black text-white">Crea Stanza (TV / PC)</h3>
                 <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Creazione guidata stile Kahoot in 3 step: scegli modalità, componi la scaletta e apri la sala d'attesa
-                  con QR e PIN!
+                  Creazione guidata in 3 step: scegli modalità, componi la scaletta e apri la sala d'attesa con QR e
+                  PIN!
                 </p>
               </div>
             </div>

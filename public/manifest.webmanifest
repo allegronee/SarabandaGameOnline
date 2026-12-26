@@ -1,7 +1,7 @@
 {
-  "name": "SARABANDA ONLINE — Quiz Musicale TV",
-  "short_name": "Sarabanda",
-  "description": "Il quiz musicale live da salotto con buzzer smartphone, Reverse PCM, Strumentale DSP, playlist Community e gran finale 7x30.",
+  "name": "SONGUESS — Quiz Musicale Live",
+  "short_name": "SONGUESS",
+  "description": "Il quiz musicale live con buzzer smartphone, Reverse PCM, Strumentale DSP, playlist Community e gran finale 7x30.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

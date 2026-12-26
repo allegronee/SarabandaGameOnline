@@ -1,5 +1,5 @@
 /**
- * Synthesized TV game show sound effects using Web Audio API.
+ * Synthesized game sound effects using Web Audio API.
  * Zero external audio assets needed, instant zero-latency playback!
  */
 
@@ -75,7 +75,7 @@ class SoundEffects {
     });
   }
 
-  /** Classic TV game show wrong answer buzz */
+  /** Classic wrong answer buzz */
   public playWrong() {
     const ctx = this.getCtx();
     if (!ctx) return;
@@ -172,7 +172,7 @@ class SoundEffects {
     });
   }
 
-  /** Grand TV fanfare for winning the 7x30! */
+  /** Grand fanfare for winning the 7x30! */
   public playFanfare() {
     const ctx = this.getCtx();
     if (!ctx) return;

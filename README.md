@@ -1,27 +1,20 @@
-# SARABANDA ONLINE 🎵⚡
+# SONGUESS 🎵⚡
 
-Versione web del celebre gioco musicale televisivo **Sarabanda**, progettata per funzionare al 100% su **GitHub Pages** con uno schermo principale (PC/TV) e gli **smartphone come buzzer in tempo reale** (via WebRTC / PeerJS, senza server esterni né account).
+Gioco musicale multiplayer in tempo reale per PC, TV e smartphone: crea una stanza con QR Code, sfida gli amici usando il telefono come buzzer o schermo sincronizzato e scopri chi indovina più canzoni!
 
 ## Funzionalità principali
-- **Schermo TV / Host:** lobby con QR Code, equalizzatore animato, grafica da studio televisivo, anti-spoiler e rivelazione del videoclip YouTube a fine brano.
-- **Smartphone Buzzer:** pulsante 3D reattivo con vibrazione, Screen Wake Lock, codice stanza/QR e riconnessione automatica.
-- **Regia Mobile ("Modalità Enrico Papi"):** collega un secondo smartphone/tablet tramite QR + PIN a 4 cifre per vedere in segreto i titoli e comandare Play, Esatto, Errore, Rivela e 7x30.
-- **Modalità Automatica (Quiz):** permette di giocare anche senza conduttore — chi si prenota sceglie la risposta tra 4 opzioni sullo smartphone entro 9 secondi!
-- **Brani ibridi (MP3 locali + Link YouTube):**
-  - Trascina i tuoi file audio locali (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.flac`) nel browser (riprodotti localmente, mai caricati online).
-  - Incolla uno o più link YouTube (con recupero automatico del titolo, supporto timestamp `?t=` e verifica automatica dei video bloccati).
-  - Esporta e importa le tue scalette in formato `.json`.
-- **Il Mitico 7x30:** 7 canzoni in 30 secondi, pulsante **PASSO** con ritorno ciclico sui brani saltati e pausa automatica del cronometro durante eventuale buffering YouTube.
-
-## Pubblicazione su GitHub Pages
-1. Fai `git push` del progetto sul ramo `main`.
-2. Su GitHub apri **Settings → Pages**.
-3. Alla voce **Build and deployment → Source** seleziona **GitHub Actions**.
-4. Il workflow [deploy.yml](.github/workflows/deploy.yml) pubblicherà automaticamente la web app su:
-   `https://<tuo-username>.github.io/SarabandaGameOnline/`
+- **Schermo Principale (Host):** creazione guidata in 3 step, sala d'attesa con QR Code e PIN, equalizzatore animato, anti-spoiler e rivelazione del videoclip YouTube a fine brano.
+- **Smartphone Buzzer & Modalità View:** pulsante 3D reattivo con vibrazione, avatar personalizzabile con foto, vista sincronizzata del palco con audio opzionale e riconnessione automatica.
+- **Regia Mobile:** collega un secondo smartphone o tablet tramite QR + PIN a 4 cifre per controllare la partita, gestire la scaletta live, spostare la timeline e vedere i titoli in segreto.
+- **Modalità di Gioco & DSP Audio:** Classico, Blitz, Strumentale DSP (rimozione voce automatica), Reverse PCM (audio invertito in tempo reale), Mix Personalizzato (con round x2/x3), Quiz Automatico a 4 scelte e Sfida Finale 7x30.
+- **Normalizzazione Volume Automatica:** tutti i brani e le versioni DSP vengono livellati allo stesso volume percepito.
+- **Scaletta & Community:** ricerca YouTube dinamica, generatore automatico con database interno personalizzabile, caricamento MP3 locali e sezione Community per condividere ed esplorare playlist.
 
 ## Sviluppo locale
 ```bash
 npm install
 npm run dev
 ```
+
+## Deploy & Dominio Personalizzato
+Consulta la guida [DEPLOY_CUSTOM_DOMAIN.md](./DEPLOY_CUSTOM_DOMAIN.md) per la pubblicazione su dominio personalizzato con HTTPS, header di sicurezza e configurazione SPA.

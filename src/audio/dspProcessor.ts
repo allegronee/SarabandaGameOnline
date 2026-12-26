@@ -1,5 +1,5 @@
 /**
- * Client-side Web Audio DSP Processor for Sarabanda.
+ * Client-side Web Audio DSP Processor for SONGUESS.
  * Generates 100% locally in the browser:
  *  1. True PCM Reverse AudioBuffer (sample-exact reversal of every channel)
  *  2. STFT Spectral Stereo Center-Channel Vocal Remover (Bass-Preserved Instrumental)

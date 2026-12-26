@@ -1,5 +1,5 @@
 /**
- * Production Security & Cryptography Utilities for Sarabanda Online.
+ * Production Security & Cryptography Utilities for SONGUESS.
  * - PBKDF2-SHA256 (120,000 iterations + 128-bit CSPRNG salt) password hashing
  * - Constant-time string comparison (anti-timing-attack)
  * - Persistent brute-force rate limiter (login, Admin panel, Director PIN)

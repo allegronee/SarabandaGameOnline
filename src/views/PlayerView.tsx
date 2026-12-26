@@ -437,7 +437,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
 
           <div className="text-center pt-2">
             <div className="font-display text-2xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-              BUZZER SARABANDA
+              BUZZER SONGUESS
             </div>
             <p className="text-xs text-white/65 mt-1">Usa lo smartphone per prenotarti in diretta</p>
           </div>
@@ -507,7 +507,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value.slice(0, 18))}
-                placeholder="Es. Uomo Gatto"
+                placeholder="Es. Marco"
                 required
                 className="w-full rounded-2xl bg-black/45 border border-white/20 px-4 py-3 text-base font-bold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
               />
@@ -934,7 +934,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
               </div>
             )}
           </div>
-        ) : /* === AUTO-MODE KAHOOT QUIZ CHOICES (IMMEDIATELY ON PLAYING OR BUZZED!) === */
+        ) : /* === AUTO-MODE QUIZ CHOICES (IMMEDIATELY ON PLAYING OR BUZZED!) === */
         gameState.controlMode === 'auto' &&
           gameState.quizChoices &&
           ((gameState.phase === 'playing' && !isLocked) || isBuzzedByMe) ? (
@@ -952,7 +952,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
 
             <div className="space-y-2.5">
               {gameState.quizChoices.map((c, idx) => {
-                const kahootBtnColors = [
+                const quizBtnColors = [
                   'border-rose-300/60 border-b-rose-800 bg-rose-600 active:bg-rose-500 text-white',
                   'border-blue-300/60 border-b-blue-800 bg-blue-600 active:bg-blue-500 text-white',
                   'border-amber-200/70 border-b-amber-800 bg-amber-500 active:bg-amber-400 text-slate-950',
@@ -965,7 +965,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                     type="button"
                     onClick={() => handleQuizChoice(c.id)}
                     className={`w-full text-left rounded-2xl border-2 border-b-4 px-4 py-4 shadow-lg active:scale-[0.98] transition cursor-pointer flex items-center gap-3 ${
-                      kahootBtnColors[idx % 4]
+                      quizBtnColors[idx % 4]
                     }`}
                   >
                     <span className="w-9 h-9 rounded-xl bg-black/25 font-display text-base font-black flex items-center justify-center shrink-0">

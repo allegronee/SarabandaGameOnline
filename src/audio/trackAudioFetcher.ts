@@ -1,5 +1,5 @@
 /**
- * Fetches & decodes raw stereo PCM AudioBuffer for ANY Sarabanda track
+ * Fetches & decodes raw stereo PCM AudioBuffer for ANY SONGUESS track
  * (Local MP3/WAV OR YouTube track) so our DSP processor can generate
  * 100% program-synthesized Reverse and Instrumental audio directly in the browser.
  */

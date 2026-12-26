@@ -94,7 +94,7 @@ const DEFAULT_STATS: UserStats = {
 };
 
 const LEVEL_TITLES: Array<{ minLevel: number; title: string }> = [
-  { minLevel: 12, title: 'Uomo Gatto Supremo' },
+  { minLevel: 12, title: 'Leggenda Musicale' },
   { minLevel: 9, title: 'Leggenda del 7x30' },
   { minLevel: 7, title: 'Maestro del Buzzer' },
   { minLevel: 5, title: 'Campione di Puntata' },
@@ -600,7 +600,7 @@ export function exportActiveAccountBackup(): string | null {
   if (!active) return null;
   return JSON.stringify(
     {
-      format: 'sarabanda-account-backup-v1',
+      format: 'songuess-account-backup-v1',
       exportedAt: new Date().toISOString(),
       profile: active,
     },
@@ -613,7 +613,7 @@ export function importAccountBackup(jsonText: string): UserProfile {
   const parsed = JSON.parse(jsonText) as { format?: string; profile?: Partial<UserProfile> };
   const p = parsed?.profile;
   if (
-    parsed?.format !== 'sarabanda-account-backup-v1' ||
+    (parsed?.format !== 'songuess-account-backup-v1' && parsed?.format !== 'sarabanda-account-backup-v1') ||
     !p ||
     typeof p.id !== 'string' ||
     typeof p.username !== 'string' ||

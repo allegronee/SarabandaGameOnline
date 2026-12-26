@@ -1,4 +1,4 @@
-# Guida Pubblicazione su Dominio Personalizzato (Sarabanda Online)
+# Guida Pubblicazione su Dominio Personalizzato (SONGUESS)
 
 Il progetto è già configurato con build relativa (`base: './'`), PWA (`manifest.webmanifest`), `robots.txt`, `404.html` SPA fallback e header di sicurezza (`public/_headers`) per funzionare **senza modifiche al codice** sia su **GitHub Pages** con dominio personalizzato che su **Cloudflare Pages / Netlify**.
 
@@ -7,7 +7,7 @@ Il progetto è già configurato con build relativa (`base: './'`), PWA (`manifes
 ## Opzione A — Dominio Personalizzato su GitHub Pages (Gratuito)
 
 1. **Aggiungi il file `CNAME`**:
-   - Crea il file `public/CNAME` contenente una sola riga con il tuo dominio (es. `sarabanda.tuodominio.it` oppure `tuodominio.it`).
+   - Crea il file `public/CNAME` contenente una sola riga con il tuo dominio (es. `songuess.tuodominio.it` oppure `tuodominio.it`).
    - Fai commit & push su `main`.
 2. **Configura i record DNS** dal pannello del tuo registrar (Aruba, Cloudflare, Register, Namecheap, ecc.):
    - **Se usi un dominio root (`tuodominio.it`)**, imposta i 4 record `A`:

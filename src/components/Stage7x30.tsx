@@ -55,7 +55,7 @@ export function Stage7x30({
             <Flame className="w-3.5 h-3.5" /> Finale Leggendaria
           </div>
           <h2 className="font-display text-3xl sm:text-4xl font-bold mt-1.5 neon-gold text-amber-300">
-            IL MITICO 7x30
+            SFIDA FINALE 7x30
           </h2>
           <p className="text-sm text-white/75 mt-0.5">
             Finalista al microfono: <span className="font-bold text-white">{finalistName}</span> • 7 brani in 30 secondi!
@@ -176,7 +176,7 @@ export function Stage7x30({
         <div className="rounded-2xl border border-emerald-400/60 bg-gradient-to-r from-emerald-600/30 via-amber-500/25 to-emerald-600/30 p-6 text-center">
           <Trophy className="w-12 h-12 text-amber-300 mx-auto mb-2" />
           <div className="font-display text-3xl sm:text-4xl font-extrabold text-amber-300 neon-gold">
-            CAMPIONE DI SARABANDA! 7 SU 7!
+            CAMPIONE DI SONGUESS! 7 SU 7!
           </div>
           <p className="text-white/85 mt-1">
             {finalistName} ha completato il 7x30 con ancora <span className="font-bold">{seconds.toFixed(1)}s</span> sul cronometro! (+500 punti)

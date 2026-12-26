@@ -87,7 +87,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
         <div className="text-center space-y-1">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-200">
-            <ShieldCheck className="w-3.5 h-3.5 text-amber-300" /> Profilo Sarabanda
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-300" /> Profilo SONGUESS
           </div>
           <h2 className="font-display text-2xl font-extrabold text-white">
             {mode === 'login' ? 'Accedi al tuo Profilo' : 'Crea il tuo Account'}
@@ -168,7 +168,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value.replace(/\s+/g, '').slice(0, 20))}
-              placeholder="es. uomogatto"
+              placeholder="es. marcorossi"
               autoComplete="username"
               required
               className="w-full rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-cyan-400"
@@ -184,7 +184,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value.slice(0, 18))}
-                placeholder="Es. Uomo Gatto"
+                placeholder="Es. Marco"
                 className="w-full rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
               />
             </div>

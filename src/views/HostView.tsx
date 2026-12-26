@@ -1599,7 +1599,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     return () => window.clearInterval(timer);
   }, [phase, engine]);
 
-  // Quiz Answer Handler (Auto Mode: supports direct Kahoot-style tap during 'playing', 'buzzed', Studio PC & 7x30!)
+  // Quiz Answer Handler (Auto Mode: supports direct tap during 'playing', 'buzzed', Studio PC & 7x30!)
   const handleQuizAnswer = useCallback(
     (playerId: string, choiceId: string) => {
       const {
@@ -1615,7 +1615,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         currentSlot7x30: slotIdx,
       } = liveRef.current;
 
-      // Direct Kahoot-style answer while song is playing in Auto Mode!
+      // Direct answer while song is playing in Auto Mode!
       if (p === 'playing' && mode === 'auto') {
         const tr = list[idx];
         if (!tr) return;
@@ -2258,7 +2258,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           <div className="w-full px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <span className="font-display text-base sm:text-lg font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-                SARABANDA
+                SONGUESS
               </span>
               <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
                 STANZA {roomCode}
@@ -2342,7 +2342,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-display text-base sm:text-lg xl:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-                  SARABANDA
+                  SONGUESS
                 </span>
                 <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
                   {roomCode}
@@ -2929,7 +2929,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           )}
                         </div>
 
-                        {/* Kahoot-style 4 Quiz Choices on TV in Automatic Quiz Mode */}
+                        {/* 4 Quiz Choices on TV in Automatic Quiz Mode */}
                         {controlMode === 'auto' &&
                           quizChoices &&
                           (phase === 'playing' || phase === 'buzzed') && (
@@ -2941,7 +2941,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 {quizChoices.map((c, idx) => {
-                                  const kahootColors = [
+                                  const optionColors = [
                                     'border-rose-300/60 border-b-rose-800 bg-rose-600/85 hover:bg-rose-500 text-white',
                                     'border-blue-300/60 border-b-blue-800 bg-blue-600/85 hover:bg-blue-500 text-white',
                                     'border-amber-200/70 border-b-amber-800 bg-amber-500/90 hover:bg-amber-400 text-slate-950',
@@ -2959,7 +2959,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                         if (canClickOnTv) handleQuizAnswer('__studio__', c.id);
                                       }}
                                       className={`rounded-2xl border border-b-4 px-4 py-3 text-left flex items-center gap-3 shadow-lg transition ${
-                                        kahootColors[idx % 4]
+                                        optionColors[idx % 4]
                                       } ${canClickOnTv ? 'cursor-pointer active:translate-y-0.5' : 'cursor-default'}`}
                                     >
                                       <span className="w-8 h-8 rounded-xl bg-black/25 font-display text-sm font-black flex items-center justify-center shrink-0">
@@ -3170,10 +3170,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
           )}
 
-          {/* KAHOOT-STYLE MATCH CREATOR & WAITING LOBBY */}
+          {/* GUIDED MATCH CREATOR & WAITING LOBBY */}
           {phase === 'lobby' && (
             <div className="space-y-5">
-              {/* Kahoot-Style 3-Step Studio Navigation Bar */}
+              {/* 3-Step Studio Navigation Bar */}
               <div className="rounded-3xl border border-white/15 bg-gradient-to-r from-[#1a0d47]/95 via-[#25115c]/95 to-[#161042]/95 p-3 sm:p-4 shadow-2xl">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   {/* 3 Interactive Steps */}
@@ -3259,10 +3259,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 </div>
               </div>
 
-              {/* STEP 1: KAHOOT MODE & RULES STUDIO */}
+              {/* STEP 1: MODE & RULES STUDIO */}
               {lobbyStep === 'rules' && (
                 <div className="space-y-5">
-                  {/* Quick Kahoot-Style Mode Presets Hero */}
+                  {/* Quick Mode Presets Hero */}
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -3303,11 +3303,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       </div>
                     </div>
 
-                    {/* Vibrant Kahoot Color-Blocked Mode Cards */}
+                    {/* Vibrant Color-Blocked Mode Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                       {GAME_MODE_OPTIONS.map((opt, idx) => {
                         const active = gameMode === opt.id;
-                        const kahootPalettes = [
+                        const modePalettes = [
                           {
                             idle: 'border-blue-400/35 border-b-blue-800/80 bg-blue-600/20 hover:bg-blue-600/30',
                             active: 'border-blue-300 border-b-blue-900 bg-blue-600 text-white shadow-xl shadow-blue-600/35 ring-2 ring-white/70',
@@ -3349,7 +3349,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             active: 'border-indigo-200 border-b-indigo-900 bg-indigo-500 text-white shadow-xl shadow-indigo-500/35 ring-2 ring-white/70',
                           },
                         ];
-                        const pal = kahootPalettes[idx % kahootPalettes.length];
+                        const pal = modePalettes[idx % modePalettes.length];
                         return (
                           <button
                             key={opt.id}
@@ -3645,7 +3645,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 </div>
               )}
 
-              {/* STEP 2: KAHOOT ROUND / PLAYLIST BUILDER */}
+              {/* STEP 2: ROUND / PLAYLIST BUILDER */}
               {lobbyStep === 'playlist' && (
                 <div className="space-y-4">
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
@@ -3700,10 +3700,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 </div>
               )}
 
-              {/* STEP 3: ICONIC KAHOOT LIVE WAITING ROOM (SALA D'ATTESA) */}
+              {/* STEP 3: LIVE WAITING ROOM (SALA D'ATTESA) */}
               {lobbyStep === 'waiting' && (
                 <div className="space-y-5">
-                  {/* Massive Kahoot PIN + QR Join Banner */}
+                  {/* Massive PIN + QR Join Banner */}
                   <div className="rounded-3xl border-2 border-cyan-400/45 bg-gradient-to-br from-[#1d0f52] via-[#2b1066] to-[#0f1d4d] p-5 sm:p-7 shadow-2xl">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
                       <div className="lg:col-span-7 space-y-4">
@@ -3712,7 +3712,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           Step 3 di 3 • Sala d'Attesa Aperta
                         </div>
 
-                        {/* Huge Kahoot-style GAME PIN White Card */}
+                        {/* Huge GAME PIN White Card */}
                         <div className="inline-flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-5 rounded-3xl bg-white text-slate-950 px-6 py-4 shadow-2xl border-b-4 border-slate-300">
                           <div>
                             <div className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-500">
@@ -3796,7 +3796,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     </div>
                   </div>
 
-                  {/* Kahoot-Style Animated Live Players Wall */}
+                  {/* Animated Live Players Wall */}
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
@@ -3944,7 +3944,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           )}
         </div>
 
-        {/* Right Sidebar: Scoreboard & Live Players (shown during active match; Lobby uses full-width Kahoot Waiting Room!) */}
+        {/* Right Sidebar: Scoreboard & Live Players (shown during active match; Lobby uses full-width Waiting Room!) */}
         {phase !== 'lobby' && (!isGameFullscreen || showSidebarInFullscreen) && (
         <aside className="lg:col-span-4 xl:col-span-3 space-y-4 lg:sticky lg:top-[74px]">
           <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3.5">
@@ -4075,7 +4075,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <X className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2 text-amber-300 font-display text-2xl font-bold">
-              <Flame className="w-6 h-6" /> Avvia il Mitico 7x30
+              <Flame className="w-6 h-6" /> Avvia la Finale 7x30
             </div>
             <p className="text-xs text-white/75">
               Verranno caricati 7 brani dalla scaletta (partendo dal brano corrente). Seleziona il finalista che affronterà i 30 secondi:

@@ -116,7 +116,7 @@ export function PlayerStageMirror({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#060417] border border-white/15 p-4">
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-amber-300">
-                    <Flame className="w-4 h-4" /> Il Mitico 7x30
+                    <Flame className="w-4 h-4" /> Sfida Finale 7x30
                   </div>
                   <div className="text-sm text-white/75 mt-0.5">
                     Finalista: <strong className="text-white">{gameState.state7x30.finalistName}</strong>
@@ -369,7 +369,7 @@ export function PlayerStageMirror({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {gameState.quizChoices.map((c, idx) => {
-                      const kahootColors = [
+                      const quizColors = [
                         'border-rose-300/60 border-b-rose-800 bg-rose-600 active:bg-rose-500 text-white',
                         'border-blue-300/60 border-b-blue-800 bg-blue-600 active:bg-blue-500 text-white',
                         'border-amber-200/70 border-b-amber-800 bg-amber-500 active:bg-amber-400 text-slate-950',
@@ -382,7 +382,7 @@ export function PlayerStageMirror({
                           type="button"
                           onClick={() => onQuizChoice(c.id)}
                           className={`text-left rounded-2xl border-2 border-b-4 active:scale-[0.98] px-4 py-3.5 shadow-lg transition cursor-pointer flex items-center gap-3 ${
-                            kahootColors[idx % 4]
+                            quizColors[idx % 4]
                           }`}
                         >
                           <span className="w-8 h-8 rounded-xl bg-black/25 font-display text-sm font-black flex items-center justify-center shrink-0">

@@ -383,7 +383,7 @@ export function loadPlaylistFromStorage(): Track[] {
 
 export function exportPlaylistJson(tracks: Track[]): string {
   const payload = {
-    app: 'SarabandaGameOnline',
+    app: 'SONGUESS',
     version: 2,
     exportedAt: new Date().toISOString(),
     tracks: tracks.map((t) => ({
