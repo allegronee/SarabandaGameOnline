@@ -13,7 +13,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import type { PublicGameState } from '../types/game';
+import { PROGRESSIVE_CLIP_STEPS, type PublicGameState } from '../types/game';
 import { formatScoringComboLabel, getGameModeMeta } from '../utils/gameModes';
 import { PlayerAvatar } from './PlayerAvatar';
 import { Scoreboard } from './Scoreboard';
@@ -76,6 +76,11 @@ export function PlayerStageMirror({
               <span className="rounded-full bg-white/8 border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/75">
                 {gameModeMeta.emoji} {gameModeMeta.label} • {scoringComboText}
               </span>
+              {gameState.activeRound?.isRoulette && (
+                <span className="rounded-full bg-fuchsia-500/25 border border-fuchsia-400/55 px-2.5 py-0.5 text-[11px] font-extrabold text-fuchsia-100">
+                  🎲 Roulette
+                </span>
+              )}
               {gameState.activeRound && gameState.activeRound.pointsMultiplier > 1 && (
                 <span className="rounded-full bg-amber-400 text-slate-950 px-2.5 py-0.5 text-[11px] font-black uppercase">
                   ⚡ PUNTI x{gameState.activeRound.pointsMultiplier}!
@@ -94,7 +99,9 @@ export function PlayerStageMirror({
               )}
               {gameState.activeRound?.durationSeconds && (
                 <span className="rounded-full bg-cyan-500/20 border border-cyan-400/45 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-200">
-                  ⏱️ Clip {gameState.activeRound.durationSeconds}s
+                  {gameState.rules?.gameMode === 'progressive'
+                    ? `📈 Step ${(gameState.activeRound.progressiveStepIndex ?? 0) + 1}/${PROGRESSIVE_CLIP_STEPS.length} • ${gameState.activeRound.durationSeconds}s`
+                    : `⏱️ Clip ${gameState.activeRound.durationSeconds}s`}
                 </span>
               )}
             </div>

@@ -31,6 +31,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  GLOBAL_CLIP_DURATIONS,
+  GLOBAL_PLAYBACK_RATES,
+  PROGRESSIVE_CLIP_STEPS,
+  PROGRESSIVE_SCORE_FACTORS,
   SUPPORTED_PLAYBACK_RATES,
   type DirectorSecretState,
   type PlaybackRate,
@@ -40,10 +44,10 @@ import { ClientPeerManager, type ClientConnectionStatus } from '../net/clientPee
 import type { DirectorAction } from '../net/protocol';
 import {
   describeScoringSimulation,
+  formatClipDurationLabel,
   formatScoringComboLabel,
   GAME_MODE_OPTIONS,
   getActiveScoringModes,
-  getGameModeMeta,
   QUICK_RULE_PRESETS,
   SCORING_MODE_OPTIONS,
   toggleScoringModeInList,
@@ -538,7 +542,11 @@ export function DirectorView({
 
   const buzzedPlayer = gameState.players.find((p) => p.id === gameState.buzzedPlayerId) ?? null;
   const activeSideTab: 'tracks' | 'players' | 'match' = tab === 'controls' ? desktopSideTab : tab;
-  const defaultModeRate: PlaybackRate = getGameModeMeta(gameState.rules?.gameMode ?? 'classic').defaultPlaybackRate ?? 1;
+  const defaultModeRate: PlaybackRate = gameState.rules?.playbackRate ?? 1;
+  const isProgressiveMode = gameState.rules?.gameMode === 'progressive';
+  const progressiveStepIdx = gameState.activeRound?.progressiveStepIndex ?? 0;
+  const canUnlockNextProgressive =
+    isProgressiveMode && !is7x30 && gameState.phase !== 'revealed' && progressiveStepIdx < PROGRESSIVE_CLIP_STEPS.length - 1;
   // On mobile, if audio is playing while user opens another tab, keep the visible YouTube player mounted & uncovered!
   const keepPlayerVisibleOnMobile = tab === 'controls' || localPlayback.isPlaying;
 
@@ -1064,6 +1072,49 @@ export function DirectorView({
                 ) : (
                   /* PLAYBACK TRANSPORT (ready / playing / revealed) */
                   <div className="stage-card rounded-2xl p-4 space-y-3">
+                    {/* Progressive Step Bar & Unlock Button */}
+                    {isProgressiveMode && gameState.phase !== 'revealed' && (
+                      <div className="rounded-xl border border-cyan-400/35 bg-cyan-950/30 p-3 space-y-2.5">
+                        <div className="flex items-center justify-between text-[11px] font-extrabold text-cyan-200">
+                          <span>📈 Modalità Progressiva</span>
+                          <span className="text-amber-300">
+                            Valore step: {Math.round(PROGRESSIVE_SCORE_FACTORS[progressiveStepIdx] * 100)}% pt
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {PROGRESSIVE_CLIP_STEPS.map((sec, idx) => (
+                            <div
+                              key={sec}
+                              className={`rounded-lg py-1 text-center font-mono text-[11px] font-black border ${
+                                idx === progressiveStepIdx
+                                  ? 'border-amber-300 bg-amber-400 text-slate-950'
+                                  : idx < progressiveStepIdx
+                                  ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                                  : 'border-white/10 bg-white/5 text-white/40'
+                              }`}
+                            >
+                              {sec}s
+                            </div>
+                          ))}
+                        </div>
+                        {canUnlockNextProgressive && activeTrack && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sendAction({ type: 'advance_progressive_step' });
+                              ytRef.current?.playFromUserGesture(activeTrack.startTime, effectivePlayerRate);
+                            }}
+                            className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow cursor-pointer"
+                          >
+                            <Play className="w-4 h-4 fill-current" />
+                            Sblocca Step {progressiveStepIdx + 2}/{PROGRESSIVE_CLIP_STEPS.length} (
+                            {PROGRESSIVE_CLIP_STEPS[progressiveStepIdx + 1]}s •{' '}
+                            {Math.round(PROGRESSIVE_SCORE_FACTORS[progressiveStepIdx + 1] * 100)}% pt)
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2.5">
                       {gameState.phase === 'revealed' ? (
                         <button
@@ -1331,6 +1382,8 @@ export function DirectorView({
                           sendAction({
                             type: 'set_room_rules',
                             gameMode: preset.gameMode,
+                            playbackRate: preset.playbackRate,
+                            clipDuration: preset.clipDuration,
                             scoringModes: preset.scoringModes,
                             basePoints: preset.basePoints,
                           })
@@ -1340,6 +1393,86 @@ export function DirectorView({
                         {preset.emoji} {preset.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                {/* Global Speed & Clip Duration Selectors */}
+                <div className="stage-card rounded-2xl p-4 space-y-3">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                    Velocità Audio & Durata Clip Globali
+                  </div>
+
+                  {/* Velocità Audio */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-white/75">Velocità Audio</span>
+                      {(gameState.rules?.gameMode === 'roulette' || gameState.rules?.gameMode === 'custom') && (
+                        <span className="text-[10px] font-bold text-fuchsia-200">
+                          {gameState.rules.gameMode === 'roulette' ? '🎲 Per round' : '🎛️ Per brano'}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`grid grid-cols-4 gap-1.5 ${
+                        gameState.rules?.gameMode === 'roulette' ? 'opacity-40 pointer-events-none' : ''
+                      }`}
+                    >
+                      {GLOBAL_PLAYBACK_RATES.map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => sendAction({ type: 'set_room_rules', playbackRate: rate })}
+                          className={`py-1.5 rounded-lg text-xs font-black cursor-pointer transition ${
+                            (gameState.rules?.playbackRate ?? 1) === rate
+                              ? 'bg-fuchsia-600 text-white shadow'
+                              : 'bg-white/10 text-white/75'
+                          }`}
+                        >
+                          {rate}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Durata Clip */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-white/75">Durata Clip</span>
+                      {gameState.rules?.gameMode === 'progressive' && (
+                        <span className="rounded bg-cyan-500/20 border border-cyan-400/45 px-1.5 py-0.5 text-[10px] font-extrabold text-cyan-200">
+                          Gestita a step: 1s→15s
+                        </span>
+                      )}
+                      {(gameState.rules?.gameMode === 'roulette' || gameState.rules?.gameMode === 'custom') && (
+                        <span className="text-[10px] font-bold text-fuchsia-200">
+                          {gameState.rules.gameMode === 'roulette' ? '🎲 Per round' : '🎛️ Per brano'}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`grid grid-cols-4 gap-1.5 ${
+                        gameState.rules?.gameMode === 'progressive' || gameState.rules?.gameMode === 'roulette'
+                          ? 'opacity-40 pointer-events-none'
+                          : ''
+                      }`}
+                    >
+                      {GLOBAL_CLIP_DURATIONS.map((dur) => {
+                        const label = formatClipDurationLabel(dur);
+                        const selected = (gameState.rules?.clipDuration ?? 15) === dur;
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => sendAction({ type: 'set_room_rules', clipDuration: dur })}
+                            className={`py-1.5 rounded-lg text-xs font-black cursor-pointer transition ${
+                              selected ? 'bg-cyan-400 text-slate-950 shadow' : 'bg-white/10 text-white/75'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -1377,8 +1510,8 @@ export function DirectorView({
                             <span>
                               {opt.emoji} {opt.label}
                             </span>
-                            {opt.timeLimitSec && (
-                              <span className="text-[10px] font-mono text-amber-300">{opt.timeLimitSec}s</span>
+                            {opt.badgeText && (
+                              <span className="text-[10px] font-mono text-amber-300">{opt.badgeText}</span>
                             )}
                           </div>
                           <div className="text-[10px] text-white/60 mt-0.5 leading-snug">{opt.shortDesc}</div>

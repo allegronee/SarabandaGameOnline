@@ -159,8 +159,10 @@ export const YouTubeOfficialPlayer = forwardRef<YouTubeOfficialPlayerHandle, You
             player.setVolume(propsRef.current.volume);
           }
           if (typeof overrideStartSec === 'number') {
-            clipStartAnchorRef.current = overrideStartSec;
+            clipStartAnchorRef.current = Math.max(0, overrideStartSec);
             player.seekTo(Math.max(0, overrideStartSec), true);
+          } else if (clipStartAnchorRef.current === null) {
+            clipStartAnchorRef.current = safeGetTime();
           }
           safeApplyRate(player, rate);
           player.playVideo();
@@ -428,6 +430,11 @@ export const YouTubeOfficialPlayer = forwardRef<YouTubeOfficialPlayerHandle, You
       safeApplyRate(player, playbackRate);
     }, [playbackRate]);
 
+    // Reset clip stop trigger whenever durationSeconds changes (e.g. Progressive step 1s -> 2s -> 4s -> 8s -> 15s)
+    useEffect(() => {
+      clipTriggeredRef.current = false;
+    }, [durationSeconds]);
+
     // Accurate currentTime reporting & durationSeconds auto-stop (monitored ONLY while YT.PlayerState.PLAYING!)
     useEffect(() => {
       const timer = window.setInterval(() => {
@@ -448,7 +455,6 @@ export const YouTubeOfficialPlayer = forwardRef<YouTubeOfficialPlayerHandle, You
           !clipTriggeredRef.current &&
           clipStartAnchorRef.current !== null
         ) {
-          // Account for playbackRate: wall-clock elapsed vs media elapsed — monitor media currentTime cleanly!
           const mediaElapsed = cur - clipStartAnchorRef.current;
           if (mediaElapsed >= limitSec) {
             clipTriggeredRef.current = true;
@@ -460,7 +466,7 @@ export const YouTubeOfficialPlayer = forwardRef<YouTubeOfficialPlayerHandle, You
             propsRef.current.onDurationReached?.(cur);
           }
         }
-      }, 120);
+      }, 60);
 
       return () => window.clearInterval(timer);
     }, []);

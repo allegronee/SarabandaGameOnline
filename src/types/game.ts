@@ -3,6 +3,15 @@ export type EmbedStatus = 'untested' | 'ok' | 'error';
 export const SUPPORTED_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export type PlaybackRate = (typeof SUPPORTED_PLAYBACK_RATES)[number];
 
+export const GLOBAL_PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
+export type GlobalPlaybackRate = (typeof GLOBAL_PLAYBACK_RATES)[number];
+
+export const GLOBAL_CLIP_DURATIONS = [5, 15, 30, null] as const;
+export type GlobalClipDuration = (typeof GLOBAL_CLIP_DURATIONS)[number];
+
+export const PROGRESSIVE_CLIP_STEPS = [1, 2, 4, 8, 15] as const;
+export const PROGRESSIVE_SCORE_FACTORS = [1, 0.85, 0.7, 0.55, 0.4] as const;
+
 /**
  * Lightweight track metadata ONLY (100% YouTube IFrame API compliant — zero audio files or streams stored).
  */
@@ -34,15 +43,11 @@ export type ControlMode = 'host' | 'auto';
 export type RoundType = 'classic' | '7x30';
 export type GameModeId =
   | 'classic'
-  | 'custom'
-  | 'slow'
-  | 'turbo'
-  | 'speed'
-  | 'hardcore'
-  | 'blitz'
-  | 'flash'
+  | 'progressive'
   | 'one_shot'
-  | 'chorus_rush';
+  | 'chorus_rush'
+  | 'roulette'
+  | 'custom';
 export type ScoringModeId =
   | 'standard'
   | 'penalty'
@@ -58,7 +63,10 @@ export interface RoomRules {
   /** Active combinable scoring systems / modifiers */
   scoringModes: ScoringModeId[];
   basePoints: number;
-  blitzSeconds: number;
+  /** Global audio playback speed (0.5 | 1 | 1.5 | 2). Overridden per round/track in Roulette & Custom. */
+  playbackRate: GlobalPlaybackRate;
+  /** Global clip auto-stop duration in seconds (5 | 15 | 30 | null = Libera). Overridden in Progressive/Roulette/Custom. */
+  clipDuration: GlobalClipDuration;
 }
 
 export type GamePhase =
@@ -127,10 +135,22 @@ export interface RevealSyncState {
   seq: number;
 }
 
+export interface RouletteRoll {
+  playbackRate: GlobalPlaybackRate;
+  durationSeconds?: number;
+  pointsMultiplier: 1 | 2 | 3;
+}
+
 export interface ActiveRoundModifiers {
   playbackRate: PlaybackRate;
   durationSeconds?: number;
   pointsMultiplier: 1 | 2 | 3;
+  /** Active step index (0..4) when gameMode === 'progressive' */
+  progressiveStepIndex?: number;
+  /** Score multiplier percentage (e.g. 1.0 -> 0.4) when gameMode === 'progressive' */
+  progressiveScoreFactor?: number;
+  /** True when modifiers were rolled dynamically by Roulette (Caos) */
+  isRoulette?: boolean;
 }
 
 /** Public state broadcasted to TV & Player smartphones (NO YouTube IDs & NO spoilers before Reveal!) */

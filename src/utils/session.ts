@@ -1,4 +1,13 @@
-import type { ControlMode, GameModeId, GamePhase, Player, ScoringModeId, Slot7x30 } from '../types/game';
+import type {
+  ControlMode,
+  GameModeId,
+  GamePhase,
+  GlobalClipDuration,
+  GlobalPlaybackRate,
+  Player,
+  ScoringModeId,
+  Slot7x30,
+} from '../types/game';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 
@@ -35,6 +44,8 @@ export interface SavedHostSession {
   scoringMode?: ScoringModeId;
   scoringModes?: ScoringModeId[];
   basePoints?: number;
+  playbackRate?: GlobalPlaybackRate;
+  clipDuration?: GlobalClipDuration;
   phase: GamePhase;
   lockedPlayerIds: string[];
   finalistId: string | null;
@@ -253,9 +264,7 @@ export function loadHostSession(): SavedHostSession | null {
         controlMode: parsed.controlMode === 'auto' ? 'auto' : 'host',
         gameMode:
           parsed.gameMode &&
-          ['classic', 'custom', 'slow', 'turbo', 'speed', 'hardcore', 'blitz', 'flash', 'one_shot', 'chorus_rush'].includes(
-            parsed.gameMode
-          )
+          ['classic', 'progressive', 'one_shot', 'chorus_rush', 'roulette', 'custom'].includes(parsed.gameMode)
             ? parsed.gameMode
             : 'classic',
         scoringMode:
@@ -265,6 +274,12 @@ export function loadHostSession(): SavedHostSession | null {
             : 'standard',
         scoringModes: Array.isArray(parsed.scoringModes) ? parsed.scoringModes : undefined,
         basePoints: typeof parsed.basePoints === 'number' && parsed.basePoints >= 25 ? parsed.basePoints : 100,
+        playbackRate:
+          parsed.playbackRate && [0.5, 1, 1.5, 2].includes(parsed.playbackRate) ? parsed.playbackRate : 1,
+        clipDuration:
+          parsed.clipDuration === null || parsed.clipDuration === 5 || parsed.clipDuration === 15 || parsed.clipDuration === 30
+            ? parsed.clipDuration
+            : 15,
         phase: restoredPhase,
         lockedPlayerIds: Array.isArray(parsed.lockedPlayerIds) ? parsed.lockedPlayerIds : [],
         finalistId: typeof parsed.finalistId === 'string' ? parsed.finalistId : null,

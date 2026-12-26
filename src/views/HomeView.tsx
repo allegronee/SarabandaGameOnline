@@ -936,8 +936,8 @@ export function HomeView({
                         <span>
                           {m.emoji} {m.label}
                         </span>
-                        {m.timeLimitSec && (
-                          <span className="text-[10px] font-mono text-amber-300">{m.timeLimitSec}s</span>
+                        {m.badgeText && (
+                          <span className="text-[10px] font-mono text-amber-300">{m.badgeText}</span>
                         )}
                       </div>
                       <p className="text-[10px] text-white/60 leading-snug">{m.shortDesc}</p>

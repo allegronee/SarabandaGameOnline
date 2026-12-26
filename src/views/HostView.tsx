@@ -39,34 +39,44 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type {
-  BuzzTimingEntry,
-  ControlMode,
-  DirectorSecretState,
-  GameModeId,
-  GamePhase,
-  Player,
-  PublicGameState,
-  QuizChoice,
-  RevealSyncState,
-  RoomRules,
-  ScoringModeId,
-  Slot7x30,
-  Track,
+import {
+  GLOBAL_CLIP_DURATIONS,
+  GLOBAL_PLAYBACK_RATES,
+  PROGRESSIVE_CLIP_STEPS,
+  PROGRESSIVE_SCORE_FACTORS,
+  type BuzzTimingEntry,
+  type ControlMode,
+  type DirectorSecretState,
+  type GameModeId,
+  type GamePhase,
+  type GlobalClipDuration,
+  type GlobalPlaybackRate,
+  type Player,
+  type PublicGameState,
+  type QuizChoice,
+  type RevealSyncState,
+  type RoomRules,
+  type RouletteRoll,
+  type ScoringModeId,
+  type Slot7x30,
+  type Track,
 } from '../types/game';
 import {
   buildRandomCustomMix,
   computeCorrectPoints,
   computeWrongPenalty,
   describeScoringSimulation,
+  formatClipDurationLabel,
   formatScoringComboLabel,
   GAME_MODE_OPTIONS,
   getActiveScoringModes,
   getGameModeMeta,
-  getModeTimeLimitSec,
+  normalizeGlobalClipDuration,
+  normalizeGlobalPlaybackRate,
   normalizeScoringModes,
   QUICK_RULE_PRESETS,
   resolveTrackRoundModifiers,
+  rollRouletteRound,
   SCORING_MODE_OPTIONS,
   toggleScoringModeInList,
 } from '../utils/gameModes';
@@ -116,7 +126,6 @@ interface HostViewProps {
 }
 
 const AUTO_ANSWER_MS = 9000;
-const BLITZ_SECONDS = 15;
 const POINTS_7X30_WIN = 500;
 const POINTS_7X30_PER_SONG = 50;
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
@@ -144,15 +153,20 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     normalizeScoringModes(restored?.scoringModes, restored?.scoringMode)
   );
   const [basePoints, setBasePoints] = useState<number>(() => restored?.basePoints ?? 100);
+  const [globalPlaybackRate, setGlobalPlaybackRate] = useState<GlobalPlaybackRate>(() =>
+    normalizeGlobalPlaybackRate(restored?.playbackRate)
+  );
+  const [globalClipDuration, setGlobalClipDuration] = useState<GlobalClipDuration>(() =>
+    restored?.clipDuration !== undefined ? normalizeGlobalClipDuration(restored.clipDuration) : 15
+  );
+  const [progressiveStepIndex, setProgressiveStepIndex] = useState<number>(0);
+  const [rouletteRoll, setRouletteRoll] = useState<RouletteRoll | null>(() => rollRouletteRound());
   const [phase, setPhase] = useState<GamePhase>(() => restored?.phase ?? 'lobby');
   const [buzzedPlayerId, setBuzzedPlayerId] = useState<string | null>(null);
   const [buzzedReactionMs, setBuzzedReactionMs] = useState<number | null>(null);
   const [buzzTimings, setBuzzTimings] = useState<BuzzTimingEntry[]>([]);
   const [lockedPlayerIds, setLockedPlayerIds] = useState<string[]>(() => restored?.lockedPlayerIds ?? []);
   const [answerDeadlineMs, setAnswerDeadlineMs] = useState<number | null>(null);
-  const [blitzDeadlineMs, setBlitzDeadlineMs] = useState<number | null>(null);
-  const [blitzNowMs, setBlitzNowMs] = useState<number>(() => Date.now());
-  const blitzRemainingMsRef = useRef<number>(BLITZ_SECONDS * 1000);
   const [quizChoices, setQuizChoices] = useState<QuizChoice[] | null>(null);
   const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
   const [wrongPopupInfo, setWrongPopupInfo] = useState<WrongPopupInfo | null>(null);
@@ -177,9 +191,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       scoringMode: normalized[0] ?? 'standard',
       scoringModes: normalized,
       basePoints,
-      blitzSeconds: getModeTimeLimitSec(gameMode) ?? BLITZ_SECONDS,
+      playbackRate: globalPlaybackRate,
+      clipDuration: globalClipDuration,
     };
-  }, [gameMode, scoringModes, basePoints]);
+  }, [gameMode, scoringModes, basePoints, globalPlaybackRate, globalClipDuration]);
 
   // Stage preferences
   const [showVideoOnReveal, setShowVideoOnReveal] = useState(() => restored?.showVideoOnReveal ?? true);
@@ -252,6 +267,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       scoringMode: scoringModes[0] ?? 'standard',
       scoringModes,
       basePoints,
+      playbackRate: globalPlaybackRate,
+      clipDuration: globalClipDuration,
       phase,
       lockedPlayerIds,
       finalistId,
@@ -272,6 +289,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     gameMode,
     scoringModes,
     basePoints,
+    globalPlaybackRate,
+    globalClipDuration,
     phase,
     lockedPlayerIds,
     finalistId,
@@ -322,7 +341,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   // Compute public & secret states
   const publicState: PublicGameState = useMemo(() => {
     const is7x30 = phase.startsWith('7x30_');
-    const activeRound = resolveTrackRoundModifiers(currentTrack, rules);
+    const activeRound = resolveTrackRoundModifiers(currentTrack, rules, {
+      progressiveStepIndex,
+      rouletteRoll,
+    });
 
     return {
       roomCode,
@@ -343,7 +365,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       buzzedReactionMs,
       lockedPlayerIds,
       answerDeadlineMs,
-      blitzDeadlineMs,
+      blitzDeadlineMs: null,
       lastOutcome,
       revealedTrack:
         (phase === 'revealed' || phase === 'all_wrong') && currentTrack
@@ -390,7 +412,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     buzzedReactionMs,
     lockedPlayerIds,
     answerDeadlineMs,
-    blitzDeadlineMs,
+    progressiveStepIndex,
+    rouletteRoll,
     lastOutcome,
     currentTrack,
     revealSync,
@@ -480,6 +503,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     directorPlaying,
     directorBuffering,
     passAudioToTvOnReveal,
+    progressiveStepIndex,
+    rouletteRoll,
     publicState,
     directorSecret,
   });
@@ -503,6 +528,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     directorPlaying,
     directorBuffering,
     passAudioToTvOnReveal,
+    progressiveStepIndex,
+    rouletteRoll,
     publicState,
     directorSecret,
   };
@@ -589,48 +616,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   useEffect(() => {
     touchActivity();
   }, [phase, trackIndex, touchActivity]);
-
-  // Timed round countdown (Blitz 15s / Flash 5s / Chorus Rush 12s — runs while Regia audio is PLAYING!)
-  useEffect(() => {
-    const limitSec = getModeTimeLimitSec(gameMode);
-    if (!limitSec || phase !== 'playing' || !directorPlaying) {
-      setBlitzDeadlineMs(null);
-      return;
-    }
-
-    const maxMs = limitSec * 1000;
-    const rem = Math.min(maxMs, Math.max(800, blitzRemainingMsRef.current));
-    const deadline = Date.now() + rem;
-    setBlitzDeadlineMs(deadline);
-    setBlitzNowMs(Date.now());
-
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      const left = Math.max(0, deadline - now);
-      blitzRemainingMsRef.current = left;
-      setBlitzNowMs(now);
-
-      if (left <= 0) {
-        window.clearInterval(timer);
-        setDirectorPlaying(false);
-        sfx.playTimeUp();
-        setBlitzDeadlineMs(null);
-        setBuzzedPlayerId(null);
-        setQuizChoices(null);
-        setWrongPopupInfo({ remainingPlayersCount: 0, isTimeout: true });
-        setLastOutcome({
-          eventId: `ev_${Date.now().toString(36)}`,
-          type: 'timeout',
-          message: 'NESSUNO HA INDOVINATO!',
-        });
-        setPhase('all_wrong');
-      }
-    }, 100);
-
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [gameMode, phase, directorPlaying]);
 
   // Admin Telemetry registration & heartbeat
   useEffect(() => {
@@ -725,8 +710,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setRevealSync(null);
       setDirectorPlaying(false);
       setDirectorCurrentTime(tr.startTime || 0);
-      blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
-      setBlitzDeadlineMs(null);
+      setProgressiveStepIndex(0);
+      setRouletteRoll(rollRouletteRound());
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
       phaseOpenedPerfRef.current = openPlayingImmediately ? performance.now() : null;
@@ -769,8 +754,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         setWrongPopupInfo(null);
         setClipEndedNotice(false);
         setRevealSync(null);
-        blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
-        setBlitzDeadlineMs(null);
         playStartPerfRef.current = performance.now();
         firstBuzzPerfRef.current = null;
         phaseOpenedPerfRef.current = performance.now();
@@ -822,14 +805,26 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setClipEndedNotice(false);
     setRevealSync(null);
     setDirectorCurrentTime(tr.startTime || 0);
-    blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
-    setBlitzDeadlineMs(null);
+    setProgressiveStepIndex(0);
     playStartPerfRef.current = performance.now();
     firstBuzzPerfRef.current = null;
     phaseOpenedPerfRef.current = performance.now();
     setPhase('playing');
     setDirectorCommandSeq((s) => s + 1);
   }, [clearAutoTimer]);
+
+  const handleAdvanceProgressiveStep = useCallback((notifyDirector = false) => {
+    setClipEndedNotice(false);
+    setProgressiveStepIndex((prev) => Math.min(PROGRESSIVE_CLIP_STEPS.length - 1, prev + 1));
+    if (liveRef.current.phase === 'ready' || liveRef.current.phase === 'wrong_pause') {
+      setWrongPopupInfo(null);
+      setLastOutcome(null);
+      setPhase('playing');
+    }
+    if (notifyDirector) {
+      setDirectorCommandSeq((s) => s + 1);
+    }
+  }, []);
 
   const handleReveal = useCallback(
     (opts?: { forceVideo?: boolean; currentTime?: number; sentAt?: number; audioOnTv?: boolean }) => {
@@ -867,7 +862,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const effectiveReactMs = overrideReactionMs !== undefined ? overrideReactionMs : reactMs;
       const winner = plist.find((p) => p.id === effectivePid);
       const tr = list[idx] ?? null;
-      const { pointsMultiplier } = resolveTrackRoundModifiers(tr, activeRules);
+      const { pointsMultiplier, progressiveScoreFactor } = resolveTrackRoundModifiers(tr, activeRules, {
+        progressiveStepIndex: liveRef.current.progressiveStepIndex,
+        rouletteRoll: liveRef.current.rouletteRoll,
+      });
       sfx.playCorrect();
       confetti({ particleCount: pointsMultiplier > 1 ? 110 : 70, spread: 70, origin: { y: 0.65 } });
 
@@ -882,6 +880,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           leaderScoreBefore,
           wrongAttemptsThisRound: currentLocked.length,
           pointsMultiplier,
+          progressiveScoreFactor,
         });
 
         setPlayers((prev) =>
@@ -912,7 +911,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       }
       setBuzzedPlayerId(null);
       setQuizChoices(null);
-      setBlitzDeadlineMs(null);
       setAutoAdvancePaused(false);
       setClipEndedNotice(false);
       setRevealSync(buildRevealSyncPayload(tr, revealTiming?.currentTime, revealTiming?.sentAt));
@@ -1442,19 +1440,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         case 'clip_duration_reached': {
           setDirectorPlaying(false);
           setClipEndedNotice(true);
-          if (liveRef.current.phase === 'playing' && getModeTimeLimitSec(liveRef.current.rules.gameMode)) {
-            sfx.playTimeUp();
-            setBlitzDeadlineMs(null);
-            setBuzzedPlayerId(null);
-            setQuizChoices(null);
-            setWrongPopupInfo({ remainingPlayersCount: 0, isTimeout: true });
-            setLastOutcome({
-              eventId: `ev_${Date.now().toString(36)}`,
-              type: 'timeout',
-              message: 'NESSUNO HA INDOVINATO!',
-            });
-            setPhase('all_wrong');
-          }
+          break;
+        }
+        case 'advance_progressive_step': {
+          handleAdvanceProgressiveStep(false);
           break;
         }
         case 'next_track':
@@ -1616,8 +1605,14 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         case 'set_room_rules':
           if (action.gameMode) {
             setGameMode(action.gameMode);
-            const limit = getModeTimeLimitSec(action.gameMode);
-            if (limit) blitzRemainingMsRef.current = limit * 1000;
+            if (action.gameMode === 'progressive') setProgressiveStepIndex(0);
+            if (action.gameMode === 'roulette') setRouletteRoll(rollRouletteRound());
+          }
+          if (action.playbackRate !== undefined) {
+            setGlobalPlaybackRate(normalizeGlobalPlaybackRate(action.playbackRate));
+          }
+          if (action.clipDuration !== undefined) {
+            setGlobalClipDuration(normalizeGlobalClipDuration(action.clipDuration));
           }
           if (action.scoringModes && action.scoringModes.length > 0) {
             setScoringModes(normalizeScoringModes(action.scoringModes));
@@ -1676,6 +1671,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       handle7x30Abort,
       handle7x30Correct,
       handle7x30Pass,
+      handleAdvanceProgressiveStep,
       handleJudgeCorrect,
       handleJudgeWrong,
       handlePause,
@@ -1956,7 +1952,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const buzzedPlayer = players.find((p) => p.id === buzzedPlayerId) ?? null;
   const is7x30Phase = phase.startsWith('7x30_');
   const isGameFullscreen = isFullscreen && phase !== 'lobby';
-  const currentRound = resolveTrackRoundModifiers(currentTrack, rules);
+  const currentRound = resolveTrackRoundModifiers(currentTrack, rules, {
+    progressiveStepIndex,
+    rouletteRoll,
+  });
   const scoringSim = describeScoringSimulation(rules);
 
   // TV mounts official visible YouTube player STRICTLY ONLY during REVEAL!
@@ -2410,6 +2409,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         {controlMode === 'host' ? 'Conduttore' : 'Quiz Auto'} • {getGameModeMeta(gameMode).emoji}{' '}
                         {getGameModeMeta(gameMode).label} • {formatScoringComboLabel(rules)}
                       </span>
+                      {currentRound.isRoulette && phase !== 'revealed' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-fuchsia-500/25 border border-fuchsia-400/55 px-2.5 py-0.5 text-[11px] font-extrabold text-fuchsia-100">
+                          🎲 Roulette
+                        </span>
+                      )}
                       {currentRound.pointsMultiplier > 1 && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-slate-950 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider shadow shadow-amber-400/40">
                           ⚡ PUNTI x{currentRound.pointsMultiplier}!
@@ -2428,7 +2432,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       )}
                       {currentRound.durationSeconds && phase !== 'revealed' && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-400/45 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-200">
-                          ⏱️ Clip {currentRound.durationSeconds}s
+                          {gameMode === 'progressive'
+                            ? `📈 Step ${(currentRound.progressiveStepIndex ?? 0) + 1}/${PROGRESSIVE_CLIP_STEPS.length} • ${currentRound.durationSeconds}s`
+                            : `⏱️ Clip ${currentRound.durationSeconds}s`}
                         </span>
                       )}
                     </div>
@@ -2572,7 +2578,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           )}
                           {clipEndedNotice && phase === 'playing' && (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 px-3 py-1 text-xs font-bold text-cyan-200">
-                              ⏱️ Fine clip raggiunta — Buzzer ancora aperti!
+                              {gameMode === 'progressive' &&
+                              (currentRound.progressiveStepIndex ?? 0) < PROGRESSIVE_CLIP_STEPS.length - 1
+                                ? `📈 Step ${currentRound.durationSeconds}s terminato — Sblocca ${
+                                    PROGRESSIVE_CLIP_STEPS[(currentRound.progressiveStepIndex ?? 0) + 1]
+                                  }s dalla Regia o prenota!`
+                                : `⏱️ Fine clip (${currentRound.durationSeconds}s) — Buzzer ancora aperti!`}
                             </span>
                           )}
                           {!directorBuffering && phase === 'playing' && (
@@ -2580,17 +2591,33 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" /> BUZZER APERTI!
                             </span>
                           )}
-                          {getModeTimeLimitSec(gameMode) && blitzDeadlineMs && phase === 'playing' && (
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 font-display text-sm font-extrabold tabular-nums ${
-                                blitzDeadlineMs - blitzNowMs <= 3500
-                                  ? 'bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse'
-                                  : 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                              }`}
-                            >
-                              <Clock className="w-3.5 h-3.5" />
-                              {Math.max(0, (blitzDeadlineMs - blitzNowMs) / 1000).toFixed(1)}s
-                            </span>
+                          {gameMode === 'progressive' && phase !== 'revealed' && (
+                            <div className="w-full flex items-center justify-center gap-1.5 pt-1">
+                              {PROGRESSIVE_CLIP_STEPS.map((sec, idx) => {
+                                const activeIdx = currentRound.progressiveStepIndex ?? 0;
+                                const isCurrent = idx === activeIdx;
+                                const isPast = idx < activeIdx;
+                                return (
+                                  <span
+                                    key={sec}
+                                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-mono font-extrabold transition ${
+                                      isCurrent
+                                        ? 'border-amber-300 bg-amber-400 text-slate-950 shadow'
+                                        : isPast
+                                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                        : 'border-white/10 bg-white/5 text-white/40'
+                                    }`}
+                                  >
+                                    {sec}s
+                                    {isCurrent && (
+                                      <span className="ml-1 font-sans text-[10px]">
+                                        ({Math.round(PROGRESSIVE_SCORE_FACTORS[idx] * 100)}%)
+                                      </span>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            </div>
                           )}
                           {phase === 'ready' && (
                             <span className="rounded-full bg-white/10 px-3.5 py-1 text-xs font-bold uppercase tracking-widest text-white/75">
@@ -3031,17 +3058,26 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         {QUICK_RULE_PRESETS.map((qp) => {
-                          const isSelected = gameMode === qp.gameMode;
+                          const activeScoring = getActiveScoringModes(rules);
+                          const isSelected =
+                            gameMode === qp.gameMode &&
+                            globalPlaybackRate === qp.playbackRate &&
+                            globalClipDuration === qp.clipDuration &&
+                            basePoints === qp.basePoints &&
+                            activeScoring.length === qp.scoringModes.length &&
+                            qp.scoringModes.every((m) => activeScoring.includes(m));
                           return (
                             <button
                               key={qp.id}
                               type="button"
                               onClick={() => {
                                 setGameMode(qp.gameMode);
+                                setGlobalPlaybackRate(qp.playbackRate);
+                                setGlobalClipDuration(qp.clipDuration);
                                 setScoringModes(normalizeScoringModes(qp.scoringModes));
                                 setBasePoints(qp.basePoints);
-                                const lim = getModeTimeLimitSec(qp.gameMode);
-                                if (lim) blitzRemainingMsRef.current = lim * 1000;
+                                if (qp.gameMode === 'progressive') setProgressiveStepIndex(0);
+                                if (qp.gameMode === 'roulette') setRouletteRoll(rollRouletteRound());
                               }}
                               className={`inline-flex items-center gap-1.5 rounded-xl border border-b-2 px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
                                 isSelected
@@ -3057,7 +3093,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
+                    {/* 6 Clean Non-Redundant Modes (3×2 Grid) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
                       {GAME_MODE_OPTIONS.map((opt, idx) => {
                         const active = gameMode === opt.id;
                         const modePalettes = [
@@ -3066,28 +3103,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             active: 'border-blue-300 border-b-blue-900 bg-blue-600 text-white shadow-xl shadow-blue-600/35 ring-2 ring-white/70',
                           },
                           {
-                            idle: 'border-amber-400/40 border-b-amber-800/80 bg-amber-500/20 hover:bg-amber-500/30',
-                            active: 'border-amber-200 border-b-amber-800 bg-amber-500 text-slate-950 shadow-xl shadow-amber-500/35 ring-2 ring-white/70',
-                          },
-                          {
-                            idle: 'border-violet-400/40 border-b-violet-800/80 bg-violet-600/20 hover:bg-violet-600/30',
-                            active: 'border-violet-200 border-b-violet-900 bg-violet-600 text-white shadow-xl shadow-violet-600/35 ring-2 ring-white/70',
-                          },
-                          {
-                            idle: 'border-pink-400/40 border-b-pink-800/80 bg-pink-600/20 hover:bg-pink-600/30',
-                            active: 'border-pink-200 border-b-pink-900 bg-pink-600 text-white shadow-xl shadow-pink-600/35 ring-2 ring-white/70',
-                          },
-                          {
-                            idle: 'border-emerald-400/40 border-b-emerald-800/80 bg-emerald-600/20 hover:bg-emerald-600/30',
-                            active: 'border-emerald-200 border-b-emerald-900 bg-emerald-500 text-slate-950 shadow-xl shadow-emerald-500/35 ring-2 ring-white/70',
+                            idle: 'border-cyan-400/40 border-b-cyan-800/80 bg-cyan-600/20 hover:bg-cyan-600/30',
+                            active: 'border-cyan-200 border-b-cyan-900 bg-cyan-500 text-slate-950 shadow-xl shadow-cyan-500/35 ring-2 ring-white/70',
                           },
                           {
                             idle: 'border-rose-400/40 border-b-rose-800/80 bg-rose-600/20 hover:bg-rose-600/30',
                             active: 'border-rose-200 border-b-rose-900 bg-rose-600 text-white shadow-xl shadow-rose-600/35 ring-2 ring-white/70',
-                          },
-                          {
-                            idle: 'border-cyan-400/40 border-b-cyan-800/80 bg-cyan-600/20 hover:bg-cyan-600/30',
-                            active: 'border-cyan-200 border-b-cyan-900 bg-cyan-500 text-slate-950 shadow-xl shadow-cyan-500/35 ring-2 ring-white/70',
                           },
                           {
                             idle: 'border-orange-400/40 border-b-orange-800/80 bg-orange-600/20 hover:bg-orange-600/30',
@@ -3098,8 +3119,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             active: 'border-fuchsia-200 border-b-fuchsia-900 bg-fuchsia-600 text-white shadow-xl shadow-fuchsia-600/35 ring-2 ring-white/70',
                           },
                           {
-                            idle: 'border-indigo-400/40 border-b-indigo-800/80 bg-indigo-600/20 hover:bg-indigo-600/30',
-                            active: 'border-indigo-200 border-b-indigo-900 bg-indigo-500 text-white shadow-xl shadow-indigo-500/35 ring-2 ring-white/70',
+                            idle: 'border-amber-400/40 border-b-amber-800/80 bg-amber-500/20 hover:bg-amber-500/30',
+                            active: 'border-amber-200 border-b-amber-800 bg-amber-500 text-slate-950 shadow-xl shadow-amber-500/35 ring-2 ring-white/70',
                           },
                         ];
                         const pal = modePalettes[idx % modePalettes.length];
@@ -3110,20 +3131,19 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             onClick={() => {
                               setGameMode(opt.id);
                               setScoringModes(normalizeScoringModes(opt.suggestedScoringModes));
-                              if (opt.timeLimitSec) {
-                                blitzRemainingMsRef.current = opt.timeLimitSec * 1000;
-                              }
+                              if (opt.id === 'progressive') setProgressiveStepIndex(0);
+                              if (opt.id === 'roulette') setRouletteRoll(rollRouletteRound());
                             }}
-                            className={`rounded-2xl border border-b-4 p-3.5 text-left transition cursor-pointer active:translate-y-0.5 flex flex-col justify-between min-h-[108px] ${
+                            className={`rounded-2xl border border-b-4 p-4 text-left transition cursor-pointer active:translate-y-0.5 flex flex-col justify-between min-h-[112px] ${
                               active ? pal.active : `${pal.idle} text-white`
                             }`}
                           >
                             <div className="flex items-start justify-between gap-1.5">
                               <span className="text-2xl leading-none">{opt.emoji}</span>
-                              <div className="flex items-center gap-1">
-                                {opt.timeLimitSec && (
-                                  <span className="rounded-lg bg-black/30 px-1.5 py-0.5 text-[10px] font-mono font-extrabold">
-                                    {opt.timeLimitSec}s
+                              <div className="flex items-center gap-1.5">
+                                {opt.badgeText && (
+                                  <span className="rounded-lg bg-black/30 px-2 py-0.5 text-[10px] font-mono font-extrabold">
+                                    {opt.badgeText}
                                   </span>
                                 )}
                                 {active && (
@@ -3133,10 +3153,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                 )}
                               </div>
                             </div>
-                            <div className="mt-2">
-                              <div className="font-display text-sm font-black leading-tight">{opt.label}</div>
+                            <div className="mt-2.5">
+                              <div className="font-display text-base font-black leading-tight">{opt.label}</div>
                               <p
-                                className={`text-[11px] mt-1 leading-snug ${
+                                className={`text-xs mt-1 leading-snug ${
                                   active ? 'opacity-90 font-semibold' : 'text-white/70'
                                 }`}
                               >
@@ -3168,7 +3188,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     )}
                   </div>
 
-                  {/* Scoring, Control Mode & Audio Routing Card */}
+                  {/* Scoring, Control Mode, Global Speed/Duration & Audio Routing Card */}
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2 font-display text-lg font-extrabold text-white">
@@ -3188,6 +3208,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       </div>
                     </div>
 
+                    {/* Row 1: Conduzione | Punti Base | Audio al Reveal */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
@@ -3268,6 +3289,117 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         </button>
                       </div>
                     </div>
+
+                    {/* Row 2: Global Selectors — VELOCITÀ AUDIO & DURATA CLIP */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {/* VELOCITÀ AUDIO */}
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
+                            Velocità Audio
+                          </span>
+                          {(gameMode === 'roulette' || gameMode === 'custom') && (
+                            <span className="rounded-md bg-fuchsia-500/20 border border-fuchsia-400/40 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200">
+                              {gameMode === 'roulette'
+                                ? '🎲 Gestita a sorpresa per round'
+                                : '🎛️ Sovrascrivibile per singolo brano'}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className={`grid grid-cols-4 gap-1.5 transition ${
+                            gameMode === 'roulette' ? 'opacity-45 pointer-events-none' : ''
+                          }`}
+                        >
+                          {GLOBAL_PLAYBACK_RATES.map((rate) => {
+                            const selected = globalPlaybackRate === rate;
+                            return (
+                              <button
+                                key={rate}
+                                type="button"
+                                disabled={gameMode === 'roulette'}
+                                onClick={() => setGlobalPlaybackRate(rate)}
+                                className={`rounded-xl py-2 text-xs font-black cursor-pointer transition ${
+                                  selected
+                                    ? rate < 1
+                                      ? 'bg-violet-500 text-white shadow'
+                                      : rate > 1
+                                      ? 'bg-pink-500 text-white shadow'
+                                      : 'bg-fuchsia-600 text-white shadow'
+                                    : 'bg-white/6 text-white/75 hover:bg-white/12'
+                                }`}
+                              >
+                                {rate}x
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* DURATA CLIP */}
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
+                            Durata Clip
+                          </span>
+                          {gameMode === 'progressive' && (
+                            <span className="rounded-md bg-cyan-500/20 border border-cyan-400/50 px-2 py-0.5 text-[10px] font-extrabold text-cyan-200">
+                              📈 Gestita a step: 1s→15s
+                            </span>
+                          )}
+                          {(gameMode === 'roulette' || gameMode === 'custom') && (
+                            <span className="rounded-md bg-fuchsia-500/20 border border-fuchsia-400/40 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200">
+                              {gameMode === 'roulette'
+                                ? '🎲 Gestita a sorpresa per round'
+                                : '🎛️ Sovrascrivibile per singolo brano'}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className={`grid grid-cols-4 gap-1.5 transition ${
+                            gameMode === 'progressive' || gameMode === 'roulette'
+                              ? 'opacity-40 pointer-events-none'
+                              : ''
+                          }`}
+                        >
+                          {GLOBAL_CLIP_DURATIONS.map((dur) => {
+                            const selected = globalClipDuration === dur;
+                            const label = formatClipDurationLabel(dur);
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                disabled={gameMode === 'progressive' || gameMode === 'roulette'}
+                                onClick={() => setGlobalClipDuration(dur)}
+                                className={`rounded-xl py-2 text-xs font-black cursor-pointer transition ${
+                                  selected
+                                    ? 'bg-cyan-400 text-slate-950 shadow'
+                                    : 'bg-white/6 text-white/75 hover:bg-white/12'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(gameMode === 'roulette' || gameMode === 'custom') && (
+                      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-[11px] text-white/70">
+                        {gameMode === 'roulette' ? (
+                          <span>
+                            🎲 In modalità <strong>Roulette (Caos)</strong> velocità, durata clip e moltiplicatore
+                            vengono estratti automaticamente a sorpresa ad ogni round.
+                          </span>
+                        ) : (
+                          <span>
+                            🎛️ In modalità <strong>Personalizzata (Mix)</strong> i valori selezionati qui fungono da
+                            base e possono essere personalizzati su ogni singolo brano nello Step 2.
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Combinable Scoring Modifier Cards */}
                     <div className="space-y-2">
@@ -3356,7 +3488,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       onSelectTrack={(i) => setTrackIndex(i)}
                       account={account}
                       onRequestLogin={() => setShowAuthModal(true)}
-                      defaultPlaybackRate={getGameModeMeta(gameMode).defaultPlaybackRate ?? 1}
+                      defaultPlaybackRate={globalPlaybackRate}
                       isCustomMixMode={gameMode === 'custom'}
                       onEnableCustomMix={() => setGameMode('custom')}
                       defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
@@ -3436,6 +3568,19 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             className="rounded-xl border border-fuchsia-400/45 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 px-3 py-1.5 font-bold text-fuchsia-100 cursor-pointer transition"
                           >
                             {getGameModeMeta(gameMode).emoji} {getGameModeMeta(gameMode).label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLobbyStep('rules')}
+                            className="rounded-xl border border-violet-400/45 bg-violet-500/15 hover:bg-violet-500/25 px-3 py-1.5 font-bold text-violet-100 cursor-pointer transition"
+                          >
+                            {gameMode === 'roulette'
+                              ? '🎲 Velocità/Clip Casuali'
+                              : `⚡ ${globalPlaybackRate}x • ${
+                                  gameMode === 'progressive'
+                                    ? '📈 1s→15s'
+                                    : `⏱️ ${formatClipDurationLabel(globalClipDuration)}`
+                                }`}
                           </button>
                           <button
                             type="button"
@@ -3617,7 +3762,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 }}
                 account={account}
                 onRequestLogin={() => setShowAuthModal(true)}
-                defaultPlaybackRate={getGameModeMeta(gameMode).defaultPlaybackRate ?? 1}
+                defaultPlaybackRate={globalPlaybackRate}
                 isCustomMixMode={gameMode === 'custom'}
                 onEnableCustomMix={() => setGameMode('custom')}
                 defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}

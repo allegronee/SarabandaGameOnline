@@ -2,6 +2,8 @@ import type {
   ControlMode,
   DirectorSecretState,
   GameModeId,
+  GlobalClipDuration,
+  GlobalPlaybackRate,
   PlaybackRate,
   Player,
   PublicGameState,
@@ -25,6 +27,7 @@ export type DirectorAction =
       embedError?: string | null;
     }
   | { type: 'clip_duration_reached' }
+  | { type: 'advance_progressive_step' }
   | { type: 'next_track' }
   | { type: 'prev_track' }
   | { type: 'select_track'; index: number }
@@ -79,6 +82,8 @@ export type DirectorAction =
       scoringMode?: ScoringModeId;
       scoringModes?: ScoringModeId[];
       basePoints?: number;
+      playbackRate?: GlobalPlaybackRate;
+      clipDuration?: GlobalClipDuration;
     }
   | { type: 'toggle_video_reveal' }
   | { type: 'toggle_pass_audio_to_tv' }

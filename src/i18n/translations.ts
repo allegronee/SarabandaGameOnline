@@ -24,7 +24,7 @@ const it: TranslationDictionary = {
   'home.heroTitlePrefix': 'Il palco di',
   'home.heroTitleSuffix': ', con smartphone come buzzer!',
   'home.heroSubtitle':
-    'Sfida gli amici dal vivo sul grande schermo usando lo smartphone come buzzer. Regia audio ufficiale YouTube, 10 modalità con velocità 0.5x–2x, clip temporizzate, playlist della Community e gran finale 7x30!',
+    'Sfida gli amici dal vivo sul grande schermo usando lo smartphone come buzzer. Regia audio ufficiale YouTube, 6 modalità (tra cui Progressiva e Roulette), velocità 0.5x–2x, durata clip globale, playlist Community e gran finale 7x30!',
   'home.createNewMatch': 'CREA NUOVA PARTITA',
   'home.gamePinPlaceholder': 'GAME PIN',
   'home.joinNow': 'Entra!',
@@ -99,7 +99,7 @@ const en: TranslationDictionary = {
   'home.heroTitlePrefix': 'Welcome to',
   'home.heroTitleSuffix': ', with smartphones as live buzzers!',
   'home.heroSubtitle':
-    'Challenge friends live on the big screen using smartphones as buzzers. Official YouTube Director audio, 10 modes with 0.5x–2x speed, timed clips, Community playlists, and the 7x30 finale!',
+    'Challenge friends live on the big screen using smartphones as buzzers. Official YouTube Director audio, 6 distinct modes (including Progressive & Roulette), global 0.5x–2x speed & clip duration, Community playlists, and the 7x30 finale!',
   'home.createNewMatch': 'CREATE NEW GAME',
   'home.gamePinPlaceholder': 'GAME PIN',
   'home.joinNow': 'Join!',
@@ -174,7 +174,7 @@ const es: TranslationDictionary = {
   'home.heroTitlePrefix': 'El escenario de',
   'home.heroTitleSuffix': ', con el móvil como pulsador!',
   'home.heroSubtitle':
-    'Desafía a tus amigos en vivo usando el teléfono como pulsador. Control de audio oficial de YouTube, 10 modos con velocidad 0.5x–2x, clips con tiempo, playlists de la Comunidad y la gran final 7x30.',
+    'Desafía a tus amigos en vivo usando el teléfono como pulsador. Control de audio oficial de YouTube, 6 modos (Progresivo y Ruleta), velocidad 0.5x–2x, duración de clip global, playlists de la Comunidad y la gran final 7x30.',
   'home.createNewMatch': 'CREAR NUEVA PARTIDA',
   'home.gamePinPlaceholder': 'PIN SALA',
   'home.joinNow': '¡Entrar!',
@@ -249,7 +249,7 @@ const fr: TranslationDictionary = {
   'home.heroTitlePrefix': 'La scène de',
   'home.heroTitleSuffix': ', avec vos smartphones comme buzzers !',
   'home.heroSubtitle':
-    'Défiez vos amis en direct sur grand écran avec votre téléphone comme buzzer. Régie audio officielle YouTube, 10 modes avec vitesse 0.5x–2x, clips minutés, playlists Communauté et finale 7x30 !',
+    'Défiez vos amis en direct sur grand écran avec votre téléphone comme buzzer. Régie audio officielle YouTube, 6 modes (Progressif & Roulette), vitesse 0.5x–2x, durée des clips, playlists Communauté et finale 7x30 !',
   'home.createNewMatch': 'CRÉER UNE PARTIE',
   'home.gamePinPlaceholder': 'CODE PIN',
   'home.joinNow': 'Rejoindre',
@@ -324,7 +324,7 @@ const de: TranslationDictionary = {
   'home.heroTitlePrefix': 'Die Bühne von',
   'home.heroTitleSuffix': ', mit Smartphones als Buzzer!',
   'home.heroSubtitle':
-    'Fordere Freunde live auf dem großen Bildschirm heraus und nutze dein Smartphone als Buzzer. Offizieller YouTube-Regie-Player, 10 Modi mit 0.5x–2x Tempo, zeitgesteuerte Clips, Community-Playlists und 7x30-Finale!',
+    'Fordere Freunde live auf dem großen Bildschirm heraus und nutze dein Smartphone als Buzzer. Offizieller YouTube-Regie-Player, 6 Modi (Progressiv & Roulette), globales 0.5x–2x Tempo & Clip-Dauer, Community-Playlists und 7x30-Finale!',
   'home.createNewMatch': 'NEUES SPIEL ERSTELLEN',
   'home.gamePinPlaceholder': 'SPIEL-PIN',
   'home.joinNow': 'Beitreten',
