@@ -1,4 +1,5 @@
 import type { ControlMode, GamePhase } from '../types/game';
+import { DEFAULT_OWNER_ADMIN, verifyAdminAccountCredentials } from './accounts';
 import {
   checkRateLimit,
   clearRateLimit,
@@ -10,6 +11,7 @@ import {
 const TELEMETRY_KEY = 'sarabanda_admin_telemetry_v1';
 const ADMIN_HASH_KEY = 'sarabanda_admin_pass_hash_v1';
 const ADMIN_AUTH_SESSION_KEY = 'sarabanda_admin_unlocked_v1';
+const ADMIN_RESET_VERSION_KEY = 'songuess_admin_reset_v2';
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000; // 30-minute idle session timeout
 const ADMIN_CLOSE_CMD_KEY = 'sarabanda_admin_close_cmd_v1';
 const STALE_ROOM_MS = 45 * 1000;
@@ -17,10 +19,20 @@ const MAX_ROOMS_LOG = 150;
 const MAX_EVENTS_LOG = 400;
 
 /**
- * Precomputed SHA-256 hash of the initial Admin password (never stored in plaintext in bundle).
- * Auto-upgrades to PBKDF2-SHA256 (120k iterations) on first login or password change.
+ * PBKDF2-SHA256 hash of the freshly provisioned Owner Admin password.
  */
-const INITIAL_ADMIN_LEGACY_HASH = '84b24560ba3372add91ad9525d6a14f7b7f8ff22361f5269366a8856122f96c3';
+const INITIAL_ADMIN_PBKDF2_HASH = DEFAULT_OWNER_ADMIN.passwordHash;
+
+function ensureAdminResetV2(): void {
+  try {
+    if (localStorage.getItem(ADMIN_RESET_VERSION_KEY) === '2') return;
+    localStorage.removeItem(ADMIN_HASH_KEY);
+    sessionStorage.removeItem(ADMIN_AUTH_SESSION_KEY);
+    localStorage.setItem(ADMIN_RESET_VERSION_KEY, '2');
+  } catch {
+    // ignore
+  }
+}
 
 export type RoomLifecycleStatus = 'waiting' | 'playing' | 'closed';
 
@@ -619,6 +631,7 @@ export function resetTelemetryStore(): void {
 // === ADMIN AUTH HELPERS (PBKDF2-SHA256 + Rate Limit + Session TTL) ===
 
 export function isAdminSessionUnlocked(): boolean {
+  ensureAdminResetV2();
   try {
     const raw = sessionStorage.getItem(ADMIN_AUTH_SESSION_KEY);
     if (!raw) return false;
@@ -641,30 +654,46 @@ export function lockAdminSession(): void {
   }
 }
 
-export async function verifyAdminPassword(inputPassword: string): Promise<boolean> {
+export async function verifyAdminPassword(
+  inputPassword: string,
+  adminIdentifier?: string
+): Promise<boolean> {
+  ensureAdminResetV2();
   const rlScope = 'admin_console_auth';
   const rl = checkRateLimit(rlScope);
   if (!rl.allowed) {
-    throw new Error(`Troppi tentativi Admin falliti. Riprova tra ${rl.waitSec} secondi.`);
+    throw new Error(`Troppi tentativi falliti. Riprova tra ${rl.waitSec} secondi.`);
   }
 
-  let storedHash = '';
-  try {
-    storedHash = localStorage.getItem(ADMIN_HASH_KEY) || '';
-  } catch {
-    // ignore
+  let ok = false;
+  let needsUpgrade = false;
+
+  // 1. If username or email is provided, validate against Admin user accounts first
+  if (adminIdentifier && adminIdentifier.trim()) {
+    const adminProfile = await verifyAdminAccountCredentials(adminIdentifier, inputPassword);
+    if (adminProfile) {
+      ok = true;
+    }
   }
-  const expectedHash = storedHash || INITIAL_ADMIN_LEGACY_HASH;
-  const { ok, needsUpgrade } = await verifyPasswordStrong(
-    inputPassword.trim(),
-    expectedHash,
-    'sarabanda-admin::'
-  );
+
+  // 2. Also validate against the master Admin Console password hash (supports password-only or matching master password)
+  if (!ok && (!adminIdentifier || !adminIdentifier.trim())) {
+    let storedHash = '';
+    try {
+      storedHash = localStorage.getItem(ADMIN_HASH_KEY) || '';
+    } catch {
+      // ignore
+    }
+    const expectedHash = storedHash || INITIAL_ADMIN_PBKDF2_HASH;
+    const res = await verifyPasswordStrong(inputPassword.trim(), expectedHash);
+    ok = res.ok;
+    needsUpgrade = res.needsUpgrade;
+  }
 
   if (!ok) {
     const { lockedSec } = recordRateLimitFailure(rlScope, 5, 60);
     if (lockedSec > 0) {
-      throw new Error(`Accesso Admin bloccato per ${lockedSec} secondi dopo troppi tentativi errati.`);
+      throw new Error(`Accesso bloccato per ${lockedSec} secondi dopo troppi tentativi errati.`);
     }
     return false;
   }

@@ -2697,7 +2697,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           {extractingSpecial === 'instrumental' || currentTrack?.instrumentalStatus === 'searching'
                             ? '🎹 Estrazione base...'
                             : currentTrack?.instrumentalStatus === 'dsp'
-                            ? '🎹 Strumentale (DSP)'
+                            ? '🎹 Strumentale'
                             : currentTrack?.instrumentalStatus === 'unavailable'
                             ? '🎹 Base N/D (originale)'
                             : '🎹 Strumentale'}
@@ -2714,7 +2714,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           {extractingSpecial === 'reverse' || currentTrack?.reverseStatus === 'searching'
                             ? '⏪ Preparazione Reverse...'
                             : currentTrack?.reverseStatus === 'pcm'
-                            ? '⏪ Reverse (PCM)'
+                            ? '⏪ Reverse'
                             : currentTrack?.reverseStatus === 'step'
                             ? '⏪ Reverse (A ritroso)'
                             : '⏪ Reverse'}
@@ -3422,8 +3422,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     {gameMode === 'instrumental' && (
                       <div className="rounded-2xl border border-pink-400/45 bg-pink-500/15 px-4 py-3 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>🎹 Strumentale DSP del Programma:</strong> carica qualsiasi brano originale YouTube o
-                          MP3 — il programma rimuove la voce in autonomia e mostra il video originale al reveal.
+                          <strong>🎹 Modalità Strumentale:</strong> scegli qualsiasi canzone — la voce viene rimossa
+                          durante il turno e torna originale alla rivelazione.
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">
@@ -3450,8 +3450,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     {gameMode === 'reverse' && (
                       <div className="rounded-2xl border border-violet-400/50 bg-violet-500/15 px-4 py-3 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>⏪ Reverse PCM del Programma:</strong> carica qualsiasi brano originale YouTube o MP3
-                          — il programma inverte l’audio in tempo reale (al reveal suona dritto originale!).
+                          <strong>⏪ Modalità Reverse:</strong> i brani vengono riprodotti al contrario durante il turno
+                          e tornano originali alla rivelazione.
                         </span>
                         {tracks.length > 0 && (
                           <div className="flex items-center gap-2 shrink-0">

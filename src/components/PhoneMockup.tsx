@@ -329,9 +329,9 @@ export function SonguessPhoneScreen({
             {demoBuzzMs
               ? `⚡ Prenotato in ${demoBuzzMs} ms!`
               : demoStyle === 'reverse'
-              ? '⏪ Reverse PCM in onda...'
+              ? '⏪ Reverse in onda...'
               : demoStyle === 'instrumental'
-              ? '🎹 Base strumentale DSP...'
+              ? '🎹 Solo strumentale...'
               : '🔴 Buzzer aperti sul palco!'}
           </div>
         </div>
@@ -390,7 +390,7 @@ export function SonguessPhoneScreen({
             <span className="rounded bg-amber-400 text-slate-950 px-1">x2</span>
           </div>
           <div className="font-display text-sm font-black text-white leading-tight truncate">Bohemian Rhapsody</div>
-          <div className="text-[10px] font-bold text-amber-200 truncate">Queen • ⏪ Reverse PCM</div>
+          <div className="text-[10px] font-bold text-amber-200 truncate">Queen • ⏪ Reverse</div>
         </div>
 
         {/* Live Interactive Timeline */}

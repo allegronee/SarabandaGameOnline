@@ -2785,9 +2785,9 @@ export function PlaylistEditor({
               <FileAudio className="w-9 h-9 text-cyan-300 mb-2" />
               <div className="font-bold text-sm text-cyan-100">Trascina qui i tuoi file audio MP3 / WAV / M4A</div>
               <p className="text-xs text-white/60 mt-1 max-w-md">
-                Riproduzione 100% locale senza caricamenti online — con supporto nativo per{' '}
-                <strong className="text-violet-300">Reverse PCM reale</strong> e{' '}
-                <strong className="text-pink-300">Strumentale DSP</strong>!
+                Riproduci subito i brani dal tuo dispositivo, compatibili anche con{' '}
+                <strong className="text-violet-300">Reverse</strong> e{' '}
+                <strong className="text-pink-300">Strumentale</strong>.
               </p>
             </div>
           </div>
@@ -3149,7 +3149,7 @@ export function PlaylistEditor({
               type="button"
               onClick={() => {
                 onChange(tracks.map((t) => ({ ...t, playStyle: 'instrumental' })));
-                flash('Tutti i brani impostati su 🎹 Strumentale DSP!');
+                flash('Tutti i brani impostati su 🎹 Strumentale!');
               }}
               className="shrink-0 rounded-lg border border-pink-400/35 bg-pink-500/15 hover:bg-pink-500/25 px-2 py-1 text-pink-200 cursor-pointer transition"
             >
@@ -3159,7 +3159,7 @@ export function PlaylistEditor({
               type="button"
               onClick={() => {
                 onChange(tracks.map((t) => ({ ...t, playStyle: 'reverse' })));
-                flash('Tutti i brani impostati su ⏪ Reverse PCM!');
+                flash('Tutti i brani impostati su ⏪ Reverse!');
               }}
               className="shrink-0 rounded-lg border border-violet-400/35 bg-violet-500/15 hover:bg-violet-500/25 px-2 py-1 text-violet-200 cursor-pointer transition"
             >
@@ -3442,17 +3442,17 @@ export function PlaylistEditor({
                       style === 'instrumental' && (
                         <span
                           className="inline-flex items-center rounded-md bg-pink-500/15 border border-pink-400/30 text-pink-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
-                          title="Base strumentale DSP pronta"
+                          title="Base strumentale pronta"
                         >
-                          ✓ DSP
+                          ✓ Pronta
                         </span>
                       )}
                     {track.reverseStatus === 'pcm' && style === 'reverse' && (
                       <span
                         className="inline-flex items-center rounded-md bg-violet-500/15 border border-violet-400/30 text-violet-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
-                        title="Traccia reverse PCM pronta"
+                        title="Traccia reverse pronta"
                       >
-                        ✓ PCM
+                        ✓ Pronta
                       </span>
                     )}
                   </div>
@@ -3535,7 +3535,7 @@ export function PlaylistEditor({
                         type="button"
                         onClick={() => handleVerifySingle(track.id)}
                         className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 px-2 py-1 text-[11px] cursor-pointer"
-                        title={track.embedError || 'Verifica embed YouTube'}
+                        title={track.embedError || 'Verifica disponibilità brano'}
                       >
                         {track.embedStatus === 'testing' && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />}
                         {track.embedStatus === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}

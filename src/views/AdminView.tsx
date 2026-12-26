@@ -12,20 +12,34 @@ import {
   Home,
   KeyRound,
   Lock,
+  Mail,
   Power,
   Radio,
   RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   ShieldCheck,
   Timer,
   Trash2,
   Tv,
+  User,
+  UserPlus,
   Users,
   X,
   Zap,
 } from 'lucide-react';
-import { listAccountSummaries, subscribeAccountChanges } from '../utils/accounts';
+import {
+  adminCreateUser,
+  adminDeleteUser,
+  adminFactoryResetAllAccounts,
+  adminResetAllStandardUsers,
+  adminResetUserPassword,
+  adminToggleUserRole,
+  listAccountSummaries,
+  subscribeAccountChanges,
+  type UserRole,
+} from '../utils/accounts';
 import { publishAdminCloseRoomRemote } from '../net/mqttRelay';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import {
@@ -100,6 +114,7 @@ function getEventBadge(type: TelemetryEvent['type']): { label: string; cls: stri
 
 export function AdminView({ onExitHome }: AdminViewProps) {
   const [unlocked, setUnlocked] = useState<boolean>(() => isAdminSessionUnlocked());
+  const [adminIdentInput, setAdminIdentInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -113,6 +128,19 @@ export function AdminView({ onExitHome }: AdminViewProps) {
   const [showPassChange, setShowPassChange] = useState(false);
   const [newPass, setNewPass] = useState('');
   const [adminNotice, setAdminNotice] = useState<string | null>(null);
+
+  // Admin Users Management State
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
+  const [showCreateUserForm, setShowCreateUserForm] = useState(false);
+  const [newUserUsername, setNewUserUsername] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserDisplayName, setNewUserDisplayName] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState<UserRole>('user');
+  const [userActionError, setUserActionError] = useState<string | null>(null);
+  const [resetPwUserId, setResetPwUserId] = useState<string | null>(null);
+  const [resetPwValue, setResetPwValue] = useState('');
 
   useEffect(() => {
     if (!unlocked) return;
@@ -182,18 +210,56 @@ export function AdminView({ onExitHome }: AdminViewProps) {
     setAuthError(null);
     setChecking(true);
     try {
-      const ok = await verifyAdminPassword(passwordInput);
+      const ok = await verifyAdminPassword(passwordInput, adminIdentInput);
       if (ok) {
         setUnlocked(true);
         setPasswordInput('');
+        setAdminIdentInput('');
         setStore(getTelemetrySnapshot());
+        setAccounts(listAccountSummaries());
       } else {
-        setAuthError('Password Admin errata.');
+        setAuthError('Credenziali Admin non valide.');
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Accesso temporaneamente bloccato.');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleAdminCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserActionError(null);
+    try {
+      const created = await adminCreateUser({
+        username: newUserUsername,
+        email: newUserEmail,
+        password: newUserPassword,
+        displayName: newUserDisplayName || newUserUsername,
+        role: newUserRole,
+      });
+      setAccounts(listAccountSummaries());
+      setNewUserUsername('');
+      setNewUserEmail('');
+      setNewUserDisplayName('');
+      setNewUserPassword('');
+      setNewUserRole('user');
+      setShowCreateUserForm(false);
+      flashNotice(`Account @${created.username} (${created.role === 'admin' ? 'Admin' : 'Utente'}) creato!`);
+    } catch (err) {
+      setUserActionError(err instanceof Error ? err.message : 'Errore creazione account.');
+    }
+  };
+
+  const handleResetSingleUserPw = async (userId: string) => {
+    setUserActionError(null);
+    try {
+      await adminResetUserPassword(userId, resetPwValue);
+      setResetPwUserId(null);
+      setResetPwValue('');
+      flashNotice('Password account aggiornata.');
+    } catch (err) {
+      setUserActionError(err instanceof Error ? err.message : 'Errore aggiornamento password.');
     }
   };
 
@@ -300,7 +366,25 @@ export function AdminView({ onExitHome }: AdminViewProps) {
             </p>
           </div>
 
-          <form onSubmit={handleUnlock} className="space-y-4">
+          <form onSubmit={handleUnlock} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1.5">
+                Username o Email Admin
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={adminIdentInput}
+                  onChange={(e) => setAdminIdentInput(e.target.value)}
+                  placeholder="es. admin_songuess o admin@..."
+                  autoComplete="username"
+                  autoFocus
+                  className="w-full rounded-2xl bg-black/45 border border-white/20 pl-10 pr-4 py-3 text-sm font-bold text-white placeholder:text-white/30 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1.5">
                 Password Admin
@@ -312,7 +396,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
                   placeholder="Inserisci password riservata"
-                  autoFocus
+                  autoComplete="current-password"
                   required
                   className="w-full rounded-2xl bg-black/45 border border-white/20 pl-10 pr-4 py-3 text-sm font-bold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
                 />
@@ -466,7 +550,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
                 if (window.confirm('Azzerare tutte le statistiche e lo storico stanze Admin?')) {
                   resetTelemetryStore();
                   setStore(getTelemetrySnapshot());
-                  flashNotice('Telemetria azzerata.');
+                  flashNotice('Statistiche azzerate.');
                 }
               }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-400/40 px-3 py-2 text-xs font-bold text-rose-200 cursor-pointer"
@@ -894,46 +978,346 @@ export function AdminView({ onExitHome }: AdminViewProps) {
           </div>
         )}
 
-        {/* === TAB 3: REGISTERED USERS === */}
-        {tab === 'users' && (
-          <div className="stage-card rounded-3xl p-5 space-y-3">
-            <h2 className="font-display text-lg font-bold text-white">Profili Utente Registrati</h2>
-            {accounts.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-xs text-white/55">
-                Nessun account utente registrato su questo dispositivo.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {accounts.map((acc) => (
-                  <div
-                    key={acc.id}
-                    className="rounded-2xl border border-white/10 bg-black/30 p-3.5 flex items-center justify-between gap-3"
+        {/* === TAB 3: REGISTERED USERS & ADMIN MANAGEMENT === */}
+        {tab === 'users' && (() => {
+          const filteredAccounts = accounts.filter((acc) => {
+            if (userRoleFilter !== 'all' && acc.role !== userRoleFilter) return false;
+            const q = userSearch.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              acc.username.toLowerCase().includes(q) ||
+              acc.email.toLowerCase().includes(q) ||
+              acc.displayName.toLowerCase().includes(q)
+            );
+          });
+          const adminCount = accounts.filter((a) => a.role === 'admin').length;
+          const standardCount = accounts.length - adminCount;
+
+          return (
+            <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    Gestione Utenti & Admin ({accounts.length})
+                  </h2>
+                  <p className="text-[11px] text-white/55">
+                    {adminCount} Admin • {standardCount} Utenti standard • Username ed email univoci
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCreateUserForm((v) => !v);
+                      setUserActionError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-500 hover:brightness-110 text-white px-3 py-1.5 text-xs font-extrabold cursor-pointer transition shadow"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <PlayerAvatar
-                        avatar={acc.avatar}
-                        name={acc.displayName}
-                        className="w-10 h-10 text-xl border border-fuchsia-400/40 bg-fuchsia-500/20"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm text-white break-words">{acc.displayName}</div>
-                        <div className="text-[11px] text-white/55">@{acc.username}</div>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-300">
-                        <Crown className="w-3.5 h-3.5" /> Lv.{acc.level}
-                      </div>
-                      <div className="text-[11px] text-white/60 font-mono">
-                        {acc.totalScore.toLocaleString('it-IT')} pt
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                    <UserPlus className="w-3.5 h-3.5" /> Nuovo Account
+                  </button>
+                  {standardCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Eliminare tutti i ${standardCount} utenti standard mantenendo gli Admin?`)) {
+                          const removed = adminResetAllStandardUsers();
+                          setAccounts(listAccountSummaries());
+                          flashNotice(`${removed} account standard rimossi.`);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-2.5 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Svuota Utenti
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Resettare TUTTI gli account e ripristinare solo il profilo Admin principale?'
+                        )
+                      ) {
+                        adminFactoryResetAllAccounts();
+                        setAccounts(listAccountSummaries());
+                        flashNotice('Account resettati: ripristinato solo il profilo Admin principale.');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-400/45 px-2.5 py-1.5 text-xs font-bold text-rose-200 cursor-pointer transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset Completo
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
-        )}
+
+              {userActionError && (
+                <div className="rounded-xl border border-rose-400/45 bg-rose-500/20 px-3.5 py-2 text-xs font-bold text-rose-200">
+                  {userActionError}
+                </div>
+              )}
+
+              {/* Inline Create User / Admin Form */}
+              {showCreateUserForm && (
+                <form
+                  onSubmit={handleAdminCreateUser}
+                  className="rounded-2xl border border-cyan-400/40 bg-black/45 p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between text-xs font-extrabold text-cyan-200">
+                    <span className="inline-flex items-center gap-1.5">
+                      <UserPlus className="w-4 h-4" /> Crea Nuovo Utente o Admin
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateUserForm(false)}
+                      className="text-white/55 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      value={newUserUsername}
+                      onChange={(e) => setNewUserUsername(e.target.value.replace(/\s+/g, '').slice(0, 24))}
+                      placeholder="Username univoco *"
+                      required
+                      minLength={3}
+                      className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400"
+                    />
+                    <input
+                      type="email"
+                      value={newUserEmail}
+                      onChange={(e) => setNewUserEmail(e.target.value.trim().slice(0, 120))}
+                      placeholder="Email univoca *"
+                      required
+                      className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400"
+                    />
+                    <input
+                      type="text"
+                      value={newUserDisplayName}
+                      onChange={(e) => setNewUserDisplayName(e.target.value.slice(0, 18))}
+                      placeholder="Nome visualizzato"
+                      className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-fuchsia-400"
+                    />
+                    <input
+                      type="password"
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value.slice(0, 64))}
+                      placeholder="Password (min. 6) *"
+                      required
+                      minLength={6}
+                      className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                    />
+                    <select
+                      value={newUserRole}
+                      onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+                      className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-fuchsia-400 cursor-pointer"
+                    >
+                      <option value="user">Ruolo: Utente</option>
+                      <option value="admin">Ruolo: Admin</option>
+                    </select>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs px-4 py-2 cursor-pointer transition"
+                    >
+                      Crea Account
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Search & Role Filter */}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Cerca per username, email o nome..."
+                    className="w-full rounded-xl bg-black/45 border border-white/12 pl-8 pr-8 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-cyan-400"
+                  />
+                  {userSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setUserSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { id: 'all', label: `Tutti (${accounts.length})` },
+                      { id: 'admin', label: `Admin (${adminCount})` },
+                      { id: 'user', label: `Utenti (${standardCount})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setUserRoleFilter(f.id)}
+                      className={`rounded-xl px-3 py-2 text-xs font-bold cursor-pointer transition ${
+                        userRoleFilter === f.id
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'bg-white/8 text-white/70 hover:bg-white/15'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredAccounts.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-xs text-white/55">
+                  Nessun account trovato con questi criteri.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {filteredAccounts.map((acc) => (
+                    <div
+                      key={acc.id}
+                      className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                        acc.role === 'admin'
+                          ? 'border-fuchsia-400/45 bg-fuchsia-950/20'
+                          : 'border-white/10 bg-black/30'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PlayerAvatar
+                            avatar={acc.avatar}
+                            name={acc.displayName}
+                            className="w-10 h-10 text-xl border border-fuchsia-400/40 bg-fuchsia-500/20 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-sm text-white truncate">{acc.displayName}</span>
+                              {acc.role === 'admin' && (
+                                <span className="rounded bg-fuchsia-500/30 border border-fuchsia-400/50 px-1.5 py-0.5 text-[9px] font-black uppercase text-fuchsia-200">
+                                  Admin
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-cyan-200/80 truncate">@{acc.username}</div>
+                            <div className="text-[10px] text-white/50 inline-flex items-center gap-1 truncate max-w-full">
+                              <Mail className="w-2.5 h-2.5 shrink-0" /> {acc.email}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-300">
+                            <Crown className="w-3.5 h-3.5" /> Lv.{acc.level}
+                          </div>
+                          <div className="text-[11px] text-white/65 font-mono">
+                            {acc.totalScore.toLocaleString('it-IT')} pt
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px] text-white/50 pt-1 border-t border-white/8">
+                        <span>
+                          {acc.gamesPlayed} partite • {acc.savedPlaylistsCount} scalette
+                        </span>
+                        <span>Ultimo accesso: {formatDateTime(acc.lastLoginAt)}</span>
+                      </div>
+
+                      {resetPwUserId === acc.id ? (
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <input
+                            type="password"
+                            value={resetPwValue}
+                            onChange={(e) => setResetPwValue(e.target.value)}
+                            placeholder="Nuova password (min. 6)"
+                            minLength={6}
+                            className="flex-1 rounded-lg bg-black/55 border border-amber-400/40 px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleResetSingleUserPw(acc.id)}
+                            className="rounded-lg bg-emerald-500 text-slate-950 font-black text-[11px] px-2.5 py-1.5 cursor-pointer"
+                          >
+                            Salva
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetPwUserId(null);
+                              setResetPwValue('');
+                            }}
+                            className="p-1.5 rounded-lg bg-white/10 text-white/70 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUserActionError(null);
+                              try {
+                                const nextRole = adminToggleUserRole(acc.id);
+                                setAccounts(listAccountSummaries());
+                                flashNotice(
+                                  `@${acc.username} ora ha ruolo ${nextRole === 'admin' ? 'Admin' : 'Utente'}.`
+                                );
+                              } catch (err) {
+                                setUserActionError(err instanceof Error ? err.message : 'Operazione non consentita.');
+                              }
+                            }}
+                            className="rounded-lg border border-white/12 bg-white/6 hover:bg-white/14 px-2 py-1 text-[10px] font-bold text-white/80 cursor-pointer transition"
+                          >
+                            {acc.role === 'admin' ? 'Rimuovi Admin' : 'Promuovi Admin'}
+                          </button>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetPwUserId(acc.id);
+                                setResetPwValue('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/35 px-2 py-1 text-[10px] font-bold text-amber-200 cursor-pointer"
+                              title="Reimposta password"
+                            >
+                              <KeyRound className="w-3 h-3" /> Password
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUserActionError(null);
+                                if (!window.confirm(`Eliminare definitivamente l'account @${acc.username}?`)) return;
+                                try {
+                                  adminDeleteUser(acc.id);
+                                  setAccounts(listAccountSummaries());
+                                  flashNotice(`Account @${acc.username} eliminato.`);
+                                } catch (err) {
+                                  setUserActionError(err instanceof Error ? err.message : 'Impossibile eliminare.');
+                                }
+                              }}
+                              className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/35 text-rose-300 cursor-pointer"
+                              title="Elimina account"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* === TAB 4: LIVE EVENT LOG === */}
         {tab === 'events' && (
@@ -1040,10 +1424,6 @@ export function AdminView({ onExitHome }: AdminViewProps) {
           </div>
         )}
 
-        <div className="text-center text-[11px] text-white/45 pt-2">
-          Telemetria locale multi-scheda attiva (architettura statica GitHub Pages). Per aggregare statistiche globali
-          da dispositivi remoti diversi, è possibile collegare un backend cloud come Supabase.
-        </div>
       </main>
     </div>
   );

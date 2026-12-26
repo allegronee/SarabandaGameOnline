@@ -1,15 +1,31 @@
 import { useRef, useState } from 'react';
-import { Eye, EyeOff, KeyRound, Loader2, Lock, LogIn, ShieldCheck, Upload, UserPlus, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  LogIn,
+  Mail,
+  ShieldCheck,
+  Upload,
+  User,
+  UserPlus,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { PLAYER_AVATARS } from '../utils/room';
 import { evaluatePasswordStrength } from '../utils/cryptoSecurity';
 import {
   importAccountBackup,
-  listAccountSummaries,
+  isEmailTaken,
+  isUsernameTaken,
   loginAccount,
+  normalizeUsername,
   registerAccount,
   type UserProfile,
 } from '../utils/accounts';
-import { PlayerAvatar } from './PlayerAvatar';
 
 interface AuthModalProps {
   initialMode?: 'login' | 'register';
@@ -18,31 +34,51 @@ interface AuthModalProps {
 }
 
 export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalProps) {
-  const existingAccounts = listAccountSummaries();
-  const [mode, setMode] = useState<'login' | 'register'>(
-    initialMode ?? (existingAccounts.length > 0 ? 'login' : 'register')
-  );
-  const [username, setUsername] = useState(existingAccounts[0]?.username ?? '');
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode ?? 'login');
+  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [avatar, setAvatar] = useState(PLAYER_AVATARS[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
   const pwStrength = evaluatePasswordStrength(password);
-  const minPwLen = mode === 'register' ? 6 : 4;
+  const cleanUser = normalizeUsername(username);
+  const usernameTaken = mode === 'register' && cleanUser.length >= 3 && isUsernameTaken(cleanUser);
+  const emailTaken = mode === 'register' && email.includes('@') && isEmailTaken(email);
+  const passwordMismatch = mode === 'register' && confirmPassword.length > 0 && password !== confirmPassword;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (mode === 'register') {
+      if (password !== confirmPassword) {
+        setError('Le due password non coincidono.');
+        return;
+      }
+      if (usernameTaken) {
+        setError(`Lo username "@${cleanUser}" è già in uso.`);
+        return;
+      }
+      if (emailTaken) {
+        setError('Questa email è già registrata su un altro account.');
+        return;
+      }
+    }
+
     setBusy(true);
     try {
       const profile =
         mode === 'login'
-          ? await loginAccount(username, password)
+          ? await loginAccount(identifier, password)
           : await registerAccount({
               username,
+              email,
               password,
               displayName: displayName.trim() || username.trim(),
               avatar,
@@ -73,7 +109,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
       onClick={onClose}
     >
       <div
-        className="stage-card animate-fade-up rounded-3xl p-6 max-w-md w-full space-y-5 relative max-h-[92dvh] overflow-y-auto"
+        className="stage-card animate-fade-up rounded-3xl p-5 sm:p-6 max-w-md w-full space-y-4 relative max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -87,13 +123,13 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
         <div className="text-center space-y-1">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-200">
-            <ShieldCheck className="w-3.5 h-3.5 text-amber-300" /> Profilo SONGUESS
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-300" /> Account SONGUESS
           </div>
           <h2 className="font-display text-2xl font-extrabold text-white">
-            {mode === 'login' ? 'Accedi al tuo Profilo' : 'Crea il tuo Account'}
+            {mode === 'login' ? 'Accedi al tuo Account' : 'Crea il tuo Account'}
           </h2>
           <p className="text-xs text-white/65">
-            Salva punti, livello, record di reazione in ms, badge e le tue scalette personali.
+            Salva punteggi, livelli, badge e le tue scalette personali.
           </p>
         </div>
 
@@ -129,70 +165,122 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
           </button>
         </div>
 
-        {/* Existing Device Profiles Quick Picker */}
-        {mode === 'login' && existingAccounts.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-white/55">
-              Profili su questo dispositivo
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {existingAccounts.map((acc) => {
-                const selected = username.trim().toLowerCase() === acc.username;
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    onClick={() => setUsername(acc.username)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition ${
-                      selected
-                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
-                        : 'border-white/10 bg-white/5 text-white/75 hover:bg-white/10'
-                    }`}
-                  >
-                    <PlayerAvatar avatar={acc.avatar} name={acc.displayName} inline className="w-4 h-4" />
-                    <span>{acc.displayName}</span>
-                    <span className="text-[10px] text-amber-300">Lv.{acc.level}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
-              Username
-            </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value.replace(/\s+/g, '').slice(0, 20))}
-              placeholder="es. marcorossi"
-              autoComplete="username"
-              required
-              className="w-full rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-cyan-400"
-            />
-          </div>
-
-          {mode === 'register' && (
+        <form onSubmit={handleSubmit} className="space-y-3">
+          {mode === 'login' ? (
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
-                Nome in Studio (opzionale)
+                Username o Email
               </label>
-              <input
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value.slice(0, 18))}
-                placeholder="Es. Marco"
-                className="w-full rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
-              />
+              <div className="relative">
+                <User className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value.trimStart().slice(0, 120))}
+                  placeholder="username oppure email@esempio.it"
+                  autoComplete="username"
+                  required
+                  className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
             </div>
+          ) : (
+            <>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold uppercase tracking-wider text-white/70">Username univoco</label>
+                  {cleanUser.length >= 3 && (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-extrabold ${
+                        usernameTaken ? 'text-rose-300' : 'text-emerald-300'
+                      }`}
+                    >
+                      {usernameTaken ? (
+                        <>
+                          <XCircle className="w-3 h-3" /> Già in uso
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3 h-3" /> Disponibile
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <User className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.replace(/\s+/g, '').slice(0, 24))}
+                    placeholder="es. marcorossi"
+                    autoComplete="username"
+                    required
+                    minLength={3}
+                    className={`w-full rounded-xl bg-black/45 border pl-10 pr-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none ${
+                      usernameTaken
+                        ? 'border-rose-400 focus:border-rose-400'
+                        : 'border-white/15 focus:border-cyan-400'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold uppercase tracking-wider text-white/70">Email univoca</label>
+                  {email.includes('@') && email.includes('.') && (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-extrabold ${
+                        emailTaken ? 'text-rose-300' : 'text-emerald-300'
+                      }`}
+                    >
+                      {emailTaken ? (
+                        <>
+                          <XCircle className="w-3 h-3" /> Già registrata
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3 h-3" /> Valida
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value.trim().slice(0, 120))}
+                    placeholder="nome@esempio.it"
+                    autoComplete="email"
+                    required
+                    className={`w-full rounded-xl bg-black/45 border pl-10 pr-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none ${
+                      emailTaken ? 'border-rose-400 focus:border-rose-400' : 'border-white/15 focus:border-cyan-400'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
+                  Nome visualizzato (opzionale)
+                </label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value.slice(0, 18))}
+                  placeholder="Es. Marco"
+                  className="w-full rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
+                />
+              </div>
+            </>
           )}
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
-              {mode === 'register' ? 'Password (min. 6 caratteri)' : 'Password o PIN'}
+              {mode === 'register' ? 'Password (min. 6 caratteri)' : 'Password'}
             </label>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -203,7 +291,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
                 placeholder={mode === 'register' ? 'Almeno 6 caratteri' : '••••••'}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 required
-                minLength={minPwLen}
+                minLength={6}
                 className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-10 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
               />
               <button
@@ -238,27 +326,52 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
           </div>
 
           {mode === 'register' && (
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1.5">
-                Avatar Profilo
-              </label>
-              <div className="grid grid-cols-6 gap-1.5">
-                {PLAYER_AVATARS.map((av) => (
-                  <button
-                    key={av}
-                    type="button"
-                    onClick={() => setAvatar(av)}
-                    className={`h-9 rounded-xl text-lg flex items-center justify-center border transition cursor-pointer ${
-                      avatar === av
-                        ? 'border-fuchsia-400 bg-fuchsia-500/25 scale-105'
-                        : 'border-white/10 bg-white/5 hover:bg-white/15'
-                    }`}
-                  >
-                    {av}
-                  </button>
-                ))}
+            <>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
+                  Conferma Password
+                </label>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value.slice(0, 64))}
+                  placeholder="Ripeti la password"
+                  autoComplete="new-password"
+                  required
+                  minLength={6}
+                  className={`w-full rounded-xl bg-black/45 border px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none ${
+                    passwordMismatch
+                      ? 'border-rose-400 focus:border-rose-400'
+                      : 'border-white/15 focus:border-fuchsia-400'
+                  }`}
+                />
+                {passwordMismatch && (
+                  <div className="text-[10px] font-bold text-rose-300 mt-1">Le password non coincidono.</div>
+                )}
               </div>
-            </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1.5">
+                  Avatar Profilo
+                </label>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {PLAYER_AVATARS.map((av) => (
+                    <button
+                      key={av}
+                      type="button"
+                      onClick={() => setAvatar(av)}
+                      className={`h-9 rounded-xl text-lg flex items-center justify-center border transition cursor-pointer ${
+                        avatar === av
+                          ? 'border-fuchsia-400 bg-fuchsia-500/25 scale-105'
+                          : 'border-white/10 bg-white/5 hover:bg-white/15'
+                      }`}
+                    >
+                      {av}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
           )}
 
           {error && (
@@ -269,7 +382,11 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
           <button
             type="submit"
-            disabled={busy || !username.trim() || password.trim().length < minPwLen}
+            disabled={
+              busy ||
+              password.trim().length < 6 ||
+              (mode === 'login' ? !identifier.trim() : !username.trim() || !email.trim() || usernameTaken || emailTaken || passwordMismatch)
+            }
             className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-fuchsia-600 via-pink-500 to-amber-500 hover:brightness-110 disabled:opacity-45 py-3.5 text-sm font-extrabold shadow-lg shadow-fuchsia-500/25 cursor-pointer transition"
           >
             {busy ? (
@@ -279,7 +396,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
             ) : (
               <UserPlus className="w-4 h-4" />
             )}
-            {mode === 'login' ? 'ACCEDI' : 'CREA PROFILO E INIZIA'}
+            {mode === 'login' ? 'ACCEDI' : 'CREA ACCOUNT'}
           </button>
         </form>
 
@@ -302,12 +419,11 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
           >
             <Upload className="w-3.5 h-3.5" /> Hai già un backup profilo (.json)? Importalo qui
           </button>
-          <div className="inline-flex items-center gap-1.5 text-[10px] text-white/40">
-            <Lock className="w-3 h-3 text-emerald-400/70" /> Crittografia PBKDF2-SHA256 • Protezione anti brute-force
+          <div className="inline-flex items-center gap-1.5 text-[10px] text-white/45">
+            <Lock className="w-3 h-3 text-emerald-400/75" /> Accesso protetto con password cifrata
           </div>
         </div>
       </div>
     </div>
   );
 }
-

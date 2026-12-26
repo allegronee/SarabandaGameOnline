@@ -393,7 +393,8 @@ export function DirectorView({
                   <div className="text-base font-semibold text-amber-200">{secret.currentTrack.artist}</div>
                   <div className="text-[11px] text-white/55 pt-1 flex flex-wrap items-center gap-1.5">
                     <span>
-                      Sorgente: {secret.currentTrack.source.toUpperCase()} • Inizio: {secret.currentTrack.startTime}s
+                      {secret.currentTrack.source === 'youtube' ? 'YouTube' : 'Audio locale'} • Inizio:{' '}
+                      {secret.currentTrack.startTime}s
                     </span>
                     {(gameState.activeRound?.pointsMultiplier ?? secret.currentTrack.pointsMultiplier ?? 1) > 1 && (
                       <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-black">
@@ -406,7 +407,7 @@ export function DirectorView({
                         {secret.currentTrack.instrumentalStatus === 'searching'
                           ? '🎹 Estrazione base...'
                           : secret.currentTrack.instrumentalStatus === 'dsp'
-                          ? '🎹 Base DSP attiva'
+                          ? '🎹 Strumentale attiva'
                           : secret.currentTrack.instrumentalStatus === 'unavailable'
                           ? '🎹 Base N/D (originale)'
                           : '🎹 Base strumentale'}
@@ -418,7 +419,7 @@ export function DirectorView({
                         {secret.currentTrack.reverseStatus === 'searching'
                           ? '⏪ Preparazione Reverse...'
                           : secret.currentTrack.reverseStatus === 'pcm'
-                          ? '⏪ Reverse PCM Reale'
+                          ? '⏪ Reverse attiva'
                           : secret.currentTrack.reverseStatus === 'step'
                           ? '⏪ Reverse Step'
                           : '⏪ Reverse Attivo'}

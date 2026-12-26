@@ -9,9 +9,12 @@ import {
   Edit3,
   Flame,
   History,
+  KeyRound,
   ListMusic,
   LogOut,
+  Mail,
   Play,
+  ShieldCheck,
   Timer,
   Trash2,
   Trophy,
@@ -23,6 +26,7 @@ import { PLAYER_AVATARS } from '../utils/room';
 import { processAvatarPhoto } from '../utils/avatarImage';
 import { PlayerAvatar } from './PlayerAvatar';
 import {
+  changeActiveAccountPassword,
   computeLevelInfo,
   computeUserBadges,
   deletePlaylistFromActiveAccount,
@@ -43,7 +47,13 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
   const [tab, setTab] = useState<'stats' | 'history' | 'playlists'>('stats');
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(profile.displayName);
+  const [editEmail, setEditEmail] = useState(profile.email);
   const [editAvatar, setEditAvatar] = useState(profile.avatar);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSavedMsg, setEditSavedMsg] = useState<string | null>(null);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const levelInfo = computeLevelInfo(profile.stats.xp);
@@ -52,9 +62,36 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
   const accuracyPct = totalAttempts > 0 ? Math.round((profile.stats.correctAnswers / totalAttempts) * 100) : 0;
 
   const handleSaveProfileEdit = () => {
-    const updated = updateActiveAccountProfile({ displayName: editName, avatar: editAvatar });
-    if (updated) onProfileChange(updated);
-    setEditing(false);
+    setEditError(null);
+    setEditSavedMsg(null);
+    try {
+      const updated = updateActiveAccountProfile({
+        displayName: editName,
+        email: editEmail,
+        avatar: editAvatar,
+      });
+      if (updated) onProfileChange(updated);
+      setEditing(false);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Errore nel salvataggio del profilo.');
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditError(null);
+    setEditSavedMsg(null);
+    setPwBusy(true);
+    try {
+      await changeActiveAccountPassword(currentPw, newPw);
+      setCurrentPw('');
+      setNewPw('');
+      setEditSavedMsg('Password aggiornata con successo!');
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Impossibile cambiare la password.');
+    } finally {
+      setPwBusy(false);
+    }
   };
 
   const handleExportBackup = () => {
@@ -123,10 +160,18 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-white/65">
                 <span>@{profile.username}</span>
+                {profile.role === 'admin' && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-500/25 border border-fuchsia-400/50 px-2 py-0.5 text-[10px] font-black uppercase text-fuchsia-200">
+                    <ShieldCheck className="w-3 h-3" /> Admin
+                  </span>
+                )}
                 <span>•</span>
                 <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[11px] font-extrabold text-amber-200">
                   <Crown className="w-3 h-3" /> Lv. {levelInfo.level} — {levelInfo.title}
                 </span>
+              </div>
+              <div className="text-[11px] text-white/50 inline-flex items-center gap-1 mt-0.5 truncate max-w-full">
+                <Mail className="w-3 h-3 shrink-0" /> {profile.email}
               </div>
             </div>
           </div>
@@ -134,46 +179,55 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
           {/* Inline Edit Panel */}
           {editing && (
             <div className="rounded-2xl border border-white/15 bg-black/40 p-3 space-y-2.5">
-              <div className="flex gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value.slice(0, 18))}
                   placeholder="Nome visualizzato"
-                  className="flex-1 rounded-xl bg-black/50 border border-white/15 px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:border-fuchsia-400"
+                  className="rounded-xl bg-black/50 border border-white/15 px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:border-fuchsia-400"
                 />
+                <input
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value.trim().slice(0, 120))}
+                  placeholder="Email univoca"
+                  className="rounded-xl bg-black/50 border border-white/15 px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!f) return;
+                      try {
+                        const dataUrl = await processAvatarPhoto(f);
+                        setEditAvatar(dataUrl);
+                      } catch {
+                        // ignore invalid image
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600/30 hover:bg-fuchsia-600/45 border border-fuchsia-400/45 px-2.5 py-1 text-[11px] font-bold text-fuchsia-100 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" /> Carica Foto
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={handleSaveProfileEdit}
-                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs px-3 py-1.5 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs px-3.5 py-1.5 cursor-pointer"
                 >
-                  <Check className="w-3.5 h-3.5" /> Salva
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = '';
-                    if (!f) return;
-                    try {
-                      const dataUrl = await processAvatarPhoto(f);
-                      setEditAvatar(dataUrl);
-                    } catch {
-                      // ignore invalid image
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => photoInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600/30 hover:bg-fuchsia-600/45 border border-fuchsia-400/45 px-2.5 py-1 text-[11px] font-bold text-fuchsia-100 cursor-pointer"
-                >
-                  <Camera className="w-3.5 h-3.5" /> Carica Foto
+                  <Check className="w-3.5 h-3.5" /> Salva Profilo
                 </button>
               </div>
               <div className="grid grid-cols-6 gap-1.5">
@@ -192,6 +246,50 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
                   </button>
                 ))}
               </div>
+
+              {/* Password Change Sub-form */}
+              <form onSubmit={handleChangePassword} className="pt-2 border-t border-white/10 space-y-2">
+                <div className="text-[11px] font-bold text-white/70 flex items-center gap-1">
+                  <KeyRound className="w-3.5 h-3.5 text-amber-300" /> Cambia Password
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <input
+                    type="password"
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    placeholder="Password attuale"
+                    required
+                    className="rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <input
+                    type="password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="Nuova password (min. 6)"
+                    minLength={6}
+                    required
+                    className="rounded-lg bg-black/50 border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={pwBusy || !currentPw || newPw.length < 6}
+                  className="rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 font-extrabold text-[11px] px-3 py-1.5 cursor-pointer"
+                >
+                  Aggiorna Password
+                </button>
+              </form>
+
+              {editError && (
+                <div className="rounded-lg bg-rose-500/20 border border-rose-400/40 px-2.5 py-1.5 text-[11px] font-bold text-rose-200">
+                  {editError}
+                </div>
+              )}
+              {editSavedMsg && (
+                <div className="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200">
+                  {editSavedMsg}
+                </div>
+              )}
             </div>
           )}
 

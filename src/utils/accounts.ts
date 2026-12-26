@@ -13,7 +13,24 @@ import {
 
 const ACCOUNTS_KEY = 'sarabanda_accounts_v1';
 const ACTIVE_ACCOUNT_KEY = 'sarabanda_active_account_v1';
+const ACCOUNTS_RESET_VERSION_KEY = 'songuess_accounts_reset_v2';
+const ACCOUNTS_RESET_VERSION = '2';
 const MAX_HISTORY_ITEMS = 30;
+
+/**
+ * Default Owner Admin seed (password is NEVER stored in plaintext — PBKDF2-SHA256 120k iterations).
+ */
+export const DEFAULT_OWNER_ADMIN = {
+  id: 'usr_admin_songuess_owner',
+  username: 'admin_songuess',
+  email: 'admin@songuess.app',
+  displayName: 'Admin SONGUESS',
+  avatar: '👑',
+  passwordHash:
+    'pbkdf2_v1$1be26cd46a4421ea9cf0478798de0b98$9fba3440df1b8643669151f7540d7e9edbff774b79a755f78d25b6f523fa8a66',
+} as const;
+
+export type UserRole = 'admin' | 'user';
 
 export interface SavedUserPlaylist {
   id: string;
@@ -53,6 +70,8 @@ export interface UserStats {
 export interface UserProfile {
   id: string;
   username: string;
+  email: string;
+  role: UserRole;
   displayName: string;
   avatar: string;
   passwordHash: string;
@@ -102,6 +121,25 @@ const LEVEL_TITLES: Array<{ minLevel: number; title: string }> = [
   { minLevel: 2, title: 'Orecchio Fino' },
   { minLevel: 1, title: 'Ospite in Studio' },
 ];
+
+const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+export function normalizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 24);
+}
+
+export function normalizeAndValidateEmail(raw: string): string {
+  const clean = raw.trim().toLowerCase().slice(0, 120);
+  if (!clean || !EMAIL_REGEX.test(clean)) {
+    throw new Error('Inserisci un indirizzo email valido (es. nome@dominio.it).');
+  }
+  return clean;
+}
 
 export function computeLevelInfo(xp: number): LevelInfo {
   const safeXp = Math.max(0, Math.floor(xp || 0));
@@ -168,24 +206,86 @@ export function computeUserBadges(profile: UserProfile): UserBadge[] {
   ];
 }
 
-// === CRYPTO / STORAGE HELPERS (PBKDF2-SHA256 120k iterations) ===
+function buildOwnerAdminProfile(): UserProfile {
+  const now = Date.now();
+  return {
+    id: DEFAULT_OWNER_ADMIN.id,
+    username: DEFAULT_OWNER_ADMIN.username,
+    email: DEFAULT_OWNER_ADMIN.email,
+    role: 'admin',
+    displayName: DEFAULT_OWNER_ADMIN.displayName,
+    avatar: DEFAULT_OWNER_ADMIN.avatar,
+    passwordHash: DEFAULT_OWNER_ADMIN.passwordHash,
+    createdAt: now,
+    lastLoginAt: now,
+    stats: { ...DEFAULT_STATS },
+    savedPlaylists: [],
+    history: [],
+  };
+}
+
+/**
+ * Runs a clean one-time reset migration on v2 launch:
+ * removes legacy users/admin state and seeds the fresh Owner Admin profile.
+ */
+function ensureAccountsInitialized(): void {
+  try {
+    if (localStorage.getItem(ACCOUNTS_RESET_VERSION_KEY) === ACCOUNTS_RESET_VERSION) {
+      return;
+    }
+    // Reset all legacy user accounts, active session, and rate limits
+    localStorage.removeItem(ACCOUNTS_KEY);
+    localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+    localStorage.removeItem('sarabanda_admin_pass_hash_v1');
+    sessionStorage.removeItem('sarabanda_admin_unlocked_v1');
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('sarabanda_rl_v1_')) keysToRemove.push(k);
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+    const seeded = [buildOwnerAdminProfile()];
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(seeded));
+    localStorage.setItem(ACCOUNTS_RESET_VERSION_KEY, ACCOUNTS_RESET_VERSION);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+// === STORAGE HELPERS ===
 
 function readAccounts(): UserProfile[] {
+  ensureAccountsInitialized();
   try {
     const raw = localStorage.getItem(ACCOUNTS_KEY);
-    if (!raw) return [];
+    if (!raw) {
+      const seeded = [buildOwnerAdminProfile()];
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(seeded));
+      return seeded;
+    }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
+    if (!Array.isArray(parsed)) return [buildOwnerAdminProfile()];
+    const list = parsed
       .filter((u): u is UserProfile => Boolean(u && typeof u.id === 'string' && typeof u.username === 'string'))
       .map((u) => ({
         ...u,
+        username: normalizeUsername(u.username) || 'giocatore',
+        email:
+          typeof u.email === 'string' && u.email.trim()
+            ? u.email.trim().toLowerCase()
+            : `${normalizeUsername(u.username) || 'user'}@songuess.local`,
+        role: (u.role === 'admin' ? 'admin' : 'user') as UserRole,
         stats: { ...DEFAULT_STATS, ...(u.stats || {}) },
         savedPlaylists: Array.isArray(u.savedPlaylists) ? u.savedPlaylists : [],
         history: Array.isArray(u.history) ? u.history : [],
       }));
+    if (!list.some((u) => u.role === 'admin')) {
+      list.unshift(buildOwnerAdminProfile());
+    }
+    return list;
   } catch {
-    return [];
+    return [buildOwnerAdminProfile()];
   }
 }
 
@@ -244,29 +344,57 @@ function sanitizeTracksForStorage(tracks: Track[]): Track[] {
     }));
 }
 
-// === AUTH API ===
+// === AUTH & UNIQUENESS API ===
 
 export function listAccountSummaries(): Array<{
   id: string;
   username: string;
+  email: string;
+  role: UserRole;
   displayName: string;
   avatar: string;
   level: number;
   totalScore: number;
+  gamesPlayed: number;
+  savedPlaylistsCount: number;
+  createdAt: number;
+  lastLoginAt: number;
 }> {
   return readAccounts()
-    .sort((a, b) => b.lastLoginAt - a.lastLoginAt)
+    .sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+      return b.lastLoginAt - a.lastLoginAt;
+    })
     .map((u) => ({
       id: u.id,
       username: u.username,
+      email: u.email,
+      role: u.role,
       displayName: u.displayName,
       avatar: u.avatar,
       level: computeLevelInfo(u.stats.xp).level,
       totalScore: u.stats.totalScore,
+      gamesPlayed: u.stats.gamesPlayed,
+      savedPlaylistsCount: u.savedPlaylists.length,
+      createdAt: u.createdAt,
+      lastLoginAt: u.lastLoginAt,
     }));
 }
 
+export function isUsernameTaken(username: string, excludeUserId?: string): boolean {
+  const clean = normalizeUsername(username);
+  if (!clean) return false;
+  return readAccounts().some((u) => u.id !== excludeUserId && u.username.toLowerCase() === clean);
+}
+
+export function isEmailTaken(email: string, excludeUserId?: string): boolean {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return false;
+  return readAccounts().some((u) => u.id !== excludeUserId && u.email.toLowerCase() === clean);
+}
+
 export function getActiveAccount(): UserProfile | null {
+  ensureAccountsInitialized();
   try {
     const id = localStorage.getItem(ACTIVE_ACCOUNT_KEY);
     if (!id) return null;
@@ -278,31 +406,38 @@ export function getActiveAccount(): UserProfile | null {
 
 export async function registerAccount(input: {
   username: string;
+  email: string;
   password: string;
   displayName?: string;
   avatar?: string;
 }): Promise<UserProfile> {
-  const cleanUsername = input.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24);
+  const cleanUsername = normalizeUsername(input.username);
   if (cleanUsername.length < 3) {
     throw new Error('Lo username deve avere almeno 3 caratteri (lettere, numeri, . _ -).');
   }
+  const cleanEmail = normalizeAndValidateEmail(input.email);
   if (input.password.trim().length < 6) {
-    throw new Error('La password deve avere almeno 6 caratteri per proteggere il tuo profilo.');
+    throw new Error('La password deve avere almeno 6 caratteri.');
   }
 
   const accounts = readAccounts();
   if (accounts.some((u) => u.username.toLowerCase() === cleanUsername)) {
-    throw new Error(`Lo username "@${cleanUsername}" esiste già su questo dispositivo. Accedi oppure scegline un altro.`);
+    throw new Error(`Esiste già un account con lo username "@${cleanUsername}". Scegline un altro.`);
+  }
+  if (accounts.some((u) => u.email.toLowerCase() === cleanEmail)) {
+    throw new Error(`L'indirizzo email "${cleanEmail}" è già associato a un altro account.`);
   }
 
   const id = `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const passwordHash = await hashPasswordStrong(input.password.trim());
   const now = Date.now();
-  const displayName = sanitizeDisplayText(input.displayName || input.username, 18, cleanUsername);
+  const displayName = sanitizeDisplayText(input.displayName || cleanUsername, 18, cleanUsername);
 
   const profile: UserProfile = {
     id,
     username: cleanUsername,
+    email: cleanEmail,
+    role: 'user',
     displayName,
     avatar: sanitizeAvatarInput(input.avatar, '🎤'),
     passwordHash,
@@ -324,20 +459,24 @@ export async function registerAccount(input: {
   return profile;
 }
 
-export async function loginAccount(username: string, password: string): Promise<UserProfile> {
-  const cleanUsername = username.trim().toLowerCase().replace(/^@/, '').replace(/[^a-z0-9._-]/g, '');
-  const rlScope = `login_${cleanUsername || 'anon'}`;
+export async function loginAccount(identifier: string, password: string): Promise<UserProfile> {
+  const rawIdent = identifier.trim().toLowerCase();
+  const cleanUsername = normalizeUsername(rawIdent);
+  const rlScope = `login_${rawIdent || 'anon'}`;
   const rl = checkRateLimit(rlScope);
   if (!rl.allowed) {
     throw new Error(`Troppi tentativi falliti. Riprova tra ${rl.waitSec} secondi.`);
   }
 
   const accounts = readAccounts();
-  const found = accounts.find((u) => u.username.toLowerCase() === cleanUsername);
+  const found = accounts.find(
+    (u) => u.email.toLowerCase() === rawIdent || u.username.toLowerCase() === cleanUsername
+  );
   if (!found) {
     recordRateLimitFailure(rlScope, 5, 45);
-    throw new Error('Credenziali non valide o account non presente su questo dispositivo.');
+    throw new Error('Username, email o password non validi.');
   }
+
   const { ok, needsUpgrade } = await verifyPasswordStrong(
     password.trim(),
     found.passwordHash,
@@ -348,7 +487,7 @@ export async function loginAccount(username: string, password: string): Promise<
     if (lockedSec > 0) {
       throw new Error(`Troppi tentativi errati: accesso temporaneamente bloccato per ${lockedSec}s.`);
     }
-    throw new Error('Password / PIN errati.');
+    throw new Error('Username, email o password non validi.');
   }
 
   clearRateLimit(rlScope);
@@ -364,6 +503,24 @@ export async function loginAccount(username: string, password: string): Promise<
   setPersistentPlayerId(found.id);
   writeAccounts(accounts);
   return found;
+}
+
+/** Verifies whether identifier + password matches an existing Admin account */
+export async function verifyAdminAccountCredentials(
+  identifier: string,
+  password: string
+): Promise<UserProfile | null> {
+  const rawIdent = identifier.trim().toLowerCase();
+  const cleanUsername = normalizeUsername(rawIdent);
+  const accounts = readAccounts();
+  const found = accounts.find(
+    (u) =>
+      u.role === 'admin' &&
+      (u.email.toLowerCase() === rawIdent || u.username.toLowerCase() === cleanUsername)
+  );
+  if (!found) return null;
+  const { ok } = await verifyPasswordStrong(password.trim(), found.passwordHash);
+  return ok ? found : null;
 }
 
 export async function changeActiveAccountPassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -393,23 +550,155 @@ export function logoutAccount(): void {
   notifyAccountListeners();
 }
 
-export function updateActiveAccountProfile(patch: { displayName?: string; avatar?: string }): UserProfile | null {
+export function updateActiveAccountProfile(patch: {
+  displayName?: string;
+  email?: string;
+  avatar?: string;
+}): UserProfile | null {
   const active = getActiveAccount();
   if (!active) return null;
   const accounts = readAccounts();
   const idx = accounts.findIndex((u) => u.id === active.id);
   if (idx < 0) return null;
 
+  let nextEmail = accounts[idx].email;
+  if (typeof patch.email === 'string' && patch.email.trim() !== accounts[idx].email) {
+    const validated = normalizeAndValidateEmail(patch.email);
+    if (accounts.some((u) => u.id !== active.id && u.email.toLowerCase() === validated)) {
+      throw new Error(`L'email "${validated}" è già utilizzata da un altro account.`);
+    }
+    nextEmail = validated;
+  }
+
   const next: UserProfile = {
     ...accounts[idx],
     displayName: patch.displayName
       ? sanitizeDisplayText(patch.displayName, 18, accounts[idx].displayName)
       : accounts[idx].displayName,
+    email: nextEmail,
     avatar: patch.avatar ? sanitizeAvatarInput(patch.avatar, accounts[idx].avatar) : accounts[idx].avatar,
   };
   accounts[idx] = next;
   writeAccounts(accounts);
   return next;
+}
+
+// === ADMIN USER MANAGEMENT APIs ===
+
+export async function adminCreateUser(input: {
+  username: string;
+  email: string;
+  password: string;
+  displayName?: string;
+  role?: UserRole;
+  avatar?: string;
+}): Promise<UserProfile> {
+  const cleanUsername = normalizeUsername(input.username);
+  if (cleanUsername.length < 3) {
+    throw new Error('Lo username deve avere almeno 3 caratteri.');
+  }
+  const cleanEmail = normalizeAndValidateEmail(input.email);
+  if (input.password.trim().length < 6) {
+    throw new Error('La password deve avere almeno 6 caratteri.');
+  }
+
+  const accounts = readAccounts();
+  if (accounts.some((u) => u.username.toLowerCase() === cleanUsername)) {
+    throw new Error(`Username "@${cleanUsername}" già registrato.`);
+  }
+  if (accounts.some((u) => u.email.toLowerCase() === cleanEmail)) {
+    throw new Error(`Email "${cleanEmail}" già registrata.`);
+  }
+
+  const now = Date.now();
+  const profile: UserProfile = {
+    id: `usr_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    username: cleanUsername,
+    email: cleanEmail,
+    role: input.role === 'admin' ? 'admin' : 'user',
+    displayName: sanitizeDisplayText(input.displayName || cleanUsername, 18, cleanUsername),
+    avatar: sanitizeAvatarInput(input.avatar, input.role === 'admin' ? '👑' : '🎤'),
+    passwordHash: await hashPasswordStrong(input.password.trim()),
+    createdAt: now,
+    lastLoginAt: now,
+    stats: { ...DEFAULT_STATS },
+    savedPlaylists: [],
+    history: [],
+  };
+
+  accounts.push(profile);
+  writeAccounts(accounts);
+  return profile;
+}
+
+export function adminDeleteUser(userId: string): void {
+  const accounts = readAccounts();
+  const target = accounts.find((u) => u.id === userId);
+  if (!target) return;
+  const adminCount = accounts.filter((u) => u.role === 'admin').length;
+  if (target.role === 'admin' && adminCount <= 1) {
+    throw new Error('Impossibile eliminare l’unico profilo Admin attivo.');
+  }
+  const next = accounts.filter((u) => u.id !== userId);
+  try {
+    if (localStorage.getItem(ACTIVE_ACCOUNT_KEY) === userId) {
+      localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  writeAccounts(next);
+}
+
+export function adminToggleUserRole(userId: string): UserRole {
+  const accounts = readAccounts();
+  const idx = accounts.findIndex((u) => u.id === userId);
+  if (idx < 0) throw new Error('Utente non trovato.');
+  const current = accounts[idx];
+  const adminCount = accounts.filter((u) => u.role === 'admin').length;
+  if (current.role === 'admin' && adminCount <= 1) {
+    throw new Error('Deve esistere almeno un profilo Admin.');
+  }
+  const nextRole: UserRole = current.role === 'admin' ? 'user' : 'admin';
+  accounts[idx] = { ...current, role: nextRole };
+  writeAccounts(accounts);
+  return nextRole;
+}
+
+export async function adminResetUserPassword(userId: string, newPassword: string): Promise<void> {
+  if (newPassword.trim().length < 6) {
+    throw new Error('La nuova password deve avere almeno 6 caratteri.');
+  }
+  const accounts = readAccounts();
+  const idx = accounts.findIndex((u) => u.id === userId);
+  if (idx < 0) throw new Error('Utente non trovato.');
+  accounts[idx] = {
+    ...accounts[idx],
+    passwordHash: await hashPasswordStrong(newPassword.trim()),
+  };
+  writeAccounts(accounts);
+}
+
+export function adminResetAllStandardUsers(): number {
+  const accounts = readAccounts();
+  const admins = accounts.filter((u) => u.role === 'admin');
+  const removed = accounts.length - admins.length;
+  const activeId = localStorage.getItem(ACTIVE_ACCOUNT_KEY);
+  if (activeId && !admins.some((a) => a.id === activeId)) {
+    localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+  }
+  writeAccounts(admins.length > 0 ? admins : [buildOwnerAdminProfile()]);
+  return removed;
+}
+
+export function adminFactoryResetAllAccounts(): void {
+  try {
+    localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+    localStorage.removeItem('sarabanda_admin_pass_hash_v1');
+  } catch {
+    // ignore
+  }
+  writeAccounts([buildOwnerAdminProfile()]);
 }
 
 // === PROGRESS & STATS RECORDING ===
@@ -431,7 +720,7 @@ function getOrCreateMatchEntry(
   role: 'player' | 'host'
 ): MatchHistoryEntry {
   const cleanRoom = roomCode.trim().toUpperCase();
-  const recentCutoff = Date.now() - 1000 * 60 * 60 * 4; // same room within 4h = same match
+  const recentCutoff = Date.now() - 1000 * 60 * 60 * 4;
   let entry = profile.history.find(
     (h) => h.roomCode === cleanRoom && h.role === role && h.date >= recentCutoff
   );
@@ -593,7 +882,7 @@ export function deletePlaylistFromActiveAccount(playlistId: string): void {
   });
 }
 
-// === BACKUP EXPORT / IMPORT (CROSS-DEVICE SYNC) ===
+// === BACKUP EXPORT / IMPORT ===
 
 export function exportActiveAccountBackup(): string | null {
   const active = getActiveAccount();
@@ -622,10 +911,37 @@ export function importAccountBackup(jsonText: string): UserProfile {
     throw new Error('File backup profilo non valido.');
   }
 
+  const cleanUsername = normalizeUsername(p.username) || 'giocatore';
+  const cleanEmail =
+    typeof p.email === 'string' && EMAIL_REGEX.test(p.email.trim())
+      ? p.email.trim().toLowerCase()
+      : `${cleanUsername}@songuess.local`;
+
+  const accounts = readAccounts();
+  const sameIdIdx = accounts.findIndex((u) => u.id === p.id);
+
+  // Enforce strict uniqueness of username & email against OTHER accounts
+  const usernameCollision = accounts.find(
+    (u, idx) => idx !== sameIdIdx && u.username.toLowerCase() === cleanUsername
+  );
+  if (usernameCollision) {
+    throw new Error(`Impossibile importare: lo username "@${cleanUsername}" è già in uso da un altro account.`);
+  }
+  const emailCollision = accounts.find(
+    (u, idx) => idx !== sameIdIdx && u.email.toLowerCase() === cleanEmail
+  );
+  if (emailCollision) {
+    throw new Error(`Impossibile importare: l'email "${cleanEmail}" è già in uso da un altro account.`);
+  }
+
+  const preservedRole: UserRole = sameIdIdx >= 0 ? accounts[sameIdIdx].role : 'user';
+
   const normalized: UserProfile = {
     id: sanitizeDisplayText(p.id, 48, `usr_${Date.now().toString(36)}`),
-    username: p.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24) || 'giocatore',
-    displayName: sanitizeDisplayText(p.displayName || p.username, 18, 'Giocatore'),
+    username: cleanUsername,
+    email: cleanEmail,
+    role: preservedRole,
+    displayName: sanitizeDisplayText(p.displayName || cleanUsername, 18, 'Giocatore'),
     avatar: sanitizeAvatarInput(p.avatar, '🎤'),
     passwordHash: p.passwordHash.slice(0, 200),
     createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
@@ -642,12 +958,8 @@ export function importAccountBackup(jsonText: string): UserProfile {
     history: Array.isArray(p.history) ? p.history.slice(0, MAX_HISTORY_ITEMS) : [],
   };
 
-  const accounts = readAccounts();
-  const idx = accounts.findIndex(
-    (u) => u.id === normalized.id || u.username.toLowerCase() === normalized.username.toLowerCase()
-  );
-  if (idx >= 0) {
-    accounts[idx] = normalized;
+  if (sameIdIdx >= 0) {
+    accounts[sameIdIdx] = normalized;
   } else {
     accounts.push(normalized);
   }
@@ -660,4 +972,3 @@ export function importAccountBackup(jsonText: string): UserProfile {
   writeAccounts(accounts);
   return normalized;
 }
-

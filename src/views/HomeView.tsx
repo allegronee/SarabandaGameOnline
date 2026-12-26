@@ -5,10 +5,12 @@ import {
   Crown,
   Database,
   Flame,
+  Lock,
   LogIn,
   Maximize2,
   Mic,
   Music2,
+  Pause,
   Play,
   QrCode,
   RotateCcw,
@@ -18,6 +20,7 @@ import {
   Sparkles,
   Timer,
   Tv,
+  Unlock,
   Users,
   Volume2,
   X,
@@ -43,6 +46,7 @@ import {
   loadCustomPresets,
 } from '../utils/songDatabase';
 import { AuthModal } from '../components/AuthModal';
+import { LegalFooter } from '../components/LegalFooter';
 import {
   PhoneMockup,
   SonguessPhoneScreen,
@@ -59,6 +63,8 @@ interface HomeViewProps {
 }
 
 type PreviewTabId = 'stage' | 'player' | 'director' | 'modes' | 'library';
+const PREVIEW_TAB_ORDER: PreviewTabId[] = ['stage', 'player', 'director', 'modes', 'library'];
+const SHOWCASE_AUTO_INTERVAL_MS = 5500;
 
 function formatTimeAgo(ts: number): string {
   const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
@@ -126,8 +132,10 @@ export function HomeView({
   // Quick PIN Join from Home
   const [quickPin, setQuickPin] = useState('');
 
-  // Interactive Showcase State
+  // Interactive Showcase State + Auto-Scroll with Lock
   const [previewTab, setPreviewTab] = useState<PreviewTabId>('stage');
+  const [showcaseLocked, setShowcaseLocked] = useState(false);
+  const [showcaseProgress, setShowcaseProgress] = useState(0);
   const [demoStyle, setDemoStyle] = useState<'normal' | 'instrumental' | 'reverse'>('reverse');
   const [heroPairIndex, setHeroPairIndex] = useState(0);
   const [heroMobileScreen, setHeroMobileScreen] = useState<SonguessPhoneScreenId>('buzzer');
@@ -151,6 +159,30 @@ export function HomeView({
     const id = window.setInterval(() => setEqTick((t) => (t + 1) % 1000), 220);
     return () => window.clearInterval(id);
   }, []);
+
+  // Auto-advance the "Esplora ogni schermata di SONGUESS" showcase unless locked
+  useEffect(() => {
+    if (showcaseLocked) return;
+    const stepMs = 100;
+    let elapsed = 0;
+    setShowcaseProgress(0);
+
+    const timer = window.setInterval(() => {
+      elapsed += stepMs;
+      const pct = Math.min(100, (elapsed / SHOWCASE_AUTO_INTERVAL_MS) * 100);
+      setShowcaseProgress(pct);
+      if (elapsed >= SHOWCASE_AUTO_INTERVAL_MS) {
+        elapsed = 0;
+        setShowcaseProgress(0);
+        setPreviewTab((cur) => {
+          const idx = PREVIEW_TAB_ORDER.indexOf(cur);
+          return PREVIEW_TAB_ORDER[(idx + 1) % PREVIEW_TAB_ORDER.length];
+        });
+      }
+    }, stepMs);
+
+    return () => window.clearInterval(timer);
+  }, [showcaseLocked, previewTab]);
 
   const levelInfo = account ? computeLevelInfo(account.stats.xp) : null;
 
@@ -366,9 +398,8 @@ export function HomeView({
             </h1>
 
             <p className="text-sm sm:text-base text-white/75 leading-relaxed max-w-2xl">
-              Crea una partita guidata in 30 secondi: usa il Database Interno, le playlist della Community o i tuoi MP3,
-              attiva <strong>Reverse PCM</strong> e <strong>Strumentale DSP</strong> generati in automatico dal
-              programma, volume sempre normalizzato e gran finale <strong>7x30</strong>!
+              Sfida gli amici dal vivo sul grande schermo usando lo smartphone come buzzer. Scegli tra 10 modalità
+              di gioco, brani al contrario, basi senza voce, playlist della Community e gran finale <strong>7x30</strong>!
             </p>
 
             {/* Primary CTA + Inline Game PIN Entry */}
@@ -404,19 +435,19 @@ export function HomeView({
             {/* Instant Capability Badges */}
             <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-bold">
               <span className="rounded-full border border-violet-400/40 bg-violet-500/15 px-3 py-1 text-violet-200">
-                ⏪ Reverse PCM Reale
+                ⏪ Modalità Reverse
               </span>
               <span className="rounded-full border border-pink-400/40 bg-pink-500/15 px-3 py-1 text-pink-200">
-                🎹 Strumentale DSP
+                🎹 Solo Strumentale
               </span>
               <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-emerald-200">
-                🔊 Volume Auto-Normalizzato
+                🔊 Volume Uniforme
               </span>
               <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-amber-200">
-                🎛️ {GAME_MODE_OPTIONS.length} Modalità & Punti x2/x3
+                🎛️ {GAME_MODE_OPTIONS.length} Modalità & Bonus x2/x3
               </span>
               <span className="rounded-full border border-cyan-400/40 bg-cyan-500/15 px-3 py-1 text-cyan-200">
-                📚 {dbSongsCount} Brani nel Database
+                🎵 {dbSongsCount} Brani Pronti
               </span>
             </div>
           </div>
@@ -497,8 +528,8 @@ export function HomeView({
                 {(
                   [
                     { id: 'normal', label: '🎵 Normale', active: 'bg-white/20 text-white' },
-                    { id: 'instrumental', label: '🎹 Strumentale DSP', active: 'bg-pink-500 text-white' },
-                    { id: 'reverse', label: '⏪ Reverse PCM', active: 'bg-violet-500 text-white' },
+                    { id: 'instrumental', label: '🎹 Strumentale', active: 'bg-pink-500 text-white' },
+                    { id: 'reverse', label: '⏪ Reverse', active: 'bg-violet-500 text-white' },
                   ] as const
                 ).map((s) => (
                   <button
@@ -550,12 +581,46 @@ export function HomeView({
           </div>
         </section>
 
-        {/* INTERACTIVE FULL-APP SHOWCASE ("ANTEPRIMA DI TUTTO") */}
-        <section className="stage-card rounded-3xl p-4 sm:p-7 space-y-5">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+        {/* INTERACTIVE FULL-APP SHOWCASE (AUTO-SCROLL + LOCK CONTROL) */}
+        <section className="stage-card rounded-3xl p-4 sm:p-7 space-y-5 relative overflow-hidden">
+          {/* Subtle Auto-Scroll Progress Bar */}
+          <div className="absolute top-0 inset-x-0 h-1 bg-white/5">
+            <div
+              className={`h-full transition-all duration-100 ${
+                showcaseLocked
+                  ? 'bg-amber-400/60 w-full'
+                  : 'bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-amber-400'
+              }`}
+              style={{ width: showcaseLocked ? '100%' : `${showcaseProgress}%` }}
+            />
+          </div>
+
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 pt-1">
             <div>
-              <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-cyan-300">
-                Anteprima Interattiva Completa • Smartphone & TV
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-cyan-300">
+                  Anteprima Live
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowcaseLocked((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold cursor-pointer transition ${
+                    showcaseLocked
+                      ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                      : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  }`}
+                  title={showcaseLocked ? 'Riprendi scorrimento automatico' : 'Blocca su questa schermata'}
+                >
+                  {showcaseLocked ? (
+                    <>
+                      <Lock className="w-3 h-3" /> Bloccato • Riprendi
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-3 h-3" /> Auto • Blocca
+                    </>
+                  )}
+                </button>
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-black text-white mt-0.5">
                 Esplora ogni schermata di SONGUESS
@@ -576,7 +641,10 @@ export function HomeView({
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setPreviewTab(id)}
+                  onClick={() => {
+                    setPreviewTab(id);
+                    setShowcaseProgress(0);
+                  }}
                   className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-b-2 px-3 py-2 text-xs font-extrabold cursor-pointer transition ${
                     previewTab === id
                       ? 'border-fuchsia-300 border-b-fuchsia-800 bg-fuchsia-600 text-white shadow-lg shadow-fuchsia-600/25'
@@ -595,7 +663,7 @@ export function HomeView({
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-extrabold text-amber-200">
-                    <Flame className="w-3.5 h-3.5" /> Vista Smartphone • Finale 7x30
+                    <Flame className="w-3.5 h-3.5" /> Finale 7x30 su Smartphone
                   </span>
                 </div>
                 <PhoneMockup active>
@@ -606,7 +674,10 @@ export function HomeView({
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
-                    onBuzz={triggerDemoBuzz}
+                    onBuzz={() => {
+                      setShowcaseLocked(true);
+                      triggerDemoBuzz();
+                    }}
                     onQuizPick={triggerDemoQuizPick}
                     onTimelineChange={setDemoTimelinePct}
                   />
@@ -617,7 +688,7 @@ export function HomeView({
                 <div className="rounded-2xl border border-amber-400/35 bg-gradient-to-br from-[#160b3d] to-[#0a0624] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-black text-amber-300 uppercase tracking-wider">
-                      <Flame className="w-4 h-4" /> Maxischermo TV • Sfida Finale 7x30
+                      <Flame className="w-4 h-4" /> Maxischermo • Sfida Finale 7x30
                     </span>
                     <span className="font-display text-xl font-black text-rose-300 tabular-nums">18.4s</span>
                   </div>
@@ -640,31 +711,31 @@ export function HomeView({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="rounded-2xl border border-fuchsia-400/35 bg-fuchsia-950/25 p-3.5 space-y-2">
+                  <div className="rounded-2xl border border-fuchsia-400/35 bg-fuchsia-950/25 p-3.5 space-y-1.5">
                     <div className="w-9 h-9 rounded-xl bg-fuchsia-500/25 border border-fuchsia-400/40 flex items-center justify-center text-fuchsia-200">
                       <Maximize2 className="w-4 h-4" />
                     </div>
-                    <h3 className="font-display text-base font-extrabold text-white">Palco TV Fullscreen</h3>
+                    <h3 className="font-display text-base font-extrabold text-white">Schermo Intero</h3>
                     <p className="text-xs text-white/70 leading-relaxed">
-                      Anti-Spoiler live, video ufficiale YouTube al <strong>Reveal</strong> e scorciatoie PC.
+                      Titoli nascosti durante l’ascolto e videoclip ufficiale alla rivelazione.
                     </p>
                   </div>
-                  <div className="rounded-2xl border border-violet-400/35 bg-violet-950/25 p-3.5 space-y-2">
+                  <div className="rounded-2xl border border-violet-400/35 bg-violet-950/25 p-3.5 space-y-1.5">
                     <div className="w-9 h-9 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center text-violet-200">
                       <Volume2 className="w-4 h-4" />
                     </div>
-                    <h3 className="font-display text-base font-extrabold text-white">DSP + Auto-Volume</h3>
+                    <h3 className="font-display text-base font-extrabold text-white">Effetti & Volume</h3>
                     <p className="text-xs text-white/70 leading-relaxed">
-                      <strong>Reverse PCM</strong>, <strong>Strumentale DSP</strong> e volume normalizzato automatico.
+                      Brani al contrario, basi senza voce e volume sempre equilibrato.
                     </p>
                   </div>
-                  <div className="rounded-2xl border border-amber-400/40 bg-amber-950/25 p-3.5 space-y-2">
+                  <div className="rounded-2xl border border-amber-400/40 bg-amber-950/25 p-3.5 space-y-1.5">
                     <div className="w-9 h-9 rounded-xl bg-amber-500/25 border border-amber-400/45 flex items-center justify-center text-amber-200">
                       <Flame className="w-4 h-4" />
                     </div>
                     <h3 className="font-display text-base font-extrabold text-white">Finale 7x30</h3>
                     <p className="text-xs text-white/70 leading-relaxed">
-                      7 brani in 30s con tasto <strong>PASSO!</strong> sincronizzato su TV e smartphone.
+                      7 canzoni in 30 secondi con tasto <strong>PASSO!</strong> e cronometro live.
                     </p>
                   </div>
                 </div>
@@ -688,7 +759,10 @@ export function HomeView({
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setPlayerPreviewMode(m.id)}
+                        onClick={() => {
+                          setShowcaseLocked(true);
+                          setPlayerPreviewMode(m.id);
+                        }}
                         className={`rounded-lg px-3 py-1 cursor-pointer transition ${
                           playerPreviewMode === m.id
                             ? 'bg-cyan-400 text-slate-950 shadow'
@@ -709,8 +783,14 @@ export function HomeView({
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
-                    onBuzz={triggerDemoBuzz}
-                    onQuizPick={triggerDemoQuizPick}
+                    onBuzz={() => {
+                      setShowcaseLocked(true);
+                      triggerDemoBuzz();
+                    }}
+                    onQuizPick={(id) => {
+                      setShowcaseLocked(true);
+                      triggerDemoQuizPick(id);
+                    }}
                     onTimelineChange={setDemoTimelinePct}
                   />
                 </PhoneMockup>
@@ -721,26 +801,26 @@ export function HomeView({
                   {
                     icon: QrCode,
                     color: 'text-cyan-300',
-                    title: 'Ingresso istantaneo via QR / PIN',
-                    desc: 'Funziona in Wi-Fi e 4G/5G grazie al relay cloud ibrido WebRTC + WSS, con riconnessione automatica se chiudi la pagina.',
+                    title: 'Ingresso rapido con QR o PIN',
+                    desc: 'Inquadra il QR dal telefono e sei subito in partita, in Wi-Fi o rete mobile.',
                   },
                   {
                     icon: Users,
                     color: 'text-fuchsia-300',
                     title: 'Foto Profilo o Avatar',
-                    desc: 'Ogni concorrente può scattare un selfie o scegliere un avatar che appare sul maxischermo e in classifica.',
+                    desc: 'Personalizza il tuo profilo con un selfie o un’icona visibile in classifica.',
                   },
                   {
                     icon: Tv,
                     color: 'text-amber-300',
-                    title: 'Modalità View + Audio Sync',
-                    desc: 'Chi è lontano dalla TV può attivare la vista palco direttamente sul telefono con audio sincronizzato e buzzer integrato.',
+                    title: 'Modalità View',
+                    desc: 'Segui il palco, ascolta la musica e prenotati direttamente dal tuo schermo.',
                   },
                   {
                     icon: Timer,
                     color: 'text-emerald-300',
-                    title: 'Foto-Finish al Millisecondo',
-                    desc: 'Classifica delle prenotazioni al millisecondo (es. 1.120 ms vs +45 ms) così non ci sono mai dubbi su chi ha premuto prima.',
+                    title: 'Foto-Finish al millisecondo',
+                    desc: 'Scopri chi ha premuto prima con tempi precisi al millisecondo.',
                   },
                 ].map(({ icon: Icon, color, title, desc }) => (
                   <div key={title} className="rounded-2xl border border-white/10 bg-black/30 p-3.5 space-y-1.5">
@@ -762,7 +842,10 @@ export function HomeView({
                   <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
                     <button
                       type="button"
-                      onClick={() => setDirectorPreviewScreen('director')}
+                      onClick={() => {
+                        setShowcaseLocked(true);
+                        setDirectorPreviewScreen('director');
+                      }}
                       className={`rounded-lg px-3 py-1 cursor-pointer transition ${
                         directorPreviewScreen === 'director'
                           ? 'bg-amber-400 text-slate-950 shadow'
@@ -773,7 +856,10 @@ export function HomeView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDirectorPreviewScreen('playlist')}
+                      onClick={() => {
+                        setShowcaseLocked(true);
+                        setDirectorPreviewScreen('playlist');
+                      }}
                       className={`rounded-lg px-3 py-1 cursor-pointer transition ${
                         directorPreviewScreen === 'playlist'
                           ? 'bg-amber-400 text-slate-950 shadow'
@@ -795,36 +881,30 @@ export function HomeView({
                     demoTimelinePct={demoTimelinePct}
                     onBuzz={triggerDemoBuzz}
                     onQuizPick={triggerDemoQuizPick}
-                    onTimelineChange={setDemoTimelinePct}
+                    onTimelineChange={(pct) => {
+                      setShowcaseLocked(true);
+                      setDemoTimelinePct(pct);
+                    }}
                   />
                 </PhoneMockup>
               </div>
 
               <div className="lg:col-span-7 space-y-3">
                 <h3 className="font-display text-xl font-black text-amber-300">
-                  Conduci la serata dal telefono in totale controllo!
+                  Conduci la serata dal telefono
                 </h3>
                 <ul className="space-y-2 text-xs sm:text-sm text-white/75">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Soluzioni segrete solo sul tuo telefono</strong> mentre la TV resta anti-spoiler per i
-                      concorrenti.
-                    </span>
+                    <span>Leggi i titoli in segreto sul telefono mentre il maxischermo resta coperto.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Timeline audio sempre interattiva</strong>: sposta avanti e indietro il brano in qualsiasi
-                      momento!
-                    </span>
+                    <span>Sposta avanti e indietro la traccia in qualsiasi momento dalla timeline.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Gestione completa scaletta da smartphone</strong>: aggiungi da YouTube/Database/Community,
-                      metti un brano come prossimo, modifica stili (Reverse, Strumentale, x2/x3) e spettro audio!
-                    </span>
+                    <span>Assegna punti, cambia modalità, gestisci la scaletta e avvia la finale 7x30.</span>
                   </li>
                 </ul>
                 <button
@@ -856,7 +936,10 @@ export function HomeView({
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
                     onBuzz={triggerDemoBuzz}
-                    onQuizPick={triggerDemoQuizPick}
+                    onQuizPick={(id) => {
+                      setShowcaseLocked(true);
+                      triggerDemoQuizPick(id);
+                    }}
                     onTimelineChange={setDemoTimelinePct}
                   />
                 </PhoneMockup>
@@ -901,7 +984,7 @@ export function HomeView({
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/15 px-3.5 py-1.5 text-xs font-extrabold text-fuchsia-200">
-                    🎵 Gestione Scaletta da Smartphone
+                    🎵 Scaletta da Smartphone
                   </span>
                 </div>
                 <PhoneMockup active>
@@ -954,9 +1037,9 @@ export function HomeView({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/75 pt-1">
                   <span>
-                    📚 <strong>{dbSongsCount} brani</strong> nel Database Interno •{' '}
-                    <strong>{CATEGORY_PRESETS.length + customPresetsCount} preset</strong> •{' '}
-                    <strong>Playlist Community</strong>!
+                    🎵 <strong>{dbSongsCount} brani pronti</strong> •{' '}
+                    <strong>{CATEGORY_PRESETS.length + customPresetsCount} generi</strong> •{' '}
+                    <strong>Playlist Community</strong>
                   </span>
                   <button
                     type="button"
@@ -969,43 +1052,32 @@ export function HomeView({
               </div>
             </div>
           )}
-        </section>
 
-        {/* HOW TO PLAY IN 3 STEPS */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {[
-            {
-              step: '1',
-              title: 'Scegli Modalità & Playlist',
-              desc: 'Crea in 30s con i 3 step guidati: scegli tra 10 modalità, genera brani o prendi una playlist dalla Community.',
-              accent: 'from-fuchsia-600/20 to-indigo-950/50 border-fuchsia-400/35 text-fuchsia-300',
-            },
-            {
-              step: '2',
-              title: 'QR Code o Game PIN',
-              desc: 'I concorrenti inquadrano il QR dal telefono (Wi-Fi o 4G/5G), scelgono foto profilo e compaiono live nella Sala d’Attesa.',
-              accent: 'from-cyan-600/20 to-indigo-950/50 border-cyan-400/35 text-cyan-300',
-            },
-            {
-              step: '3',
-              title: 'Sfida & Finale 7x30!',
-              desc: 'Prenotazione al millisecondo, Reverse PCM, Strumentale DSP, volume sempre uniforme e gran finale 7x30!',
-              accent: 'from-amber-500/20 to-rose-950/50 border-amber-400/35 text-amber-300',
-            },
-          ].map((item) => (
-            <div
-              key={item.step}
-              className={`rounded-2xl border bg-gradient-to-br p-4 flex items-start gap-3.5 ${item.accent}`}
+          {/* Subtle Dot Indicators + Unlock Hint */}
+          <div className="flex items-center justify-center gap-2 pt-1">
+            {PREVIEW_TAB_ORDER.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={`Vai alla schermata ${id}`}
+                onClick={() => {
+                  setPreviewTab(id);
+                  setShowcaseProgress(0);
+                }}
+                className={`h-2 rounded-full transition-all cursor-pointer ${
+                  previewTab === id ? 'w-8 bg-fuchsia-400' : 'w-2 bg-white/20 hover:bg-white/40'
+                }`}
+              />
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowcaseLocked((v) => !v)}
+              className="ml-2 text-[11px] font-bold text-white/55 hover:text-white inline-flex items-center gap-1 cursor-pointer"
             >
-              <span className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 font-display text-lg font-black text-white flex items-center justify-center shrink-0">
-                {item.step}
-              </span>
-              <div className="min-w-0">
-                <div className="font-display text-sm sm:text-base font-black text-white">{item.title}</div>
-                <p className="text-xs text-white/70 mt-0.5 leading-relaxed">{item.desc}</p>
-              </div>
-            </div>
-          ))}
+              {showcaseLocked ? <Unlock className="w-3 h-3 text-amber-300" /> : <Lock className="w-3 h-3" />}
+              {showcaseLocked ? 'Sblocca' : 'Blocca'}
+            </button>
+          </div>
         </section>
 
         {/* 3 ROLE LAUNCH CARDS */}
@@ -1020,15 +1092,14 @@ export function HomeView({
                 <Tv className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h3 className="font-display text-xl font-black text-white">Crea Stanza (TV / PC)</h3>
+                <h3 className="font-display text-xl font-black text-white">Crea Stanza</h3>
                 <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Creazione guidata in 3 step: scegli modalità, componi la scaletta e apri la sala d'attesa con QR e
-                  PIN!
+                  Scegli modalità, componi la scaletta e apri la sala d'attesa con QR e PIN.
                 </p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black text-amber-300 uppercase tracking-wider">
-              Apri lo Studio <ArrowRight className="w-4 h-4" />
+              Inizia <ArrowRight className="w-4 h-4" />
             </div>
           </button>
 
@@ -1042,14 +1113,14 @@ export function HomeView({
                 <Smartphone className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h3 className="font-display text-xl font-black text-white">Entra come Giocatore</h3>
+                <h3 className="font-display text-xl font-black text-white">Gioca col Telefono</h3>
                 <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Usa il telefono come Buzzer istantaneo o attiva la Modalità View con foto profilo e audio sincronizzato.
+                  Prenotati col buzzer o attiva la Modalità View per seguire la sfida dal tuo schermo.
                 </p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black text-cyan-300 uppercase tracking-wider">
-              Collega Buzzer <ArrowRight className="w-4 h-4" />
+              Entra in Stanza <ArrowRight className="w-4 h-4" />
             </div>
           </button>
 
@@ -1063,19 +1134,20 @@ export function HomeView({
                 <Mic className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h3 className="font-display text-xl font-black text-white">Regia Conduttore</h3>
+                <h3 className="font-display text-xl font-black text-white">Regia Mobile</h3>
                 <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Collega il telefono con il PIN Regia per leggere le soluzioni in segreto e comandare musica, giudizi e
-                  scaletta live.
+                  Leggi le soluzioni in segreto e comanda musica, punti e scaletta dal telefono.
                 </p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black text-amber-300 uppercase tracking-wider">
-              Apri Regia Mobile <ArrowRight className="w-4 h-4" />
+              Apri Regia <ArrowRight className="w-4 h-4" />
             </div>
           </button>
         </section>
       </main>
+
+      <LegalFooter />
 
       {showAuthModal && (
         <AuthModal
