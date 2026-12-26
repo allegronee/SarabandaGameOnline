@@ -8,8 +8,8 @@ import {
   Clock,
   Copy,
   Crown,
+  ExternalLink,
   Eye,
-  EyeOff,
   Flame,
   Home,
   ListMusic,
@@ -48,6 +48,7 @@ import type {
   Player,
   PublicGameState,
   QuizChoice,
+  RevealSyncState,
   RoomRules,
   ScoringModeId,
   Slot7x30,
@@ -55,8 +56,8 @@ import type {
 } from '../types/game';
 import {
   buildRandomCustomMix,
-  calculateCorrectPoints,
-  calculateWrongPenalty,
+  computeCorrectPoints,
+  computeWrongPenalty,
   describeScoringSimulation,
   formatScoringComboLabel,
   GAME_MODE_OPTIONS,
@@ -65,11 +66,10 @@ import {
   getModeTimeLimitSec,
   normalizeScoringModes,
   QUICK_RULE_PRESETS,
-  resolveEffectiveTrackRound,
+  resolveTrackRoundModifiers,
   SCORING_MODE_OPTIONS,
   toggleScoringModeInList,
 } from '../utils/gameModes';
-import { AudioEngine, type AudioEngineState } from '../audio/AudioEngine';
 import { sfx } from '../audio/sfx';
 import { HostPeerManager, type HostPeerStatus } from '../net/hostPeer';
 import type { DirectorAction } from '../net/protocol';
@@ -108,6 +108,7 @@ import { QRBadge } from '../components/QRBadge';
 import { Scoreboard } from '../components/Scoreboard';
 import { Stage7x30 } from '../components/Stage7x30';
 import { WrongPopup, type WrongPopupInfo } from '../components/WrongPopup';
+import { YouTubeOfficialPlayer } from '../components/YouTubeOfficialPlayer';
 
 interface HostViewProps {
   resumeSavedSession?: boolean;
@@ -118,8 +119,8 @@ const AUTO_ANSWER_MS = 9000;
 const BLITZ_SECONDS = 15;
 const POINTS_7X30_WIN = 500;
 const POINTS_7X30_PER_SONG = 50;
-const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minuti
-const INACTIVITY_WARNING_MS = 2 * 60 * 1000;  // avviso negli ultimi 2 minuti
+const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+const INACTIVITY_WARNING_MS = 2 * 60 * 1000;
 
 export function HostView({ resumeSavedSession = false, onExitHome }: HostViewProps) {
   const restoredSessionRef = useRef(resumeSavedSession ? loadHostSession() : null);
@@ -133,12 +134,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [peerError, setPeerError] = useState<string | null>(null);
   const [directorCount, setDirectorCount] = useState(0);
 
-  const [tracks, setTracks] = useState<Track[]>(() => {
-    if (restored) {
-      return loadPlaylistFromStorage();
-    }
-    return [];
-  });
+  const [tracks, setTracks] = useState<Track[]>(() => (restored ? loadPlaylistFromStorage() : []));
   const [trackIndex, setTrackIndex] = useState(() => restored?.trackIndex ?? 0);
   const [players, setPlayers] = useState<Player[]>(() => restored?.players ?? []);
   const [playerStreaks, setPlayerStreaks] = useState<Record<string, number>>({});
@@ -161,6 +157,19 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [lastOutcome, setLastOutcome] = useState<PublicGameState['lastOutcome']>(null);
   const [wrongPopupInfo, setWrongPopupInfo] = useState<WrongPopupInfo | null>(null);
 
+  // Playback telemetry reported by Regia (sole audio source during guessing!)
+  const [directorPlaying, setDirectorPlaying] = useState(false);
+  const [directorBuffering, setDirectorBuffering] = useState(false);
+  const [directorCurrentTime, setDirectorCurrentTime] = useState(0);
+  const directorCurrentTimeRef = useRef(0);
+  directorCurrentTimeRef.current = directorCurrentTime;
+  const [directorCommandSeq, setDirectorCommandSeq] = useState(0);
+  const [clipEndedNotice, setClipEndedNotice] = useState(false);
+
+  // Reveal video sync state — populated ONLY during phase === 'revealed'
+  const [revealSync, setRevealSync] = useState<RevealSyncState | null>(null);
+  const revealSeqRef = useRef(0);
+
   const rules: RoomRules = useMemo(() => {
     const normalized = normalizeScoringModes(scoringModes);
     return {
@@ -173,9 +182,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   }, [gameMode, scoringModes, basePoints]);
 
   // Stage preferences
-  const [showTitlesOnHost, setShowTitlesOnHost] = useState(() => restored?.showTitlesOnHost ?? false); // Anti-spoiler default!
   const [showVideoOnReveal, setShowVideoOnReveal] = useState(() => restored?.showVideoOnReveal ?? true);
-  const [volume, setVolume] = useState(85);
+  const [passAudioToTvOnReveal, setPassAudioToTvOnReveal] = useState(() => Boolean(restored?.passAudioToTvOnReveal));
   const [sfxMuted, setSfxMuted] = useState(false);
 
   // Modals / Drawers
@@ -211,44 +219,27 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const [currentSlot7x30, setCurrentSlot7x30] = useState(() => restored?.currentSlot7x30 ?? 0);
   const [time7x30Ms, setTime7x30Ms] = useState(() => restored?.time7x30Ms ?? 30000);
 
-  // Audio Engine
-  const engineRef = useRef<AudioEngine | null>(null);
-  if (!engineRef.current) {
-    engineRef.current = new AudioEngine();
-  }
-  const engine = engineRef.current;
-  const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
-  const [autoNormalize, setAutoNormalize] = useState<boolean>(() => engine.isAutoNormalizeEnabled());
-  const [playbackSeq, setPlaybackSeq] = useState(0);
-  const [extractingSpecial, setExtractingSpecial] = useState<null | 'instrumental' | 'reverse'>(null);
   const [autoAdvanceSec, setAutoAdvanceSec] = useState<number | null>(null);
   const [autoAdvancePaused, setAutoAdvancePaused] = useState(false);
   const [lobbyStep, setLobbyStep] = useState<'rules' | 'playlist' | 'waiting'>(() =>
     restored && (restored.players?.length ?? 0) > 0 ? 'waiting' : 'rules'
   );
   const [copiedJoinLink, setCopiedJoinLink] = useState(false);
-  const manualSeekPendingRef = useRef<number | null>(null);
-  const instrumentalInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
-  const reverseInFlightRef = useRef<Map<string, Promise<Track>>>(new Map());
-  const loadSeqRef = useRef(0);
-  const prevGameModeRef = useRef<GameModeId>(gameMode);
-  const ytContainerRef = useRef<HTMLDivElement | null>(null);
 
   const peerRef = useRef<HostPeerManager | null>(null);
   const lastTickSecRef = useRef<number>(30);
   const autoTimeoutRef = useRef<number | null>(null);
-  // High-precision reaction timer refs (performance.now())
   const playStartPerfRef = useRef<number | null>(null);
   const phaseOpenedPerfRef = useRef<number | null>(null);
   const firstBuzzPerfRef = useRef<number | null>(null);
-  const wasPlayingRef = useRef<boolean>(false);
+  const wasDirectorPlayingRef = useRef<boolean>(false);
 
-  // Persist YouTube tracks automatically
+  // Persist lightweight metadata playlist automatically
   useEffect(() => {
     savePlaylistToStorage(tracks);
   }, [tracks]);
 
-  // Persist active Host room & scores so accidental page refresh/close can resume seamlessly
+  // Persist active Host room & scores
   useEffect(() => {
     if (roomAutoClosed) return;
     saveHostSession({
@@ -268,8 +259,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       slots7x30,
       currentSlot7x30,
       time7x30Ms,
-      showTitlesOnHost,
       showVideoOnReveal,
+      passAudioToTvOnReveal,
     });
   }, [
     roomAutoClosed,
@@ -288,8 +279,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     slots7x30,
     currentSlot7x30,
     time7x30Ms,
-    showTitlesOnHost,
     showVideoOnReveal,
+    passAudioToTvOnReveal,
   ]);
 
   // Warn before accidental tab close while a match is underway
@@ -311,60 +302,27 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }
   }, [tracks.length, trackIndex]);
 
-  // Subscribe to AudioEngine state & latch exact audio start timestamp for reaction timing
+  // Latch exact reaction timer when Regia starts playing
   useEffect(() => {
-    const unsub = engine.subscribe((nextAudio) => {
-      if (nextAudio.isPlaying && !wasPlayingRef.current && liveRef.current.phase === 'playing') {
-        playStartPerfRef.current = performance.now();
-      }
-      wasPlayingRef.current = nextAudio.isPlaying;
-      setAudioState(nextAudio);
-    });
-    return () => {
-      unsub();
-    };
-  }, [engine]);
+    if (directorPlaying && !wasDirectorPlayingRef.current && phase === 'playing') {
+      playStartPerfRef.current = performance.now();
+    }
+    wasDirectorPlayingRef.current = directorPlaying;
+  }, [directorPlaying, phase]);
 
-  // Mount YouTube container once it's rendered
-  const bindYtContainer = useCallback(
-    (node: HTMLDivElement | null) => {
-      ytContainerRef.current = node;
-      if (node) {
-        engine.mountYouTubeContainer(node);
-      }
-    },
-    [engine]
-  );
-
-  // Cleanup AudioEngine on unmount
+  // Clear revealSync whenever phase leaves 'revealed'
   useEffect(() => {
-    return () => {
-      engine.destroy();
-    };
-  }, [engine]);
+    if (phase !== 'revealed') {
+      setRevealSync(null);
+    }
+  }, [phase]);
 
   const currentTrack: Track | null = tracks[trackIndex] ?? null;
 
   // Compute public & secret states
   const publicState: PublicGameState = useMemo(() => {
     const is7x30 = phase.startsWith('7x30_');
-    const activeSlotTrack =
-      is7x30 && slots7x30[currentSlot7x30]
-        ? tracks.find((t) => t.id === slots7x30[currentSlot7x30].trackId) ?? null
-        : null;
-    const syncTrack = is7x30 ? activeSlotTrack : currentTrack;
-    const syncStart = syncTrack ? Math.max(0, syncTrack.startTime || 0) : 0;
-    const syncPos =
-      audioState.currentTime > 0 ? Math.round(audioState.currentTime * 10) / 10 : syncStart;
-    const syncDur =
-      audioState.duration > 10
-        ? Math.round(audioState.duration)
-        : syncTrack?.durationSec && syncTrack.durationSec > 10
-        ? Math.round(syncTrack.durationSec)
-        : undefined;
-
-    const activeRound = resolveEffectiveTrackRound(gameMode, syncTrack);
-    const isSpecialAudio = phase !== 'revealed' && activeRound.playStyle !== 'normal';
+    const activeRound = resolveTrackRoundModifiers(currentTrack, rules);
 
     return {
       roomCode,
@@ -377,22 +335,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       playerStreaks,
       trackIndex,
       totalTracks: tracks.length,
-      isAudioPlaying: audioState.isPlaying,
-      isAudioBuffering: audioState.isBuffering || extractingSpecial !== null,
-      playbackSync: syncTrack
-        ? {
-            trackId: syncTrack.id,
-            // During DSP Reverse/Instrumental rounds (before Reveal), audio is synthesized locally on Host TV
-            // so player phones don't accidentally play the unedited forward vocal YouTube track!
-            source: isSpecialAudio ? 'local' : syncTrack.source,
-            youtubeId: isSpecialAudio ? undefined : syncTrack.youtubeId,
-            startTime: syncStart,
-            durationSec: syncDur,
-            positionSec: syncPos,
-            isPlaying: audioState.isPlaying,
-            seq: playbackSeq,
-          }
-        : null,
+      isAudioPlaying: directorPlaying,
+      isAudioBuffering: directorBuffering,
+      directorConnected: directorCount > 0,
+      roundElapsedSec: directorCurrentTime,
       buzzedPlayerId,
       buzzedReactionMs,
       lockedPlayerIds,
@@ -404,17 +350,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           ? {
               title: currentTrack.title,
               artist: currentTrack.artist,
-              source: currentTrack.source,
               youtubeId: currentTrack.youtubeId,
             }
           : null,
+      revealSync: phase === 'revealed' ? revealSync : null,
       quizChoices,
       state7x30: is7x30
         ? {
             finalistId,
             finalistName,
             timeRemainingMs: time7x30Ms,
-            isBuffering: audioState.isBuffering,
+            isBuffering: directorBuffering,
             currentSlotIndex: currentSlot7x30,
             guessedCount: slots7x30.filter((s) => s.status === 'guessed').length,
             slots: slots7x30.map((s) => ({
@@ -435,14 +381,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     players,
     playerStreaks,
     trackIndex,
-    tracks,
-    audioState.isPlaying,
-    audioState.isBuffering,
-    audioState.currentTime,
-    audioState.duration,
-    extractingSpecial,
-    gameMode,
-    playbackSeq,
+    tracks.length,
+    directorPlaying,
+    directorBuffering,
+    directorCount,
+    directorCurrentTime,
     buzzedPlayerId,
     buzzedReactionMs,
     lockedPlayerIds,
@@ -450,6 +393,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     blitzDeadlineMs,
     lastOutcome,
     currentTrack,
+    revealSync,
     quizChoices,
     finalistId,
     finalistName,
@@ -466,14 +410,14 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             id: currentTrack.id,
             title: currentTrack.title,
             artist: currentTrack.artist,
-            source: currentTrack.source,
             startTime: currentTrack.startTime,
             youtubeId: currentTrack.youtubeId,
-            durationSec: currentTrack.durationSec,
-            playStyle: currentTrack.playStyle,
+            durationSeconds: currentTrack.durationSeconds,
+            videoDurationSec: currentTrack.videoDurationSec,
+            playbackRate: currentTrack.playbackRate,
             pointsMultiplier: currentTrack.pointsMultiplier,
-            instrumentalStatus: currentTrack.instrumentalStatus,
-            reverseStatus: currentTrack.reverseStatus,
+            embedStatus: currentTrack.embedStatus,
+            embedError: currentTrack.embedError,
           }
         : null,
       upcomingTracks: tracks.map((t, index) => ({
@@ -481,26 +425,41 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         id: t.id,
         title: t.title,
         artist: t.artist,
-        source: t.source,
         startTime: t.startTime,
         youtubeId: t.youtubeId,
-        durationSec: t.durationSec,
-        playStyle: t.playStyle,
+        durationSeconds: t.durationSeconds,
+        videoDurationSec: t.videoDurationSec,
+        playbackRate: t.playbackRate,
         pointsMultiplier: t.pointsMultiplier,
+        embedStatus: t.embedStatus,
+        embedError: t.embedError,
       })),
       slots7x30Secret: is7x30 ? slots7x30 : null,
-      isAudioPlaying: audioState.isPlaying,
-      isAudioBuffering: audioState.isBuffering,
+      isAudioPlaying: directorPlaying,
+      isAudioBuffering: directorBuffering,
       showVideoOnReveal,
-      showTitlesOnHost,
-      volume,
+      passAudioToTvOnReveal,
       sfxMuted,
+      directorCommandSeq,
       buzzedReactionMs,
       buzzTimings,
     };
-  }, [currentTrack, tracks, phase, slots7x30, audioState.isPlaying, audioState.isBuffering, showVideoOnReveal, showTitlesOnHost, volume, sfxMuted, buzzedReactionMs, buzzTimings]);
+  }, [
+    currentTrack,
+    tracks,
+    phase,
+    slots7x30,
+    directorPlaying,
+    directorBuffering,
+    showVideoOnReveal,
+    passAudioToTvOnReveal,
+    sfxMuted,
+    directorCommandSeq,
+    buzzedReactionMs,
+    buzzTimings,
+  ]);
 
-  // Keep latest values in refs so PeerJS callbacks and timers never see stale state
+  // Keep latest values in refs so PeerJS callbacks & timers never see stale state
   const liveRef = useRef({
     tracks,
     trackIndex,
@@ -518,7 +477,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     finalistId,
     finalistName,
     time7x30Ms,
-    audioState,
+    directorPlaying,
+    directorBuffering,
+    passAudioToTvOnReveal,
     publicState,
     directorSecret,
   });
@@ -539,7 +500,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     finalistId,
     finalistName,
     time7x30Ms,
-    audioState,
+    directorPlaying,
+    directorBuffering,
+    passAudioToTvOnReveal,
     publicState,
     directorSecret,
   };
@@ -561,7 +524,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
   const handleForceCloseByAdmin = useCallback(
     (reason: string) => {
       if (roomAutoClosed) return;
-      engine.stopAll();
       clearAutoTimer();
       clearHostSession();
       void exitFullscreen();
@@ -572,16 +534,15 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setRoomClosedByAdmin(true);
       setRoomAutoClosed(true);
     },
-    [roomAutoClosed, engine, clearAutoTimer, exitFullscreen]
+    [roomAutoClosed, clearAutoTimer, exitFullscreen]
   );
 
-  // Listen for cross-tab Admin force-close commands
   useEffect(() => {
     if (roomAutoClosed) return;
     return subscribeAdminCloseCommand(telemetrySessionIdRef.current, roomCode, handleForceCloseByAdmin);
   }, [roomAutoClosed, roomCode, handleForceCloseByAdmin]);
 
-  // Track user interactions & auto-close room after extended inactivity
+  // Auto-close room after extended inactivity
   useEffect(() => {
     if (roomAutoClosed) return;
     const onUserActivity = () => touchActivity();
@@ -589,8 +550,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     window.addEventListener('keydown', onUserActivity);
 
     const interval = window.setInterval(() => {
-      // Active audio playback always counts as activity
-      if (liveRef.current.audioState.isPlaying) {
+      if (liveRef.current.directorPlaying) {
         lastActivityAtRef.current = Date.now();
         setIdleWarningSec((prev) => (prev !== null ? null : prev));
         return;
@@ -601,7 +561,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       if (remaining <= 0) {
         window.clearInterval(interval);
-        engine.stopAll();
         clearAutoTimer();
         clearHostSession();
         void exitFullscreen();
@@ -625,17 +584,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       window.removeEventListener('keydown', onUserActivity);
       window.clearInterval(interval);
     };
-  }, [roomAutoClosed, touchActivity, engine, clearAutoTimer, exitFullscreen]);
+  }, [roomAutoClosed, touchActivity, clearAutoTimer, exitFullscreen]);
 
-  // Reset inactivity timer whenever game phase or track changes
   useEffect(() => {
     touchActivity();
   }, [phase, trackIndex, touchActivity]);
 
-  // Timed round countdown (Blitz 15s / Flash 5s / Chorus Rush 12s — runs only while audio is actually playing!)
+  // Timed round countdown (Blitz 15s / Flash 5s / Chorus Rush 12s — runs while Regia audio is PLAYING!)
   useEffect(() => {
     const limitSec = getModeTimeLimitSec(gameMode);
-    if (!limitSec || phase !== 'playing' || !audioState.isPlaying) {
+    if (!limitSec || phase !== 'playing' || !directorPlaying) {
       setBlitzDeadlineMs(null);
       return;
     }
@@ -654,7 +612,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       if (left <= 0) {
         window.clearInterval(timer);
-        engine.pause();
+        setDirectorPlaying(false);
         sfx.playTimeUp();
         setBlitzDeadlineMs(null);
         setBuzzedPlayerId(null);
@@ -672,9 +630,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     return () => {
       window.clearInterval(timer);
     };
-  }, [gameMode, phase, audioState.isPlaying, engine]);
+  }, [gameMode, phase, directorPlaying]);
 
-  // Register room & send periodic live heartbeat to Admin Telemetry
+  // Admin Telemetry registration & heartbeat
   useEffect(() => {
     if (roomAutoClosed) return;
     const sessionId = telemetrySessionIdRef.current;
@@ -701,12 +659,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     sendHeartbeat();
     const hb = window.setInterval(sendHeartbeat, 10000);
-    return () => {
-      window.clearInterval(hb);
-    };
+    return () => window.clearInterval(hb);
   }, [roomCode, roomAutoClosed, account?.username]);
 
-  // Update Admin Telemetry immediately on key room state changes
   useEffect(() => {
     if (roomAutoClosed) return;
     telemetryHeartbeatRoom({
@@ -720,7 +675,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     });
   }, [roomAutoClosed, roomCode, phase, controlMode, players, tracks.length]);
 
-  // Mark room closed in telemetry if HostView unmounts cleanly
   useEffect(() => {
     const sid = telemetrySessionIdRef.current;
     return () => {
@@ -728,225 +682,29 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     };
   }, []);
 
-  // === PROGRAM-GENERATED DSP INSTRUMENTAL (STFT Spectral Vocal Remover for ANY YouTube or local track!) ===
-  const ensureTrackInstrumental = useCallback(
-    async (track: Track): Promise<Track> => {
-      if (engine.hasPrecomputedDsp(track, 'instrumental')) {
-        if (track.instrumentalStatus !== 'dsp') {
-          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'dsp' } : t)));
-        }
-        return { ...track, instrumentalStatus: 'dsp' };
-      }
+  // === GAME ACTIONS (TV = State & UI Authority; Regia = Audio Source!) ===
 
-      if (track.instrumentalStatus === 'unavailable') {
-        return track;
-      }
-
-      const existing = instrumentalInFlightRef.current.get(track.id);
-      if (existing) return existing;
-
-      setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'searching' } : t)));
-
-      const promise = engine
-        .precomputeDspTrack(track, 'instrumental')
-        .then((res): Track => {
-          const status = res ? ('dsp' as const) : ('unavailable' as const);
-          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: status } : t)));
-          return { ...track, instrumentalStatus: status };
-        })
-        .catch((): Track => {
-          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrumentalStatus: 'unavailable' } : t)));
-          return { ...track, instrumentalStatus: 'unavailable' };
-        })
-        .finally(() => {
-          instrumentalInFlightRef.current.delete(track.id);
-        });
-
-      instrumentalInFlightRef.current.set(track.id, promise);
-      return promise;
+  const buildRevealSyncPayload = useCallback(
+    (tr: Track | null, overrideTime?: number, overrideSentAt?: number, overrideAudioOnTv?: boolean): RevealSyncState | null => {
+      if (!tr || !tr.youtubeId) return null;
+      const syncTime =
+        typeof overrideTime === 'number' && Number.isFinite(overrideTime)
+          ? Math.max(0, overrideTime)
+          : Math.max(tr.startTime || 0, directorCurrentTimeRef.current || 0);
+      return {
+        videoId: tr.youtubeId,
+        currentTime: syncTime,
+        sentAt: overrideSentAt ?? Date.now(),
+        audioOnTv: overrideAudioOnTv ?? liveRef.current.passAudioToTvOnReveal,
+        isPlaying: true,
+        seq: ++revealSeqRef.current,
+      };
     },
-    [engine]
+    []
   );
-
-  // === PROGRAM-GENERATED TRUE PCM REVERSE (for ANY YouTube or local track — zero YouTube reverse search!) ===
-  const ensureTrackReverse = useCallback(
-    async (track: Track): Promise<Track> => {
-      if (engine.hasPrecomputedDsp(track, 'reverse')) {
-        if (track.reverseStatus !== 'pcm') {
-          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'pcm' } : t)));
-        }
-        return { ...track, reverseStatus: 'pcm' };
-      }
-
-      if (track.reverseStatus === 'step') {
-        return track;
-      }
-
-      const existing = reverseInFlightRef.current.get(track.id);
-      if (existing) return existing;
-
-      setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'searching' } : t)));
-
-      const promise = engine
-        .precomputeDspTrack(track, 'reverse')
-        .then((res): Track => {
-          const status = res ? ('pcm' as const) : ('step' as const);
-          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: status } : t)));
-          return { ...track, reverseStatus: status };
-        })
-        .catch((): Track => {
-          setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, reverseStatus: 'step' } : t)));
-          return { ...track, reverseStatus: 'step' };
-        })
-        .finally(() => {
-          reverseInFlightRef.current.delete(track.id);
-        });
-
-      reverseInFlightRef.current.set(track.id, promise);
-      return promise;
-    },
-    [engine]
-  );
-
-  /** Unified track loader: automatically synthesizes Instrumental DSP or Reverse PCM locally in the program! */
-  const loadEngineForMode = useCallback(
-    (tr: Track, autoPlay: boolean, startOverrideSec?: number) => {
-      const mySeq = ++loadSeqRef.current;
-      const { playStyle } = resolveEffectiveTrackRound(liveRef.current.rules.gameMode, tr);
-
-      if (playStyle === 'normal') {
-        setExtractingSpecial(null);
-        engine.loadTrack(tr, autoPlay, { playStyle: 'normal', startOverrideSec });
-        return;
-      }
-
-      if (playStyle === 'instrumental') {
-        if (engine.hasPrecomputedDsp(tr, 'instrumental') || tr.instrumentalStatus === 'unavailable') {
-          setExtractingSpecial(null);
-          engine.loadTrack(tr, autoPlay, { playStyle: 'instrumental', startOverrideSec });
-          return;
-        }
-        engine.pause();
-        setExtractingSpecial('instrumental');
-        const targetId = tr.id;
-        void ensureTrackInstrumental(tr).then((resolved) => {
-          if (mySeq !== loadSeqRef.current) return;
-          setExtractingSpecial(null);
-          const cur = liveRef.current;
-          if (cur.phase === 'revealed') return;
-          const activeId = cur.phase.startsWith('7x30_')
-            ? cur.slots7x30[cur.currentSlot7x30]?.trackId
-            : cur.tracks[cur.trackIndex]?.id;
-          if (activeId !== targetId) return;
-          const shouldPlayNow = autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active');
-          setPlaybackSeq((s) => s + 1);
-          engine.loadTrack(resolved, shouldPlayNow, { playStyle: 'instrumental', startOverrideSec });
-        });
-        return;
-      }
-
-      // playStyle === 'reverse'
-      if (engine.hasPrecomputedDsp(tr, 'reverse') || tr.reverseStatus === 'step') {
-        setExtractingSpecial(null);
-        engine.loadTrack(tr, autoPlay, { playStyle: 'reverse', startOverrideSec });
-        return;
-      }
-      engine.pause();
-      setExtractingSpecial('reverse');
-      const targetId = tr.id;
-      void ensureTrackReverse(tr).then((resolved) => {
-        if (mySeq !== loadSeqRef.current) return;
-        setExtractingSpecial(null);
-        const cur = liveRef.current;
-        if (cur.phase === 'revealed') return;
-        const activeId = cur.phase.startsWith('7x30_')
-          ? cur.slots7x30[cur.currentSlot7x30]?.trackId
-          : cur.tracks[cur.trackIndex]?.id;
-        if (activeId !== targetId) return;
-        const shouldPlayNow = autoPlay && (cur.phase === 'playing' || cur.phase === '7x30_active');
-        setPlaybackSeq((s) => s + 1);
-        engine.loadTrack(resolved, shouldPlayNow, { playStyle: 'reverse', startOverrideSec });
-      });
-    },
-    [engine, ensureTrackInstrumental, ensureTrackReverse]
-  );
-
-  // When switching between audio-modifying modes mid-match (Instrumental / Reverse / Custom / Classic), reload active track cleanly!
-  useEffect(() => {
-    const prev = prevGameModeRef.current;
-    prevGameModeRef.current = gameMode;
-    if (prev === gameMode) return;
-    const isAudioMode = (m: GameModeId) => m === 'instrumental' || m === 'reverse' || m === 'custom';
-    if (!isAudioMode(prev) && !isAudioMode(gameMode)) return;
-
-    const cur = liveRef.current;
-    if (cur.phase !== 'ready' && cur.phase !== 'playing') return;
-    const activeTr = cur.tracks[cur.trackIndex];
-    if (!activeTr) return;
-    const curPos = cur.phase === 'playing' ? Math.floor(engine.getCurrentTime()) : undefined;
-    setPlaybackSeq((s) => s + 1);
-    loadEngineForMode(activeTr, cur.phase === 'playing' && cur.audioState.isPlaying, curPos);
-  }, [gameMode, engine, loadEngineForMode]);
-
-  // Pre-synthesize DSP tracks on demand (1-click button in Lobby for Instrumental or Reverse)
-  const handlePreExtractAllInstrumentals = useCallback(() => {
-    const list = liveRef.current.tracks;
-    for (const tr of list) {
-      if (!engine.hasPrecomputedDsp(tr, 'instrumental') && tr.instrumentalStatus !== 'searching') {
-        if (tr.instrumentalStatus === 'unavailable') {
-          setTracks((prev) => prev.map((t) => (t.id === tr.id ? { ...t, instrumentalStatus: undefined } : t)));
-          void ensureTrackInstrumental({ ...tr, instrumentalStatus: undefined });
-        } else {
-          void ensureTrackInstrumental(tr);
-        }
-      }
-    }
-  }, [engine, ensureTrackInstrumental]);
-
-  const handlePreExtractAllReverses = useCallback(() => {
-    const list = liveRef.current.tracks;
-    for (const tr of list) {
-      if (!engine.hasPrecomputedDsp(tr, 'reverse') && tr.reverseStatus !== 'searching') {
-        if (tr.reverseStatus === 'step') {
-          setTracks((prev) => prev.map((t) => (t.id === tr.id ? { ...t, reverseStatus: undefined } : t)));
-          void ensureTrackReverse({ ...tr, reverseStatus: undefined });
-        } else {
-          void ensureTrackReverse(tr);
-        }
-      }
-    }
-  }, [engine, ensureTrackReverse]);
-
-  // Auto pre-synthesize current + next 2 tracks in background whenever effective round playStyle needs Instrumental or Reverse!
-  useEffect(() => {
-    if (tracks.length === 0) return;
-    const indices = [trackIndex, trackIndex + 1, trackIndex + 2].filter((i) => i >= 0 && i < tracks.length);
-    for (const idx of indices) {
-      const t = tracks[idx];
-      if (!t) continue;
-      const { playStyle } = resolveEffectiveTrackRound(gameMode, t);
-      if (
-        playStyle === 'instrumental' &&
-        !engine.hasPrecomputedDsp(t, 'instrumental') &&
-        t.instrumentalStatus !== 'searching' &&
-        t.instrumentalStatus !== 'unavailable'
-      ) {
-        void ensureTrackInstrumental(t);
-      } else if (
-        playStyle === 'reverse' &&
-        !engine.hasPrecomputedDsp(t, 'reverse') &&
-        t.reverseStatus !== 'searching' &&
-        t.reverseStatus !== 'step'
-      ) {
-        void ensureTrackReverse(t);
-      }
-    }
-  }, [gameMode, trackIndex, tracks, engine, ensureTrackInstrumental, ensureTrackReverse]);
-
-  // === GAME ACTIONS ===
 
   const loadClassicTrack = useCallback(
-    (index: number, autoPlay: boolean) => {
+    (index: number, openPlayingImmediately: boolean) => {
       clearAutoTimer();
       const list = liveRef.current.tracks;
       if (list.length === 0) return;
@@ -963,79 +721,89 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setAutoAdvanceSec(null);
       setLastOutcome(null);
       setWrongPopupInfo(null);
+      setClipEndedNotice(false);
+      setRevealSync(null);
+      setDirectorPlaying(false);
+      setDirectorCurrentTime(tr.startTime || 0);
       blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
       setBlitzDeadlineMs(null);
       playStartPerfRef.current = null;
       firstBuzzPerfRef.current = null;
-      phaseOpenedPerfRef.current = autoPlay ? performance.now() : null;
-      setPhase(autoPlay ? 'playing' : 'ready');
-      manualSeekPendingRef.current = null;
-      setPlaybackSeq((s) => s + 1);
-      loadEngineForMode(tr, autoPlay);
+      phaseOpenedPerfRef.current = openPlayingImmediately ? performance.now() : null;
+      setPhase(openPlayingImmediately ? 'playing' : 'ready');
     },
-    [clearAutoTimer, loadEngineForMode]
+    [clearAutoTimer]
   );
 
   const handleStartGame = useCallback(() => {
     sfx.unlock();
-    const { tracks: list, trackIndex: idx, controlMode: mode } = liveRef.current;
+    const { tracks: list, trackIndex: idx } = liveRef.current;
     if (list.length === 0) return;
-    // In Automatic Quiz mode, start playing immediately without requiring an extra Play click!
-    loadClassicTrack(idx, mode === 'auto');
+    // Start in 'ready' so Regia clicks explicit "Avvia Round / Play" (mobile autoplay compliant!)
+    loadClassicTrack(idx, false);
   }, [loadClassicTrack]);
 
-  const handlePlay = useCallback(() => {
-    sfx.unlock();
-    const { phase: p, tracks: list, trackIndex: idx } = liveRef.current;
-    if (list.length === 0) return;
-    if (p === 'lobby') {
-      loadClassicTrack(idx, true);
-      return;
-    }
-    if (p === 'ready' || p === 'revealed') {
-      const tr = list[idx];
-      if (!tr) return;
-      setBuzzedPlayerId(null);
-      setBuzzedReactionMs(null);
-      setBuzzTimings([]);
-      setQuizChoices(liveRef.current.controlMode === 'auto' ? buildQuizChoices(tr, list) : null);
-      setAutoAdvancePaused(false);
-      setAutoAdvanceSec(null);
-      setLastOutcome(null);
-      setWrongPopupInfo(null);
-      blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
-      setBlitzDeadlineMs(null);
-      playStartPerfRef.current = null;
-      firstBuzzPerfRef.current = null;
-      phaseOpenedPerfRef.current = performance.now();
-      setPhase('playing');
-      const seekOverride = manualSeekPendingRef.current;
-      manualSeekPendingRef.current = null;
-      setPlaybackSeq((s) => s + 1);
-      loadEngineForMode(tr, true, seekOverride ?? undefined);
-      return;
-    }
-    if (p === 'wrong_pause') {
-      setWrongPopupInfo(null);
-      setLastOutcome(null);
-      playStartPerfRef.current = null;
-      firstBuzzPerfRef.current = null;
-      phaseOpenedPerfRef.current = performance.now();
-      setPhase('playing');
-      manualSeekPendingRef.current = null;
-      engine.play();
-      return;
-    }
-    if (p === 'playing') {
-      phaseOpenedPerfRef.current = performance.now();
-      manualSeekPendingRef.current = null;
-      engine.play();
-    }
-  }, [engine, loadClassicTrack, loadEngineForMode]);
+  const handlePlay = useCallback(
+    (currentTimeFromDirector?: number) => {
+      sfx.unlock();
+      const { phase: p, tracks: list, trackIndex: idx } = liveRef.current;
+      if (list.length === 0) return;
+      if (typeof currentTimeFromDirector === 'number' && Number.isFinite(currentTimeFromDirector)) {
+        setDirectorCurrentTime(currentTimeFromDirector);
+      }
+      if (p === 'lobby') {
+        loadClassicTrack(idx, true);
+        setDirectorPlaying(true);
+        return;
+      }
+      if (p === 'ready' || p === 'revealed') {
+        const tr = list[idx];
+        if (!tr) return;
+        setBuzzedPlayerId(null);
+        setBuzzedReactionMs(null);
+        setBuzzTimings([]);
+        setQuizChoices(liveRef.current.controlMode === 'auto' ? buildQuizChoices(tr, list) : null);
+        setAutoAdvancePaused(false);
+        setAutoAdvanceSec(null);
+        setLastOutcome(null);
+        setWrongPopupInfo(null);
+        setClipEndedNotice(false);
+        setRevealSync(null);
+        blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
+        setBlitzDeadlineMs(null);
+        playStartPerfRef.current = performance.now();
+        firstBuzzPerfRef.current = null;
+        phaseOpenedPerfRef.current = performance.now();
+        setPhase('playing');
+        setDirectorPlaying(true);
+        return;
+      }
+      if (p === 'wrong_pause') {
+        setWrongPopupInfo(null);
+        setLastOutcome(null);
+        setClipEndedNotice(false);
+        playStartPerfRef.current = performance.now();
+        firstBuzzPerfRef.current = null;
+        phaseOpenedPerfRef.current = performance.now();
+        setPhase('playing');
+        setDirectorPlaying(true);
+        return;
+      }
+      if (p === 'playing') {
+        setClipEndedNotice(false);
+        phaseOpenedPerfRef.current = performance.now();
+        setDirectorPlaying(true);
+      }
+    },
+    [loadClassicTrack]
+  );
 
-  const handlePause = useCallback(() => {
-    engine.pause();
-  }, [engine]);
+  const handlePause = useCallback((currentTimeFromDirector?: number) => {
+    setDirectorPlaying(false);
+    if (typeof currentTimeFromDirector === 'number' && Number.isFinite(currentTimeFromDirector)) {
+      setDirectorCurrentTime(currentTimeFromDirector);
+    }
+  }, []);
 
   const handleRestartTrack = useCallback(() => {
     sfx.unlock();
@@ -1051,73 +819,39 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setAutoAdvanceSec(null);
     setLastOutcome(null);
     setWrongPopupInfo(null);
+    setClipEndedNotice(false);
+    setRevealSync(null);
+    setDirectorCurrentTime(tr.startTime || 0);
     blitzRemainingMsRef.current = (getModeTimeLimitSec(liveRef.current.rules.gameMode) ?? BLITZ_SECONDS) * 1000;
     setBlitzDeadlineMs(null);
-    playStartPerfRef.current = null;
+    playStartPerfRef.current = performance.now();
     firstBuzzPerfRef.current = null;
     phaseOpenedPerfRef.current = performance.now();
     setPhase('playing');
-    manualSeekPendingRef.current = null;
-    setPlaybackSeq((s) => s + 1);
-    loadEngineForMode(tr, true);
-  }, [clearAutoTimer, loadEngineForMode]);
-
-  const handleSeekAudio = useCallback(
-    (seconds: number) => {
-      const { phase: p, tracks: list, trackIndex: idx, slots7x30: slots, currentSlot7x30: slotIdx, audioState: a } =
-        liveRef.current;
-      const is7x30 = p.startsWith('7x30_');
-      const activeTrack = is7x30
-        ? list.find((t) => t.id === slots[slotIdx]?.trackId) ?? null
-        : list[idx] ?? null;
-      if (!activeTrack) return;
-      const safeSec = Math.max(0, Math.round(seconds * 10) / 10);
-      manualSeekPendingRef.current = a.isPlaying ? null : safeSec;
-      const { playStyle } = resolveEffectiveTrackRound(liveRef.current.rules.gameMode, activeTrack);
-      engine.seekTo(safeSec, activeTrack, {
-        playStyle: p === 'revealed' ? 'normal' : playStyle,
-      });
-      setPlaybackSeq((s) => s + 1);
-    },
-    [engine]
-  );
-
-  const playOriginalForReveal = useCallback(() => {
-    const { tracks: list, trackIndex: idx, rules: activeRules } = liveRef.current;
-    const tr = list[idx];
-    if (!tr) {
-      engine.play();
-      return;
-    }
-    const { playStyle } = resolveEffectiveTrackRound(activeRules.gameMode, tr);
-    if (playStyle !== 'normal') {
-      const curPos = Math.max(0, tr.startTime || 0);
-      setPlaybackSeq((s) => s + 1);
-      engine.loadTrack(tr, true, { playStyle: 'normal', startOverrideSec: curPos });
-      return;
-    }
-    engine.play();
-  }, [engine]);
+    setDirectorCommandSeq((s) => s + 1);
+  }, [clearAutoTimer]);
 
   const handleReveal = useCallback(
-    (forceVideo = false) => {
+    (opts?: { forceVideo?: boolean; currentTime?: number; sentAt?: number; audioOnTv?: boolean }) => {
       clearAutoTimer();
-      if (forceVideo) {
+      if (opts?.forceVideo) {
         setShowVideoOnReveal(true);
       }
+      const { tracks: list, trackIndex: idx } = liveRef.current;
+      const tr = list[idx] ?? null;
       setBuzzedPlayerId(null);
       setQuizChoices(null);
       setWrongPopupInfo(null);
+      setClipEndedNotice(false);
+      setRevealSync(buildRevealSyncPayload(tr, opts?.currentTime, opts?.sentAt, opts?.audioOnTv));
       setPhase('revealed');
       setLastOutcome((prev) => prev ?? { type: 'reveal', message: 'Soluzione rivelata!' });
-      // On reveal, seamlessly play the original official video & vocals!
-      playOriginalForReveal();
     },
-    [clearAutoTimer, playOriginalForReveal]
+    [clearAutoTimer, buildRevealSyncPayload]
   );
 
   const handleJudgeCorrect = useCallback(
-    (overridePlayerId?: string, overrideReactionMs?: number | null) => {
+    (overridePlayerId?: string, overrideReactionMs?: number | null, revealTiming?: { currentTime?: number; sentAt?: number }) => {
       clearAutoTimer();
       const {
         buzzedPlayerId: pid,
@@ -1132,18 +866,21 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const effectivePid = overridePlayerId ?? pid;
       const effectiveReactMs = overrideReactionMs !== undefined ? overrideReactionMs : reactMs;
       const winner = plist.find((p) => p.id === effectivePid);
-      const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
+      const tr = list[idx] ?? null;
+      const { pointsMultiplier } = resolveTrackRoundModifiers(tr, activeRules);
       sfx.playCorrect();
       confetti({ particleCount: pointsMultiplier > 1 ? 110 : 70, spread: 70, origin: { y: 0.65 } });
 
       if (winner) {
         const prevStreak = streaks[winner.id] ?? 0;
-        const highestScore = Math.max(0, ...plist.map((p) => p.score));
-        const isUnderdog = highestScore > 0 && winner.score < highestScore;
-        const isFirstTryOfRound = currentLocked.length === 0;
-        const { total: earnedPts, bonusLabel } = calculateCorrectPoints(activeRules, effectiveReactMs, prevStreak, {
-          isUnderdog,
-          isFirstTryOfRound,
+        const leaderScoreBefore = Math.max(0, ...plist.map((p) => p.score));
+        const { total: earnedPts, breakdown } = computeCorrectPoints({
+          rules: activeRules,
+          reactionMs: effectiveReactMs,
+          streakBefore: prevStreak,
+          playerScoreBefore: winner.score,
+          leaderScoreBefore,
+          wrongAttemptsThisRound: currentLocked.length,
           pointsMultiplier,
         });
 
@@ -1153,7 +890,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         setPlayerStreaks((prev) => ({ ...prev, [winner.id]: prevStreak + 1 }));
 
         const timeSuffix = effectiveReactMs !== null ? ` • ${effectiveReactMs.toLocaleString('it-IT')} ms` : '';
-        const bonusSuffix = bonusLabel ? ` (${bonusLabel})` : '';
         setLastOutcome({
           eventId: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           type: 'correct',
@@ -1161,7 +897,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           playerName: winner.name,
           pointsDelta: earnedPts,
           reactionMs: effectiveReactMs ?? undefined,
-          message: `${winner.name} INDOVINA! +${earnedPts} pt${bonusSuffix}${timeSuffix}`,
+          message: `${winner.name} INDOVINA! ${breakdown}${timeSuffix}`,
         });
         const topScore = Math.max(winner.score + earnedPts, ...plist.map((p) => p.score));
         recordHostSessionActivity({ roomCode: liveRef.current.publicState.roomCode, totalPlayers: plist.length, topScore });
@@ -1178,10 +914,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setQuizChoices(null);
       setBlitzDeadlineMs(null);
       setAutoAdvancePaused(false);
+      setClipEndedNotice(false);
+      setRevealSync(buildRevealSyncPayload(tr, revealTiming?.currentTime, revealTiming?.sentAt));
       setPhase('revealed');
-      playOriginalForReveal();
     },
-    [clearAutoTimer, playOriginalForReveal]
+    [clearAutoTimer, buildRevealSyncPayload]
   );
 
   const handleResumeAfterWrong = useCallback(() => {
@@ -1195,22 +932,21 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     setBuzzTimings([]);
     setQuizChoices(mode === 'auto' && tr ? buildQuizChoices(tr, list) : null);
     setLastOutcome(null);
-    playStartPerfRef.current = null;
+    setClipEndedNotice(false);
+    playStartPerfRef.current = performance.now();
     firstBuzzPerfRef.current = null;
     phaseOpenedPerfRef.current = performance.now();
     setPhase('playing');
-    engine.play();
-  }, [clearAutoTimer, engine]);
+  }, [clearAutoTimer]);
 
   const handleJudgeWrong = useCallback(
     (isTimeout = false, overridePlayerId?: string) => {
       clearAutoTimer();
-      engine.pause();
-      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked, rules: activeRules, tracks: list, trackIndex: idx } = liveRef.current;
+      setDirectorPlaying(false);
+      const { buzzedPlayerId: pid, players: plist, lockedPlayerIds: currentLocked, rules: activeRules } = liveRef.current;
       const effectivePid = overridePlayerId ?? pid;
       const culprit = plist.find((p) => p.id === effectivePid);
-      const { pointsMultiplier } = resolveEffectiveTrackRound(activeRules.gameMode, list[idx]);
-      const penalty = calculateWrongPenalty(activeRules, pointsMultiplier);
+      const penalty = computeWrongPenalty(activeRules);
       sfx.playWrong();
 
       const nextLocked = culprit
@@ -1276,7 +1012,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       firstBuzzPerfRef.current = null;
       setPhase(allFailed ? 'all_wrong' : 'wrong_pause');
     },
-    [clearAutoTimer, engine]
+    [clearAutoTimer]
   );
 
   const handleUnlockBuzzers = useCallback(() => {
@@ -1294,12 +1030,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       liveRef.current.phase === 'wrong_pause' ||
       liveRef.current.phase === 'all_wrong'
     ) {
-      playStartPerfRef.current = null;
+      playStartPerfRef.current = performance.now();
       phaseOpenedPerfRef.current = performance.now();
       setPhase('playing');
-      engine.play();
     }
-  }, [clearAutoTimer, engine]);
+  }, [clearAutoTimer]);
 
   const handleBuzz = useCallback(
     (playerId: string): { accepted: boolean; winnerName?: string } => {
@@ -1318,7 +1053,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const player = plist.find((pl) => pl.id === playerId);
       const winner = plist.find((pl) => pl.id === currentBuzzed);
 
-      // Photo-finish: record late buzzes arriving shortly after the first player so Host/Director sees ms deltas!
+      // Photo-finish: record late buzzes arriving within 4s
       if (p === 'buzzed' && currentBuzzed && player && playerId !== currentBuzzed && !locked.includes(playerId)) {
         const firstPerf = firstBuzzPerfRef.current;
         if (firstPerf !== null && now - firstPerf <= 4000) {
@@ -1348,13 +1083,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         return { accepted: false, winnerName: winner?.name };
       }
 
-      // Compute exact reaction time from audio start (fallback to round open time)
       const baseRef = playStartPerfRef.current ?? phaseOpenedPerfRef.current ?? now;
       const reactionMs = Math.max(0, Math.round(now - baseRef));
       firstBuzzPerfRef.current = now;
 
-      // Lock immediately!
-      engine.pause();
+      // Transition immediately to BUZZED (Regia auto-pauses its YouTube player upon seeing phase === 'buzzed'!)
+      setDirectorPlaying(false);
       sfx.playBuzzer();
       setBuzzedPlayerId(playerId);
       setBuzzedReactionMs(reactionMs);
@@ -1391,35 +1125,28 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
       return { accepted: true, winnerName: player.name };
     },
-    [engine, handleJudgeWrong]
+    [handleJudgeWrong]
   );
 
   // === 7x30 ACTIONS ===
 
-  const loadSlot7x30Audio = useCallback(
-    (slotIdx: number, slotsArr: Slot7x30[], autoPlay: boolean) => {
-      const slot = slotsArr[slotIdx];
-      if (!slot) return;
-      const tr = liveRef.current.tracks.find((t) => t.id === slot.trackId);
-      if (!tr) return;
-      setCurrentSlot7x30(slotIdx);
-      manualSeekPendingRef.current = null;
-      setPlaybackSeq((s) => s + 1);
-      loadEngineForMode(tr, autoPlay);
-
-      if (liveRef.current.controlMode === 'auto') {
-        setQuizChoices(buildQuizChoices(tr, liveRef.current.tracks));
-      } else {
-        setQuizChoices(null);
-      }
-    },
-    [loadEngineForMode]
-  );
+  const selectSlot7x30 = useCallback((slotIdx: number, slotsArr: Slot7x30[]) => {
+    const slot = slotsArr[slotIdx];
+    if (!slot) return;
+    const tr = liveRef.current.tracks.find((t) => t.id === slot.trackId);
+    setCurrentSlot7x30(slotIdx);
+    setDirectorCurrentTime(slot.startTime || 0);
+    if (liveRef.current.controlMode === 'auto' && tr) {
+      setQuizChoices(buildQuizChoices(tr, liveRef.current.tracks));
+    } else {
+      setQuizChoices(null);
+    }
+  }, []);
 
   const handleSetup7x30 = useCallback(
     (chosenFinalistId: string) => {
       clearAutoTimer();
-      engine.stopAll();
+      setDirectorPlaying(false);
       const { tracks: list, players: plist, trackIndex: curIdx } = liveRef.current;
       if (list.length === 0) return;
 
@@ -1427,18 +1154,18 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setFinalistId(chosenPlayer ? chosenPlayer.id : null);
       setFinalistName(chosenPlayer ? chosenPlayer.name : 'Finalista in Studio');
 
-      // Pick 7 distinct tracks starting after currentTrackIndex (wrapping around if needed)
       const ordered: Track[] = [];
       for (let i = 0; i < Math.min(7, list.length); i++) {
         ordered.push(list[(curIdx + i) % list.length]);
       }
-      // If playlist has < 7 tracks, repeat from start so we still have 7 slots
       while (ordered.length < 7 && list.length > 0) {
         ordered.push(list[ordered.length % list.length]);
       }
 
       const slots: Slot7x30[] = ordered.map((t) => ({
         trackId: t.id,
+        youtubeId: t.youtubeId,
+        startTime: t.startTime,
         title: t.title,
         artist: t.artist,
         status: 'pending',
@@ -1452,14 +1179,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       setLockedPlayerIds([]);
       setQuizChoices(null);
       setLastOutcome(null);
+      setRevealSync(null);
       setPhase('7x30_ready');
       setShow7x30Modal(false);
-
-      // Cue first track without playing yet
-      const firstTrack = list.find((t) => t.id === slots[0].trackId);
-      if (firstTrack) loadEngineForMode(firstTrack, false);
     },
-    [clearAutoTimer, engine, loadEngineForMode]
+    [clearAutoTimer]
   );
 
   const handleStart7x30 = useCallback(() => {
@@ -1477,8 +1201,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       'started',
       liveRef.current.finalistName
     );
-    loadSlot7x30Audio(0, updated, true);
-  }, [loadSlot7x30Audio]);
+    selectSlot7x30(0, updated);
+  }, [selectSlot7x30]);
 
   const findNextUnguessedSlot = (slots: Slot7x30[], afterIdx: number): number => {
     for (let offset = 1; offset <= slots.length; offset++) {
@@ -1497,8 +1221,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     const nextIdx = findNextUnguessedSlot(nextSlots, idx);
 
     if (nextIdx === -1) {
-      // ALL 7 GUESSED — VICTORY!
-      engine.pause();
+      setDirectorPlaying(false);
       sfx.playFanfare();
       confetti({ particleCount: 160, spread: 100, origin: { y: 0.55 } });
       setSlots7x30(nextSlots);
@@ -1519,8 +1242,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     const activated = nextSlots.map((s, i) => (i === nextIdx ? { ...s, status: 'active' as const } : s));
     setSlots7x30(activated);
-    loadSlot7x30Audio(nextIdx, activated, true);
-  }, [engine, loadSlot7x30Audio]);
+    selectSlot7x30(nextIdx, activated);
+  }, [selectSlot7x30]);
 
   const handle7x30Pass = useCallback(() => {
     const { phase: p, slots7x30: slots, currentSlot7x30: idx } = liveRef.current;
@@ -1534,21 +1257,19 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     const activated = nextSlots.map((s, i) => (i === nextIdx ? { ...s, status: 'active' as const } : s));
     setSlots7x30(activated);
     if (nextIdx === idx) {
-      // Only 1 track left: restart it
-      setPlaybackSeq((s) => s + 1);
-      engine.restart();
+      setDirectorCommandSeq((s) => s + 1);
     } else {
-      loadSlot7x30Audio(nextIdx, activated, true);
+      selectSlot7x30(nextIdx, activated);
     }
-  }, [engine, loadSlot7x30Audio]);
+  }, [selectSlot7x30]);
 
   const handle7x30Abort = useCallback(() => {
-    engine.stopAll();
+    setDirectorPlaying(false);
     setQuizChoices(null);
     setPhase('ready');
-  }, [engine]);
+  }, []);
 
-  // 7x30 Countdown Loop (auto-pauses while audio is buffering!)
+  // 7x30 Countdown Loop (auto-pauses while Regia YouTube player is buffering!)
   useEffect(() => {
     if (phase !== '7x30_active') return;
 
@@ -1558,8 +1279,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       const dt = now - lastTime;
       lastTime = now;
 
-      // Fair play: pause clock if YouTube is buffering!
-      if (liveRef.current.audioState.isBuffering) return;
+      if (liveRef.current.directorBuffering) return;
 
       setTime7x30Ms((prev) => {
         const next = Math.max(0, prev - dt);
@@ -1571,7 +1291,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
         if (next <= 0) {
           window.clearInterval(timer);
-          engine.pause();
+          setDirectorPlaying(false);
           sfx.playTimeUp();
           setQuizChoices(null);
           setPhase('7x30_lost');
@@ -1597,9 +1317,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     }, 80);
 
     return () => window.clearInterval(timer);
-  }, [phase, engine]);
+  }, [phase]);
 
-  // Quiz Answer Handler (Auto Mode: supports direct tap during 'playing', 'buzzed', Studio PC & 7x30!)
+  // Quiz Answer Handler (Auto Mode)
   const handleQuizAnswer = useCallback(
     (playerId: string, choiceId: string) => {
       const {
@@ -1615,7 +1335,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         currentSlot7x30: slotIdx,
       } = liveRef.current;
 
-      // Direct answer while song is playing in Auto Mode!
       if (p === 'playing' && mode === 'auto') {
         const tr = list[idx];
         if (!tr) return;
@@ -1672,7 +1391,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         if (choiceId === activeSlot.trackId) {
           handle7x30Correct();
         } else {
-          // Wrong answer in 7x30 auto mode acts like an automatic Pass with wrong buzzer feedback
           sfx.playWrong();
           handle7x30Pass();
         }
@@ -1689,22 +1407,56 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           handleStartGame();
           break;
         case 'back_to_lobby':
-          engine.stopAll();
           clearAutoTimer();
+          setDirectorPlaying(false);
+          setRevealSync(null);
           setPhase('lobby');
           break;
         case 'play':
-          handlePlay();
+          handlePlay(action.currentTime);
           break;
         case 'pause':
-          handlePause();
+          handlePause(action.currentTime);
           break;
         case 'restart':
           handleRestartTrack();
           break;
         case 'seek_audio':
-          handleSeekAudio(action.seconds);
+          setDirectorCurrentTime(Math.max(0, action.seconds));
           break;
+        case 'director_playback_status': {
+          setDirectorPlaying(action.isPlaying);
+          setDirectorBuffering(action.isBuffering);
+          setDirectorCurrentTime(action.currentTime);
+          if (action.videoDuration && action.videoDuration > 10 && action.trackId) {
+            setTracks((prev) =>
+              prev.map((t) =>
+                t.id === action.trackId && t.videoDurationSec !== action.videoDuration
+                  ? { ...t, videoDurationSec: action.videoDuration }
+                  : t
+              )
+            );
+          }
+          break;
+        }
+        case 'clip_duration_reached': {
+          setDirectorPlaying(false);
+          setClipEndedNotice(true);
+          if (liveRef.current.phase === 'playing' && getModeTimeLimitSec(liveRef.current.rules.gameMode)) {
+            sfx.playTimeUp();
+            setBlitzDeadlineMs(null);
+            setBuzzedPlayerId(null);
+            setQuizChoices(null);
+            setWrongPopupInfo({ remainingPlayersCount: 0, isTimeout: true });
+            setLastOutcome({
+              eventId: `ev_${Date.now().toString(36)}`,
+              type: 'timeout',
+              message: 'NESSUNO HA INDOVINATO!',
+            });
+            setPhase('all_wrong');
+          }
+          break;
+        }
         case 'next_track':
           loadClassicTrack(liveRef.current.trackIndex + 1, false);
           break;
@@ -1728,12 +1480,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               id: createTrackId(),
               title: (t.title || '').trim() || `Brano YouTube (${t.youtubeId})`,
               artist: (t.artist || '').trim() || 'YouTube',
-              source: 'youtube' as const,
               youtubeId: t.youtubeId,
               youtubeUrl: t.youtubeUrl || `https://www.youtube.com/watch?v=${t.youtubeId}`,
               startTime: Math.max(0, Math.round(t.startTime ?? 0)),
-              durationSec: t.durationSec,
-              playStyle: t.playStyle,
+              durationSeconds: t.durationSeconds && t.durationSeconds > 0 ? Math.round(t.durationSeconds) : undefined,
+              videoDurationSec: t.videoDurationSec,
+              playbackRate: t.playbackRate,
               pointsMultiplier: t.pointsMultiplier,
               embedStatus: 'untested' as const,
             }));
@@ -1789,25 +1541,23 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           setTracks((prev) =>
             prev.map((t) => {
               if (t.id !== action.trackId) return t;
-              const titleChanged = action.title !== undefined && action.title !== t.title;
-              const artistChanged = action.artist !== undefined && action.artist !== t.artist;
               return {
                 ...t,
                 title: action.title !== undefined ? action.title : t.title,
                 artist: action.artist !== undefined ? action.artist : t.artist,
                 startTime:
                   action.startTime !== undefined ? Math.max(0, Math.round(action.startTime)) : t.startTime,
-                playStyle: action.playStyle !== undefined ? action.playStyle : t.playStyle,
+                durationSeconds:
+                  action.durationSeconds === null
+                    ? undefined
+                    : action.durationSeconds !== undefined
+                    ? Math.max(1, Math.round(action.durationSeconds))
+                    : t.durationSeconds,
+                playbackRate: action.playbackRate !== undefined ? action.playbackRate : t.playbackRate,
                 pointsMultiplier:
                   action.pointsMultiplier !== undefined ? action.pointsMultiplier : t.pointsMultiplier,
-                ...(titleChanged || artistChanged
-                  ? {
-                      instrumentalYoutubeId: undefined,
-                      instrumentalStatus: undefined,
-                      reverseYoutubeId: undefined,
-                      reverseStatus: undefined,
-                    }
-                  : {}),
+                embedStatus: action.embedStatus !== undefined ? action.embedStatus : t.embedStatus,
+                embedError: action.embedError !== undefined ? action.embedError : t.embedError,
               };
             })
           );
@@ -1830,17 +1580,26 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           break;
         }
         case 'clear_tracks': {
-          engine.stopAll();
           clearAutoTimer();
+          setDirectorPlaying(false);
+          setRevealSync(null);
           setTracks([]);
           setTrackIndex(0);
           break;
         }
         case 'reveal':
-          handleReveal(Boolean(action.forceVideo));
+          handleReveal({
+            forceVideo: Boolean(action.forceVideo),
+            currentTime: action.currentTime,
+            sentAt: action.sentAt,
+            audioOnTv: action.audioOnTv,
+          });
           break;
         case 'judge_correct':
-          handleJudgeCorrect();
+          handleJudgeCorrect(undefined, undefined, {
+            currentTime: action.currentTime,
+            sentAt: action.sentAt,
+          });
           break;
         case 'judge_wrong':
           handleJudgeWrong(false);
@@ -1872,15 +1631,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         case 'toggle_video_reveal':
           setShowVideoOnReveal((v) => !v);
           break;
-        case 'toggle_titles_on_host':
-          setShowTitlesOnHost((v) => !v);
+        case 'toggle_pass_audio_to_tv':
+          setPassAudioToTvOnReveal((v) => !v);
           break;
-        case 'set_volume': {
-          const clamped = Math.min(100, Math.max(0, Math.round(action.volume)));
-          setVolume(clamped);
-          engine.setVolume(clamped);
-          break;
-        }
         case 'toggle_sfx_mute':
           setSfxMuted((prev) => {
             const next = !prev;
@@ -1920,7 +1673,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
     },
     [
       clearAutoTimer,
-      engine,
       handle7x30Abort,
       handle7x30Correct,
       handle7x30Pass,
@@ -1929,7 +1681,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       handlePause,
       handlePlay,
       handleRestartTrack,
-      handleSeekAudio,
       handleResumeAfterWrong,
       handleReveal,
       handleSetup7x30,
@@ -1956,7 +1707,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           const safeAvatar = avatar && avatar.length <= 40000 ? avatar : undefined;
           const currentPlayers = liveRef.current.players;
           const normalizedName = name.trim().toLowerCase();
-          // Match by persistent playerId first, or reclaim a currently disconnected player's seat by exact name
           const existing =
             currentPlayers.find((p) => p.id === playerId) ??
             currentPlayers.find((p) => !p.connected && p.name.trim().toLowerCase() === normalizedName);
@@ -2010,7 +1760,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           touchActivity();
           handleDirectorAction(action);
         },
-        onDirectorCountChange: (count) => setDirectorCount(count),
+        onDirectorCountChange: (count) => {
+          setDirectorCount(count);
+          if (count === 0) {
+            setDirectorPlaying(false);
+            setDirectorBuffering(false);
+          }
+        },
         onAdminForceClose: handleForceCloseByAdmin,
         getPublicState: () => liveRef.current.publicState,
         getDirectorSecret: () => liveRef.current.directorSecret,
@@ -2025,21 +1781,30 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       manager.destroy();
       peerRef.current = null;
     };
-  }, [roomAutoClosed, roomCode, directorPin, isResumingRoom, touchActivity, handleBuzz, handleQuizAnswer, handle7x30Pass, handleDirectorAction, handleForceCloseByAdmin]);
+  }, [
+    roomAutoClosed,
+    roomCode,
+    directorPin,
+    isResumingRoom,
+    touchActivity,
+    handleBuzz,
+    handleQuizAnswer,
+    handle7x30Pass,
+    handleDirectorAction,
+    handleForceCloseByAdmin,
+  ]);
 
-  // === AUTOMATIC QUIZ DIRECTOR LOOP (generates choices & auto-progresses rounds hands-free!) ===
+  // Automatic Quiz Director Loop
   useEffect(() => {
     if (controlMode !== 'auto') {
       setAutoAdvanceSec(null);
       return;
     }
 
-    // Ensure quiz choices are always ready when switching to Auto mode during an active round
     if ((phase === 'playing' || phase === 'ready') && !quizChoices && tracks[trackIndex]) {
       setQuizChoices(buildQuizChoices(tracks[trackIndex], tracks));
     }
 
-    // Auto-resume after wrong answer popup (2.2s)
     if (phase === 'wrong_pause') {
       setAutoAdvanceSec(null);
       const t = window.setTimeout(() => {
@@ -2050,7 +1815,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       return () => window.clearTimeout(t);
     }
 
-    // Auto-advance after Reveal (5s) or All-Wrong (4s) unless paused by Host or at end of playlist
     if ((phase === 'revealed' || phase === 'all_wrong') && !autoAdvancePaused) {
       const hasNextTrack = trackIndex + 1 < tracks.length;
       if (!hasNextTrack) {
@@ -2069,13 +1833,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             liveRef.current.controlMode === 'auto' &&
             (liveRef.current.phase === 'revealed' || liveRef.current.phase === 'all_wrong')
           ) {
-            loadClassicTrack(liveRef.current.trackIndex + 1, true);
+            loadClassicTrack(liveRef.current.trackIndex + 1, false);
           }
         }
       }, 250);
-      return () => {
-        window.clearInterval(iv);
-      };
+      return () => window.clearInterval(iv);
     }
 
     setAutoAdvanceSec(null);
@@ -2098,7 +1860,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
         return;
       }
 
-      const { phase: p, audioState: a } = liveRef.current;
+      const { phase: p } = liveRef.current;
       const lowerKey = e.key.toLowerCase();
       const noCtrlAlt = !e.ctrlKey && !e.metaKey && !e.altKey;
 
@@ -2142,7 +1904,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       if (p === 'all_wrong') {
         if (lowerKey === 'r' && noCtrlAlt) {
           e.preventDefault();
-          handleReveal(true);
+          handleReveal({ forceVideo: true });
           return;
         }
         if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || (lowerKey === 'n' && noCtrlAlt)) {
@@ -2155,23 +1917,18 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
       if (p === 'ready' || p === 'playing' || p === 'revealed' || p === 'buzzed' || p === 'wrong_pause') {
         if ((e.key === 'ArrowRight' || (lowerKey === 'n' && noCtrlAlt)) && !e.repeat) {
           e.preventDefault();
-          // Shift + → / Shift + N loads next track AND starts playback right away
-          loadClassicTrack(liveRef.current.trackIndex + 1, e.shiftKey);
+          loadClassicTrack(liveRef.current.trackIndex + 1, false);
           return;
         }
         if ((e.key === 'ArrowLeft' || (lowerKey === 'b' && noCtrlAlt)) && !e.repeat) {
           e.preventDefault();
-          loadClassicTrack(liveRef.current.trackIndex - 1, e.shiftKey);
+          loadClassicTrack(liveRef.current.trackIndex - 1, false);
           return;
         }
       }
 
       if (p === 'ready' || p === 'playing' || p === 'revealed') {
-        if (e.key === ' ') {
-          e.preventDefault();
-          if (a.isPlaying) handlePause();
-          else handlePlay();
-        } else if (lowerKey === 'r' && noCtrlAlt) {
+        if (lowerKey === 'r' && noCtrlAlt) {
           e.preventDefault();
           handleReveal();
         } else if (p === 'revealed' && e.key === 'Enter') {
@@ -2183,17 +1940,37 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handle7x30Correct, handle7x30Pass, handleJudgeCorrect, handleJudgeWrong, handlePause, handlePlay, handleResumeAfterWrong, handleReveal, loadClassicTrack, toggleFullscreen]);
+  }, [
+    handle7x30Correct,
+    handle7x30Pass,
+    handleJudgeCorrect,
+    handleJudgeWrong,
+    handleResumeAfterWrong,
+    handleReveal,
+    loadClassicTrack,
+    toggleFullscreen,
+  ]);
 
   const playerJoinUrl = buildJoinUrl('play', roomCode);
   const directorJoinUrl = buildJoinUrl('director', roomCode, directorPin);
   const buzzedPlayer = players.find((p) => p.id === buzzedPlayerId) ?? null;
   const is7x30Phase = phase.startsWith('7x30_');
   const isGameFullscreen = isFullscreen && phase !== 'lobby';
-  const currentRound = resolveEffectiveTrackRound(gameMode, currentTrack);
+  const currentRound = resolveTrackRoundModifiers(currentTrack, rules);
   const scoringSim = describeScoringSimulation(rules);
-  const shouldShowYouTubeVideo =
-    phase === 'revealed' && currentTrack?.source === 'youtube' && showVideoOnReveal;
+
+  // TV mounts official visible YouTube player STRICTLY ONLY during REVEAL!
+  const shouldMountRevealYouTube =
+    phase === 'revealed' && showVideoOnReveal && Boolean(revealSync?.videoId);
+
+  // Compute latency-compensated sync time at Reveal mount
+  const revealStartSeconds = useMemo(() => {
+    if (!revealSync) return 0;
+    const latencySec = revealSync.isPlaying
+      ? Math.min(2.5, Math.max(0, (Date.now() - revealSync.sentAt) / 1000))
+      : 0;
+    return Math.max(0, revealSync.currentTime + latencySec);
+  }, [revealSync]);
 
   if (roomAutoClosed) {
     return (
@@ -2227,6 +2004,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 setBuzzedPlayerId(null);
                 setLockedPlayerIds([]);
                 setLastOutcome(null);
+                setRevealSync(null);
                 setDirectorPin(generatePin());
                 setRoomCode(generateRoomCode());
                 touchActivity();
@@ -2258,7 +2036,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           <div className="w-full px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <span className="font-display text-base sm:text-lg font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-                SONGUESS
+                SONGSHOT
               </span>
               <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
                 STANZA {roomCode}
@@ -2289,9 +2067,23 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
               <button
                 type="button"
+                onClick={() => setQrModal('director')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-2.5 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition"
+                title="Mostra QR Regia Audio"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span className="hidden md:inline">Regia</span>
+                {directorCount > 0 && (
+                  <span className="rounded-full bg-emerald-400 text-slate-950 px-1.5 text-[10px] font-extrabold">
+                    {directorCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setQrModal('players')}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-2.5 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition"
-                title="Mostra QR Giocatori"
               >
                 <QrCode className="w-4 h-4" />
                 <span className="hidden md:inline">QR</span>
@@ -2305,7 +2097,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
                     : 'border-white/15 bg-white/8 text-white/70 hover:text-white'
                 }`}
-                title={showSidebarInFullscreen ? 'Nascondi classifica laterale' : 'Mostra classifica laterale'}
               >
                 <Users className="w-4 h-4" />
                 <span className="hidden sm:inline">Classifica</span>
@@ -2323,14 +2114,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
         </header>
       ) : (
-        /* Standard Top Studio Control Header */
+        /* Standard Top Studio Header */
         <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md">
           <div className="w-full max-w-[2400px] mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => {
-                  engine.stopAll();
                   void exitFullscreen();
                   onExitHome();
                 }}
@@ -2339,63 +2129,61 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               >
                 <Home className="w-4 h-4" />
               </button>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-display text-base sm:text-lg xl:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-                  SONGUESS
-                </span>
-                <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
-                  {roomCode}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-white/60">
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      peerStatus === 'open'
-                        ? 'bg-emerald-400'
-                        : peerStatus === 'connecting'
-                        ? 'bg-amber-400 animate-pulse'
-                        : 'bg-rose-500'
-                    }`}
-                  />
-                  {peerStatus === 'open'
-                    ? 'Stanza attiva'
-                    : peerStatus === 'connecting'
-                    ? peerError || 'Apertura stanza...'
-                    : peerError || 'Errore rete'}
-                </span>
-                {(peerStatus === 'disconnected' || peerStatus === 'error') && (
-                  <button
-                    type="button"
-                    onClick={() => peerRef.current?.reconnectNow()}
-                    className="inline-flex items-center gap-1 underline text-cyan-300 hover:text-cyan-200 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" /> Riconnetti
-                  </button>
-                )}
-                {peerStatus === 'error' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearHostSession();
-                      setIsResumingRoom(false);
-                      setDirectorPin(generatePin());
-                      setRoomCode(generateRoomCode());
-                    }}
-                    className="underline text-amber-300 cursor-pointer"
-                  >
-                    Nuovo codice
-                  </button>
-                )}
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-display text-base sm:text-lg xl:text-xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
+                    SONGSHOT
+                  </span>
+                  <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-display text-xs sm:text-sm font-bold tracking-widest text-cyan-200">
+                    {roomCode}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-white/60">
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        peerStatus === 'open'
+                          ? 'bg-emerald-400'
+                          : peerStatus === 'connecting'
+                          ? 'bg-amber-400 animate-pulse'
+                          : 'bg-rose-500'
+                      }`}
+                    />
+                    {peerStatus === 'open'
+                      ? 'Schermo TV attivo'
+                      : peerStatus === 'connecting'
+                      ? peerError || 'Apertura stanza...'
+                      : peerError || 'Errore rete'}
+                  </span>
+                  {(peerStatus === 'disconnected' || peerStatus === 'error') && (
+                    <button
+                      type="button"
+                      onClick={() => peerRef.current?.reconnectNow()}
+                      className="inline-flex items-center gap-1 underline text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Riconnetti
+                    </button>
+                  )}
+                  {peerStatus === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearHostSession();
+                        setIsResumingRoom(false);
+                        setDirectorPin(generatePin());
+                        setRoomCode(generateRoomCode());
+                      }}
+                      className="underline text-amber-300 cursor-pointer"
+                    >
+                      Nuovo codice
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Right Quick Actions */}
-          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-between sm:justify-end">
-            {/* Volume & SFX */}
-            <div className="order-last sm:order-none w-full sm:w-auto flex items-center justify-between sm:justify-start gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+            {/* Right Quick Actions */}
+            <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-between sm:justify-end">
               <button
                 type="button"
                 onClick={() => {
@@ -2403,127 +2191,93 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   setSfxMuted(next);
                   sfx.muted = next;
                 }}
-                className="text-white/75 hover:text-white cursor-pointer"
-                title={sfxMuted ? 'Attiva effetti sonori' : 'Silenzia effetti sonori'}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 px-2.5 py-1.5 text-xs font-bold text-white/80 cursor-pointer transition"
+                title={sfxMuted ? 'Attiva effetti sonori TV' : 'Silenzia effetti sonori TV'}
               >
                 {sfxMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
+                <span className="hidden xl:inline">{sfxMuted ? 'SFX Off' : 'SFX On'}</span>
               </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={volume}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setVolume(v);
-                  engine.setVolume(v);
-                }}
-                onInput={(e) => {
-                  const v = Number((e.target as HTMLInputElement).value);
-                  setVolume(v);
-                  engine.setVolume(v);
-                }}
-                className="w-20 sm:w-24 accent-fuchsia-500 cursor-pointer"
-                title={`Volume musica: ${volume}%`}
-              />
-              <span className="text-[10px] font-mono font-bold text-white/70 w-7 text-right tabular-nums">
-                {volume}%
-              </span>
+
               <button
                 type="button"
-                onClick={() => {
-                  const next = !autoNormalize;
-                  setAutoNormalize(next);
-                  engine.setAutoNormalize(next);
-                }}
-                className={`rounded-lg px-1.5 py-0.5 text-[10px] font-extrabold cursor-pointer transition whitespace-nowrap ${
-                  autoNormalize
-                    ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-                    : 'bg-white/5 border border-white/10 text-white/45 hover:text-white'
+                onClick={() => setQrModal('players')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition whitespace-nowrap"
+              >
+                <QrCode className="w-4 h-4" />
+                <span className="hidden xl:inline">QR Giocatori</span> ({players.filter((p) => p.connected).length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setQrModal('director')}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 xl:px-3 py-1.5 text-xs font-bold cursor-pointer transition whitespace-nowrap ${
+                  directorCount > 0
+                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-100'
+                    : 'bg-amber-500/25 hover:bg-amber-500/35 border-amber-400/60 text-amber-100 animate-pulse'
                 }`}
-                title="Normalizzazione automatica del volume: riproduce tutte le canzoni e versioni (Normale, Strumentale, Reverse) allo stesso volume"
+                title="Apri QR Regia Audio (sorgente audio YouTube)"
               >
-                {autoNormalize ? 'Norm ON' : 'Norm OFF'}
+                <Smartphone className="w-4 h-4" />
+                <span className="hidden xl:inline">Regia Audio</span>
+                {directorCount > 0 ? (
+                  <span className="rounded-full bg-emerald-400 text-slate-950 px-1.5 text-[10px] font-extrabold">
+                    {directorCount}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-400 text-slate-950 px-1.5 text-[10px] font-extrabold">
+                    0
+                  </span>
+                )}
               </button>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => setQrModal('players')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-cyan-100 cursor-pointer transition whitespace-nowrap"
-              title="Mostra QR Code per far entrare i giocatori"
-            >
-              <QrCode className="w-4 h-4" />
-              <span className="hidden xl:inline">QR Giocatori</span> ({players.filter((p) => p.connected).length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQrModal('director')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer transition whitespace-nowrap"
-              title="Apri QR Regia Mobile Conduttore"
-            >
-              <Smartphone className="w-4 h-4" />
-              <span className="hidden xl:inline">Regia Mobile</span>
-              {directorCount > 0 && (
-                <span className="rounded-full bg-emerald-400 text-slate-950 px-1.5 text-[10px] font-extrabold">
-                  {directorCount}
-                </span>
+              {phase !== 'lobby' && (
+                <button
+                  type="button"
+                  onClick={() => setShowPlaylistDrawer((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-2.5 xl:px-3 py-1.5 text-xs font-bold cursor-pointer transition whitespace-nowrap"
+                >
+                  <ListMusic className="w-4 h-4" />
+                  <span className="hidden xl:inline">Scaletta</span> ({tracks.length})
+                </button>
               )}
-            </button>
 
-            {phase !== 'lobby' && (
-              <button
-                type="button"
-                onClick={() => setShowPlaylistDrawer((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-2.5 xl:px-3 py-1.5 text-xs font-bold cursor-pointer transition whitespace-nowrap"
-                title="Apri/chiudi scaletta live"
-              >
-                <ListMusic className="w-4 h-4" />
-                <span className="hidden xl:inline">Scaletta</span> ({tracks.length})
-              </button>
-            )}
+              {phase !== 'lobby' && (
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/45 px-2.5 xl:px-3 py-1.5 text-xs font-extrabold text-fuchsia-100 cursor-pointer transition whitespace-nowrap"
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  <span className="hidden 2xl:inline">{isFullscreen ? 'Riduci' : 'Schermo intero'}</span>
+                </button>
+              )}
 
-            {phase !== 'lobby' && (
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/45 px-2.5 xl:px-3 py-1.5 text-xs font-extrabold text-fuchsia-100 cursor-pointer transition whitespace-nowrap"
-                title={isFullscreen ? 'Esci da schermo intero [F]' : 'Modalità Schermo Intero TV [F]'}
-              >
-                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                <span className="hidden 2xl:inline">{isFullscreen ? 'Riduci' : 'Schermo intero'}</span>
-              </button>
-            )}
-
-            {account ? (
-              <button
-                type="button"
-                onClick={() => setShowProfileModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-2.5 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition shrink-0"
-                title={`Profilo di ${account.displayName}`}
-              >
-                <PlayerAvatar avatar={account.avatar} name={account.displayName} inline className="w-5 h-5" />
-                <span className="hidden 2xl:inline max-w-[90px] truncate">{account.displayName}</span>
-                <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
-                  <Crown className="w-3 h-3" />
-                  {computeLevelInfo(account.stats.xp).level}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowAuthModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white/85 cursor-pointer transition whitespace-nowrap"
-                title="Accedi o registrati per salvare scalette e progressi"
-              >
-                <LogIn className="w-3.5 h-3.5 text-cyan-300" />
-                <span className="hidden sm:inline">Accedi</span>
-              </button>
-            )}
+              {account ? (
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 px-2.5 py-1.5 text-xs font-bold text-fuchsia-100 cursor-pointer transition shrink-0"
+                >
+                  <PlayerAvatar avatar={account.avatar} name={account.displayName} inline className="w-5 h-5" />
+                  <span className="hidden 2xl:inline max-w-[90px] truncate">{account.displayName}</span>
+                  <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
+                    <Crown className="w-3 h-3" />
+                    {computeLevelInfo(account.stats.xp).level}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white/85 cursor-pointer transition whitespace-nowrap"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-cyan-300" />
+                  <span className="hidden sm:inline">Accedi</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
       )}
 
       {/* Main Layout */}
@@ -2562,19 +2316,19 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <RefreshCw className="w-4 h-4 text-emerald-300 shrink-0" />
               <span>
                 <strong>Stanza {roomCode} ripristinata!</strong> Classifica, PIN Regia ({directorPin}) e posizione
-                scaletta sono stati recuperati: gli smartphone si riconnetteranno in automatico.
+                scaletta recuperati.
               </span>
             </div>
             <button
               type="button"
               onClick={() => setShowRestoredBanner(false)}
               className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer shrink-0"
-              title="Chiudi avviso"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
+
         {/* Left / Center Stage Column */}
         <div
           className={`space-y-5 ${
@@ -2585,64 +2339,43 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               : 'lg:col-span-8 xl:col-span-9'
           }`}
         >
-          {/* Persistent YouTube Player Container — NEVER unmounts across Lobby / Classic / 7x30! */}
-          <div
-            className={
-              shouldShowYouTubeVideo
-                ? `relative w-full rounded-3xl overflow-hidden border-2 border-fuchsia-400/50 shadow-2xl bg-black ${
-                    isGameFullscreen ? 'h-[clamp(320px,64vh,860px)]' : 'h-[clamp(260px,50vh,680px)]'
-                  }`
-                : 'fixed bottom-0 right-0 w-[320px] h-[180px] opacity-0 pointer-events-none -z-10'
-            }
-          >
-            <div ref={bindYtContainer} className="w-full h-full" />
-            {shouldShowYouTubeVideo && currentTrack && (
-              <div className="absolute bottom-3 left-3 right-3 z-30 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 px-4 py-2.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">Soluzione</div>
-                  <div className="font-display text-lg sm:text-xl font-bold truncate">
-                    {currentTrack.title} <span className="text-amber-300 font-normal">— {currentTrack.artist}</span>
-                  </div>
+          {/* Regia Audio Connection Banner during gameplay when no Regia is connected yet */}
+          {phase !== 'lobby' && directorCount === 0 && (
+            <div className="rounded-2xl border-2 border-amber-400/60 bg-gradient-to-r from-amber-500/20 via-fuchsia-950/50 to-amber-500/15 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                  <Mic className="w-5 h-5 text-amber-300" />
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {lastOutcome?.playerName && lastOutcome.type === 'correct' && (
-                    <span className="rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-xs font-extrabold text-emerald-200">
-                      {lastOutcome.playerName} +{lastOutcome.pointsDelta ?? basePoints}
-                    </span>
-                  )}
-                  {controlMode === 'auto' && trackIndex + 1 < tracks.length && (
-                    <>
-                      {autoAdvancePaused ? (
-                        <button
-                          type="button"
-                          onClick={() => setAutoAdvancePaused(false)}
-                          className="rounded-lg bg-cyan-500/25 border border-cyan-400/50 px-2.5 py-1 text-[11px] font-extrabold text-cyan-100 cursor-pointer"
-                        >
-                          ▶ Riprendi auto
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setAutoAdvancePaused(true)}
-                          className="rounded-lg bg-cyan-500/20 border border-cyan-400/45 px-2.5 py-1 text-[11px] font-extrabold text-cyan-100 tabular-nums cursor-pointer"
-                          title="Clicca per fermare l'avanzamento automatico"
-                        >
-                          🤖 Avanti tra {autoAdvanceSec ?? 5}s (⏸)
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => loadClassicTrack(trackIndex + 1, true)}
-                        className="rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-2.5 py-1 text-[11px] font-black cursor-pointer"
-                      >
-                        Avanti →
-                      </button>
-                    </>
-                  )}
+                <div className="min-w-0">
+                  <div className="font-display text-sm sm:text-base font-extrabold text-amber-200">
+                    Connetti la Regia per riprodurre la musica
+                  </div>
+                  <p className="text-xs text-white/75 mt-0.5 leading-snug">
+                    L&apos;audio dei round parte dal player ufficiale YouTube sulla <strong>Schermata Regia</strong>{' '}
+                    (PIN <strong className="font-mono text-amber-300">{directorPin}</strong>), così questo schermo TV
+                    resta 100% privo di spoiler durante l&apos;indovinello.
+                  </p>
                 </div>
               </div>
-            )}
-          </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQrModal('director')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 px-3.5 py-2 text-xs font-black cursor-pointer transition"
+                >
+                  <QrCode className="w-4 h-4" /> QR Regia
+                </button>
+                <a
+                  href={directorJoinUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 text-xs font-bold text-white transition"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Apri Regia qui
+                </a>
+              </div>
+            </div>
+          )}
 
           {phase !== 'lobby' && (
             <div>
@@ -2652,12 +2385,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   controlMode={controlMode}
                   finalistName={finalistName}
                   timeRemainingMs={time7x30Ms}
-                  isBuffering={audioState.isBuffering}
-                  isAudioPlaying={audioState.isPlaying}
+                  isBuffering={directorBuffering}
+                  isAudioPlaying={directorPlaying}
                   slots={slots7x30}
                   currentSlotIndex={currentSlot7x30}
-                  engine={engine}
-                  showSecretTitles={showTitlesOnHost}
                   isFullscreen={isFullscreen}
                   onToggleFullscreen={toggleFullscreen}
                   onStart={handleStart7x30}
@@ -2666,7 +2397,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                   onExit={handle7x30Abort}
                 />
               ) : (
-                /* CLASSIC / AUTO STAGE */
+                /* CLASSIC / AUTO STAGE (ZERO YOUTUBE IFRAME DURING GUESSING!) */
                 <div className="stage-card rounded-3xl p-4 sm:p-6 xl:p-7 space-y-4 sm:space-y-5 relative overflow-hidden">
                   {/* Stage Header */}
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2684,40 +2415,20 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           ⚡ PUNTI x{currentRound.pointsMultiplier}!
                         </span>
                       )}
-                      {currentRound.playStyle === 'instrumental' && (
+                      {currentRound.playbackRate !== 1 && phase !== 'revealed' && (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
-                            extractingSpecial === 'instrumental' || currentTrack?.instrumentalStatus === 'searching'
-                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 animate-pulse'
-                              : currentTrack?.instrumentalStatus === 'unavailable'
-                              ? 'bg-white/10 border-white/20 text-white/70'
+                            currentRound.playbackRate < 1
+                              ? 'bg-violet-500/25 border-violet-400/55 text-violet-100'
                               : 'bg-pink-500/20 border-pink-400/45 text-pink-200'
                           }`}
                         >
-                          {extractingSpecial === 'instrumental' || currentTrack?.instrumentalStatus === 'searching'
-                            ? '🎹 Estrazione base...'
-                            : currentTrack?.instrumentalStatus === 'dsp'
-                            ? '🎹 Strumentale'
-                            : currentTrack?.instrumentalStatus === 'unavailable'
-                            ? '🎹 Base N/D (originale)'
-                            : '🎹 Strumentale'}
+                          {currentRound.playbackRate < 1 ? '🐢' : '🚀'} {currentRound.playbackRate}x
                         </span>
                       )}
-                      {currentRound.playStyle === 'reverse' && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
-                            extractingSpecial === 'reverse' || currentTrack?.reverseStatus === 'searching'
-                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 animate-pulse'
-                              : 'bg-violet-500/25 border-violet-400/55 text-violet-100'
-                          }`}
-                        >
-                          {extractingSpecial === 'reverse' || currentTrack?.reverseStatus === 'searching'
-                            ? '⏪ Preparazione Reverse...'
-                            : currentTrack?.reverseStatus === 'pcm'
-                            ? '⏪ Reverse'
-                            : currentTrack?.reverseStatus === 'step'
-                            ? '⏪ Reverse (A ritroso)'
-                            : '⏪ Reverse'}
+                      {currentRound.durationSeconds && phase !== 'revealed' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-400/45 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-200">
+                          ⏱️ Clip {currentRound.durationSeconds}s
                         </span>
                       )}
                     </div>
@@ -2725,16 +2436,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setShowTitlesOnHost((v) => !v)}
+                        onClick={() => setPassAudioToTvOnReveal((v) => !v)}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer transition ${
-                          showTitlesOnHost
-                            ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                          passAudioToTvOnReveal
+                            ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
                             : 'border-white/10 bg-white/5 text-white/65 hover:text-white'
                         }`}
-                        title="Nascondi i titoli sullo schermo TV per evitare spoiler ai concorrenti"
+                        title="Se attivo, al Reveal la Regia va in pausa e la TV riproduce con audio attivo"
                       >
-                        {showTitlesOnHost ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                        {showTitlesOnHost ? 'Titoli visibili (PC)' : 'Anti-Spoiler TV'}
+                        <Volume2 className="w-3.5 h-3.5" />
+                        {passAudioToTvOnReveal ? 'Audio TV al Reveal' : 'Audio Regia al Reveal'}
                       </button>
 
                       <button
@@ -2745,7 +2456,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
                             : 'border-white/10 bg-white/5 text-white/55'
                         }`}
-                        title="Mostra il videoclip YouTube quando il brano viene indovinato"
                       >
                         {showVideoOnReveal ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
                         Video al reveal
@@ -2759,7 +2469,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             ? 'border-fuchsia-400/60 bg-fuchsia-500/25 text-fuchsia-100'
                             : 'border-white/10 bg-white/5 text-white/75 hover:text-white'
                         }`}
-                        title={isFullscreen ? 'Esci da schermo intero [F]' : 'Attiva schermo intero [F]'}
                       >
                         {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                         {isFullscreen ? 'Esci' : 'Schermo intero'}
@@ -2767,8 +2476,80 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     </div>
                   </div>
 
-                  {/* Central TV Viewport (Equalizer + Buzzed Spotlight — hidden while YouTube video is revealed above) */}
-                  {!shouldShowYouTubeVideo && (
+                  {/* === REVEAL VIDEO VIEWPORT (MOUNTED ONLY IN phase === 'revealed' — 100% VISIBLE & UNCOVERED!) === */}
+                  {shouldMountRevealYouTube && revealSync && currentTrack ? (
+                    <div className="space-y-4">
+                      <YouTubeOfficialPlayer
+                        key={`${revealSync.videoId}-${revealSync.seq}`}
+                        videoId={revealSync.videoId}
+                        startSeconds={revealStartSeconds}
+                        playbackRate={1}
+                        autoPlay
+                        muted={!revealSync.audioOnTv}
+                        controls
+                        className={
+                          isGameFullscreen ? 'max-h-[62vh]' : 'max-h-[54vh]'
+                        }
+                      />
+
+                      {/* Solution & Next Controls sit STRICTLY BELOW the YouTube player (zero overlays!) */}
+                      <div className="rounded-2xl bg-black/55 border border-fuchsia-400/35 px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-widest">
+                            <span className="text-emerald-300">Soluzione Rivelata</span>
+                            <span className="rounded-full bg-white/10 px-2 py-0.5 text-white/70">
+                              {revealSync.audioOnTv
+                                ? '🔊 Audio attivo su TV'
+                                : '🔇 TV in muto • Audio continuo dalla Regia'}
+                            </span>
+                          </div>
+                          <div className="font-display text-xl sm:text-2xl font-extrabold text-white mt-0.5">
+                            {currentTrack.title}{' '}
+                            <span className="text-amber-300 font-semibold">— {currentTrack.artist}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {lastOutcome?.playerName && lastOutcome.type === 'correct' && (
+                            <span className="rounded-xl bg-emerald-500/25 border border-emerald-400/50 px-3 py-1.5 text-xs font-extrabold text-emerald-200">
+                              {lastOutcome.playerName} +{lastOutcome.pointsDelta ?? basePoints} pt
+                            </span>
+                          )}
+                          {controlMode === 'auto' && trackIndex + 1 < tracks.length && (
+                            <>
+                              {autoAdvancePaused ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setAutoAdvancePaused(false)}
+                                  className="rounded-xl bg-cyan-500/25 border border-cyan-400/50 px-3 py-1.5 text-xs font-extrabold text-cyan-100 cursor-pointer"
+                                >
+                                  ▶ Riprendi auto
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setAutoAdvancePaused(true)}
+                                  className="rounded-xl bg-cyan-500/20 border border-cyan-400/45 px-3 py-1.5 text-xs font-extrabold text-cyan-100 tabular-nums cursor-pointer"
+                                >
+                                  🤖 Avanti tra {autoAdvanceSec ?? 5}s (⏸)
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {trackIndex + 1 < tracks.length && (
+                            <button
+                              type="button"
+                              onClick={() => loadClassicTrack(trackIndex + 1, false)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-4 py-2 text-xs sm:text-sm font-black cursor-pointer"
+                            >
+                              Prossimo Brano <SkipForward className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* === GUESSING / BUZZED / TEXT-REVEAL GAME VIEWPORT (ZERO YOUTUBE IFRAMES IN DOM!) === */
                     <div
                       className={`relative rounded-2xl border border-white/15 bg-[#060417] overflow-hidden w-full flex items-center justify-center ${
                         isGameFullscreen
@@ -2784,25 +2565,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               ⚡ ROUND PUNTI x{currentRound.pointsMultiplier}!
                             </span>
                           )}
-                          {extractingSpecial && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-500/25 border border-pink-400/50 px-3 py-1 text-xs font-bold text-pink-100">
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />{' '}
-                              {extractingSpecial === 'reverse'
-                                ? 'Preparazione brano Reverse...'
-                                : 'Estrazione base strumentale...'}
-                            </span>
-                          )}
-                          {!extractingSpecial && audioState.isBuffering && (
+                          {directorBuffering && (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/25 border border-amber-400/50 px-3 py-1 text-xs font-bold text-amber-200">
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Caricamento audio...
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Caricamento sulla Regia...
                             </span>
                           )}
-                          {audioState.error && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/25 border border-rose-400/50 px-3 py-1 text-xs font-bold text-rose-200">
-                              {audioState.error}
+                          {clipEndedNotice && phase === 'playing' && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 px-3 py-1 text-xs font-bold text-cyan-200">
+                              ⏱️ Fine clip raggiunta — Buzzer ancora aperti!
                             </span>
                           )}
-                          {!audioState.isBuffering && !audioState.error && phase === 'playing' && (
+                          {!directorBuffering && phase === 'playing' && (
                             <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-emerald-300">
                               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" /> BUZZER APERTI!
                             </span>
@@ -2820,8 +2593,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             </span>
                           )}
                           {phase === 'ready' && (
-                            <span className="rounded-full bg-white/10 px-3.5 py-1 text-xs font-bold uppercase tracking-widest text-white/70">
-                              Pronto — Premi Play per iniziare il brano
+                            <span className="rounded-full bg-white/10 px-3.5 py-1 text-xs font-bold uppercase tracking-widest text-white/75">
+                              Pronto — Premi &ldquo;Avvia Round / Play&rdquo; dalla Regia
                             </span>
                           )}
                         </div>
@@ -2886,7 +2659,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                       onClick={() => setAutoAdvancePaused(false)}
                                       className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/25 border border-cyan-400/50 px-3.5 py-1.5 text-xs font-extrabold text-cyan-100 cursor-pointer"
                                     >
-                                      <Play className="w-3.5 h-3.5 fill-current" /> Riprendi avanzamento auto
+                                      <Play className="w-3.5 h-3.5 fill-current" /> Riprendi auto
                                     </button>
                                   ) : (
                                     <>
@@ -2904,7 +2677,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                   )}
                                   <button
                                     type="button"
-                                    onClick={() => loadClassicTrack(trackIndex + 1, true)}
+                                    onClick={() => loadClassicTrack(trackIndex + 1, false)}
                                     className="inline-flex items-center gap-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-3.5 py-1.5 text-xs font-black cursor-pointer"
                                   >
                                     Avanti ora <SkipForward className="w-3.5 h-3.5" />
@@ -2921,9 +2694,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               }`}
                             >
                               <Equalizer
-                                engine={engine}
-                                isPlaying={audioState.isPlaying}
-                                isBuffering={audioState.isBuffering}
+                                isPlaying={directorPlaying}
+                                isBuffering={directorBuffering}
                               />
                             </div>
                           )}
@@ -2980,194 +2752,177 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             </div>
                           )}
 
-                        {/* Bottom Secret Hint (only if Host enabled titles on PC) */}
-                        <div className="min-h-[24px] text-center">
-                          {showTitlesOnHost && currentTrack && phase !== 'revealed' && (
-                            <div className="inline-flex items-center gap-2 rounded-lg bg-amber-500/15 border border-amber-400/30 px-3 py-1 text-xs text-amber-200">
-                              <span className="opacity-70">Soluzione (solo conduttore):</span>
-                              <strong>{currentTrack.title}</strong> — {currentTrack.artist}
-                            </div>
-                          )}
+                        <div className="min-h-[20px] text-[11px] text-white/45">
+                          Schermo TV • Audio in onda esclusivamente dalla Regia ({directorCount > 0 ? 'connessa' : 'in attesa'})
                         </div>
                       </div>
                     </div>
                   )}
 
-                {/* Outcome Notification Banner */}
-                {lastOutcome?.message && phase !== 'wrong_pause' && phase !== 'all_wrong' && (
-                  <div
-                    className={`rounded-2xl border px-4 py-3 text-center font-bold text-sm sm:text-base ${
-                      lastOutcome.type === 'correct'
-                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                        : lastOutcome.type === 'wrong' || lastOutcome.type === 'timeout'
-                        ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
-                        : 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                    }`}
-                  >
-                    {lastOutcome.message}
-                  </div>
-                )}
+                  {/* Outcome Notification Banner */}
+                  {lastOutcome?.message && phase !== 'wrong_pause' && phase !== 'all_wrong' && (
+                    <div
+                      className={`rounded-2xl border px-4 py-3 text-center font-bold text-sm sm:text-base ${
+                        lastOutcome.type === 'correct'
+                          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                          : lastOutcome.type === 'wrong' || lastOutcome.type === 'timeout'
+                          ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                          : 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                      }`}
+                    >
+                      {lastOutcome.message}
+                    </div>
+                  )}
 
-                {/* Admin / Conductor Reaction Time & Photo-Finish Panel */}
-                {buzzTimings.length > 0 && (phase === 'buzzed' || phase === 'revealed') && (
-                  <div className="rounded-2xl border border-cyan-400/35 bg-cyan-950/25 px-4 py-3 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-cyan-300">
-                        <Timer className="w-4 h-4" /> Tempo di Reazione (Conduttore)
-                      </div>
-                      {buzzedReactionMs !== null && (
-                        <div className="font-display text-lg sm:text-xl font-extrabold text-amber-300 tabular-nums">
-                          ⚡ {buzzedReactionMs.toLocaleString('it-IT')} ms
-                          <span className="text-xs font-sans font-semibold text-white/60 ml-1.5">
-                            ({(buzzedReactionMs / 1000).toFixed(2).replace('.', ',')} s)
-                          </span>
+                  {/* Reaction Time & Photo-Finish Panel */}
+                  {buzzTimings.length > 0 && (phase === 'buzzed' || phase === 'revealed') && (
+                    <div className="rounded-2xl border border-cyan-400/35 bg-cyan-950/25 px-4 py-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-cyan-300">
+                          <Timer className="w-4 h-4" /> Tempo di Reazione
                         </div>
+                        {buzzedReactionMs !== null && (
+                          <div className="font-display text-lg sm:text-xl font-extrabold text-amber-300 tabular-nums">
+                            ⚡ {buzzedReactionMs.toLocaleString('it-IT')} ms
+                            <span className="text-xs font-sans font-semibold text-white/60 ml-1.5">
+                              ({(buzzedReactionMs / 1000).toFixed(2).replace('.', ',')} s)
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {buzzTimings.map((entry, idx) => (
+                          <div
+                            key={entry.playerId}
+                            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+                              entry.accepted
+                                ? 'border-amber-400/60 bg-amber-500/20 text-amber-100 font-bold'
+                                : 'border-white/15 bg-white/5 text-white/75'
+                            }`}
+                          >
+                            <span className="font-display font-bold text-white/60">#{idx + 1}</span>
+                            <PlayerAvatar avatar={entry.playerAvatar} name={entry.playerName} inline className="w-4 h-4" />
+                            <span>{entry.playerName}</span>
+                            <span className="font-display font-bold tabular-nums text-cyan-200">
+                              {entry.deltaFromFirstMs === 0
+                                ? `${entry.reactionMs.toLocaleString('it-IT')} ms`
+                                : `+${entry.deltaFromFirstMs.toLocaleString('it-IT')} ms`}
+                            </span>
+                            {entry.pingMs !== undefined && (
+                              <span className="text-[10px] text-white/45">(ping {entry.pingMs}ms)</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Host Judgment Bar when someone buzzed */}
+                  {phase === 'buzzed' && controlMode === 'host' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handleJudgeCorrect()}
+                        className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
+                      >
+                        <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints * currentRound.pointsMultiplier}
+                        {getActiveScoringModes(rules).some((m) => m !== 'standard' && m !== 'penalty') ? '+' : ''})
+                        [Invio]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleJudgeWrong(false)}
+                        className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white px-5 py-3.5 font-extrabold text-base shadow-lg shadow-rose-500/30 cursor-pointer transition"
+                      >
+                        <XCircle className="w-5 h-5" /> ERRORE
+                        {computeWrongPenalty(rules) > 0 ? ` (-${computeWrongPenalty(rules)})` : ''} [X]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUnlockBuzzers}
+                        className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 px-4 py-3.5 font-bold text-sm cursor-pointer transition"
+                      >
+                        <Unlock className="w-4 h-4" /> Annulla & Sblocca
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Stage Round Navigation Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/10">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => loadClassicTrack(trackIndex - 1, false)}
+                        className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
+                        title="Brano precedente [B / ←]"
+                      >
+                        <SkipBack className="w-5 h-5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleRestartTrack}
+                        className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
+                        title="Segnala riavvio brano alla Regia"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => loadClassicTrack(trackIndex + 1, false)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2.5 text-sm font-bold cursor-pointer transition"
+                        title="Prossimo brano [N / →]"
+                      >
+                        Prossimo <span className="text-[11px] font-semibold text-white/60">[N / →]</span>{' '}
+                        <SkipForward className="w-4 h-4" />
+                      </button>
+
+                      {directorPlaying ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 px-3 py-2 text-xs font-bold text-emerald-200">
+                          <Pause className="w-3.5 h-3.5" /> Audio in onda sulla Regia
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-xs font-semibold text-white/65">
+                          <Play className="w-3.5 h-3.5" /> Avvia/Pausa audio dalla Regia
+                        </span>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {buzzTimings.map((entry, idx) => (
-                        <div
-                          key={entry.playerId}
-                          className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
-                            entry.accepted
-                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-100 font-bold'
-                              : 'border-white/15 bg-white/5 text-white/75'
-                          }`}
+                      {phase !== 'revealed' && (
+                        <button
+                          type="button"
+                          onClick={() => handleReveal()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3.5 py-2.5 text-xs font-bold text-cyan-200 cursor-pointer transition"
                         >
-                          <span className="font-display font-bold text-white/60">#{idx + 1}</span>
-                          <PlayerAvatar avatar={entry.playerAvatar} name={entry.playerName} inline className="w-4 h-4" />
-                          <span>{entry.playerName}</span>
-                          <span className="font-display font-bold tabular-nums text-cyan-200">
-                            {entry.deltaFromFirstMs === 0
-                              ? `${entry.reactionMs.toLocaleString('it-IT')} ms`
-                              : `+${entry.deltaFromFirstMs.toLocaleString('it-IT')} ms`}
-                          </span>
-                          {entry.pingMs !== undefined && (
-                            <span className="text-[10px] text-white/45">(ping {entry.pingMs}ms)</span>
-                          )}
-                        </div>
-                      ))}
+                          <Eye className="w-4 h-4" /> Rivela [R]
+                        </button>
+                      )}
+
+                      {lockedPlayerIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleUnlockBuzzers}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 px-3 py-2.5 text-xs font-semibold cursor-pointer transition"
+                        >
+                          <Unlock className="w-4 h-4" /> Sblocca tutti
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShow7x30Modal(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 hover:brightness-110 px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider shadow-lg shadow-amber-500/25 cursor-pointer transition"
+                      >
+                        <Flame className="w-4 h-4" /> Finale 7x30
+                      </button>
                     </div>
                   </div>
-                )}
-
-                {/* Host Judgment Bar when someone buzzed */}
-                {phase === 'buzzed' && controlMode === 'host' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleJudgeCorrect()}
-                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-3.5 font-extrabold text-base shadow-lg shadow-emerald-500/30 cursor-pointer transition"
-                    >
-                      <CheckCircle2 className="w-5 h-5" /> ESATTO! (+{basePoints * currentRound.pointsMultiplier}
-                      {getActiveScoringModes(rules).some((m) => m !== 'standard' && m !== 'penalty') ? '+' : ''})
-                      [Invio]
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleJudgeWrong(false)}
-                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white px-5 py-3.5 font-extrabold text-base shadow-lg shadow-rose-500/30 cursor-pointer transition"
-                    >
-                      <XCircle className="w-5 h-5" /> ERRORE
-                      {calculateWrongPenalty(rules, currentRound.pointsMultiplier) > 0
-                        ? ` (-${calculateWrongPenalty(rules, currentRound.pointsMultiplier)})`
-                        : ''}{' '}
-                      [X]
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleUnlockBuzzers}
-                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 px-4 py-3.5 font-bold text-sm cursor-pointer transition"
-                    >
-                      <Unlock className="w-4 h-4" /> Annulla & Sblocca
-                    </button>
-                  </div>
-                )}
-
-                {/* Playback & Round Transport Controls */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/10">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => loadClassicTrack(trackIndex - 1, false)}
-                      className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
-                      title="Brano precedente [B / ←]"
-                    >
-                      <SkipBack className="w-5 h-5" />
-                    </button>
-
-                    {audioState.isPlaying ? (
-                      <button
-                        type="button"
-                        onClick={handlePause}
-                        className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 px-5 py-2.5 font-extrabold text-sm cursor-pointer transition"
-                      >
-                        <Pause className="w-5 h-5 fill-current" /> PAUSA [Spazio]
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handlePlay}
-                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-amber-500 hover:brightness-110 text-white px-5 py-2.5 font-extrabold text-sm shadow-lg shadow-fuchsia-500/30 cursor-pointer transition"
-                      >
-                        <Play className="w-5 h-5 fill-current" /> PLAY [Spazio]
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={handleRestartTrack}
-                      className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 cursor-pointer transition"
-                      title="Riavvia dal punto iniziale"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => loadClassicTrack(trackIndex + 1, false)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2.5 text-sm font-bold cursor-pointer transition"
-                      title="Prossimo brano [N / →] • Tieni Shift per avviare subito Play"
-                    >
-                      Prossimo <span className="text-[11px] font-semibold text-white/60">[N / →]</span>{' '}
-                      <SkipForward className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {phase !== 'revealed' && (
-                      <button
-                        type="button"
-                        onClick={() => handleReveal()}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3.5 py-2.5 text-xs font-bold text-cyan-200 cursor-pointer transition"
-                      >
-                        <Eye className="w-4 h-4" /> Rivela [R]
-                      </button>
-                    )}
-
-                    {lockedPlayerIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleUnlockBuzzers}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 px-3 py-2.5 text-xs font-semibold cursor-pointer transition"
-                      >
-                        <Unlock className="w-4 h-4" /> Sblocca tutti
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setShow7x30Modal(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 hover:brightness-110 px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider shadow-lg shadow-amber-500/25 cursor-pointer transition"
-                    >
-                      <Flame className="w-4 h-4" /> Finale 7x30
-                    </button>
-                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
           )}
 
           {/* GUIDED MATCH CREATOR & WAITING LOBBY */}
@@ -3176,7 +2931,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               {/* 3-Step Studio Navigation Bar */}
               <div className="rounded-3xl border border-white/15 bg-gradient-to-r from-[#1a0d47]/95 via-[#25115c]/95 to-[#161042]/95 p-3 sm:p-4 shadow-2xl">
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
-                  {/* 3 Interactive Steps */}
                   <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1.5 sm:gap-2 flex-1 min-w-0">
                     {(
                       [
@@ -3250,13 +3004,11 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     })}
                   </div>
 
-                  {/* Quick Launch CTA always accessible */}
                   <button
                     type="button"
                     disabled={tracks.length === 0}
                     onClick={handleStartGame}
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl border-b-4 border-emerald-800 bg-emerald-500 hover:bg-emerald-400 active:translate-y-0.5 disabled:opacity-40 text-slate-950 px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-black uppercase tracking-wider shadow-lg shadow-emerald-500/25 cursor-pointer transition shrink-0"
-                    title={tracks.length === 0 ? 'Aggiungi almeno 1 brano nella scaletta' : 'Avvia subito la partita'}
                   >
                     <Play className="w-4 h-4 fill-current" /> AVVIA
                   </button>
@@ -3266,19 +3018,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               {/* STEP 1: MODE & RULES STUDIO */}
               {lobbyStep === 'rules' && (
                 <div key="step-rules" className="animate-tab-enter space-y-5">
-                  {/* Quick Mode Presets Hero */}
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-200 mb-1.5">
-                          <Sparkles className="w-3.5 h-3.5" /> Step 1 di 3 • Crea Partita
+                          <Sparkles className="w-3.5 h-3.5" /> Step 1 di 3 • Crea Partita SONGSHOT
                         </div>
                         <h1 className="font-display text-2xl sm:text-3xl font-black text-white">
                           Scegli come vuoi giocare!
                         </h1>
                       </div>
 
-                      {/* Quick Setup Pills */}
                       <div className="flex flex-wrap items-center gap-1.5">
                         {QUICK_RULE_PRESETS.map((qp) => {
                           const isSelected = gameMode === qp.gameMode;
@@ -3307,7 +3057,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       </div>
                     </div>
 
-                    {/* Vibrant Color-Blocked Mode Cards */}
                     <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
                       {GAME_MODE_OPTIONS.map((opt, idx) => {
                         const active = gameMode === opt.id;
@@ -3321,12 +3070,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                             active: 'border-amber-200 border-b-amber-800 bg-amber-500 text-slate-950 shadow-xl shadow-amber-500/35 ring-2 ring-white/70',
                           },
                           {
-                            idle: 'border-pink-400/40 border-b-pink-800/80 bg-pink-600/20 hover:bg-pink-600/30',
-                            active: 'border-pink-200 border-b-pink-900 bg-pink-600 text-white shadow-xl shadow-pink-600/35 ring-2 ring-white/70',
-                          },
-                          {
                             idle: 'border-violet-400/40 border-b-violet-800/80 bg-violet-600/20 hover:bg-violet-600/30',
                             active: 'border-violet-200 border-b-violet-900 bg-violet-600 text-white shadow-xl shadow-violet-600/35 ring-2 ring-white/70',
+                          },
+                          {
+                            idle: 'border-pink-400/40 border-b-pink-800/80 bg-pink-600/20 hover:bg-pink-600/30',
+                            active: 'border-pink-200 border-b-pink-900 bg-pink-600 text-white shadow-xl shadow-pink-600/35 ring-2 ring-white/70',
                           },
                           {
                             idle: 'border-emerald-400/40 border-b-emerald-800/80 bg-emerald-600/20 hover:bg-emerald-600/30',
@@ -3399,13 +3148,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       })}
                     </div>
 
-                    {/* Contextual DSP / Custom Mode Info Strip */}
                     {gameMode === 'custom' && (
                       <div className="rounded-2xl border border-amber-400/50 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2.5">
                         <span>
-                          <strong>🎛️ Partita Personalizzata:</strong> nello Step 2 imposti per ogni canzone lo stile (
-                          <strong>Normale, 🎹 Strumentale, ⏪ Reverse</strong>) e i punti (
-                          <strong>1x, ⚡ x2, 🔥 x3</strong>)!
+                          <strong>🎛️ Partita Personalizzata:</strong> nello Step 2 imposti per ogni canzone la velocità
+                          (<strong>0.5x–2x</strong>), la durata clip (<strong>5s–30s</strong>) e i punti (
+                          <strong>1x, ⚡ x2, 🔥 x3</strong>).
                         </span>
                         {tracks.length > 0 && (
                           <button
@@ -3418,75 +3166,15 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         )}
                       </div>
                     )}
-
-                    {gameMode === 'instrumental' && (
-                      <div className="rounded-2xl border border-pink-400/45 bg-pink-500/15 px-4 py-3 text-xs text-pink-100 flex flex-wrap items-center justify-between gap-2.5">
-                        <span>
-                          <strong>🎹 Modalità Strumentale:</strong> scegli qualsiasi canzone — la voce viene rimossa
-                          durante il turno e torna originale alla rivelazione.
-                        </span>
-                        {tracks.length > 0 && (
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="rounded-lg bg-black/35 border border-pink-400/30 px-2.5 py-1 text-[11px] font-bold text-pink-200 tabular-nums">
-                              {
-                                tracks.filter(
-                                  (t) => engine.hasPrecomputedDsp(t, 'instrumental') || t.instrumentalStatus === 'dsp'
-                                ).length
-                              }
-                              /{tracks.length} pronte
-                            </span>
-                            <button
-                              type="button"
-                              onClick={handlePreExtractAllInstrumentals}
-                              className="rounded-lg bg-pink-500 hover:bg-pink-400 text-slate-950 px-3 py-1 text-[11px] font-black cursor-pointer"
-                            >
-                              Pre-genera tutte
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {gameMode === 'reverse' && (
-                      <div className="rounded-2xl border border-violet-400/50 bg-violet-500/15 px-4 py-3 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2.5">
-                        <span>
-                          <strong>⏪ Modalità Reverse:</strong> i brani vengono riprodotti al contrario durante il turno
-                          e tornano originali alla rivelazione.
-                        </span>
-                        {tracks.length > 0 && (
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="rounded-lg bg-black/35 border border-violet-400/30 px-2.5 py-1 text-[11px] font-bold text-violet-200 tabular-nums">
-                              {
-                                tracks.filter(
-                                  (t) =>
-                                    engine.hasPrecomputedDsp(t, 'reverse') ||
-                                    t.reverseStatus === 'pcm' ||
-                                    t.reverseStatus === 'step'
-                                ).length
-                              }
-                              /{tracks.length} pronti
-                            </span>
-                            <button
-                              type="button"
-                              onClick={handlePreExtractAllReverses}
-                              className="rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 px-3 py-1 text-[11px] font-black cursor-pointer"
-                            >
-                              Pre-genera tutti
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Scoring, Control Mode & Automatic Volume Normalization Card */}
+                  {/* Scoring, Control Mode & Audio Routing Card */}
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2 font-display text-lg font-extrabold text-white">
-                        <Sliders className="w-5 h-5 text-cyan-400" /> Punteggi, Controllo & Audio
+                        <Sliders className="w-5 h-5 text-cyan-400" /> Punteggi, Controllo & Audio Reveal
                       </div>
 
-                      {/* Live Scoring Simulator */}
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="rounded-xl bg-emerald-500/15 border border-emerald-400/40 px-3 py-1 font-extrabold text-emerald-200 tabular-nums">
                           Esatta: +{scoringSim.minCorrect}
@@ -3500,7 +3188,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       </div>
                     </div>
 
-                    {/* Settings Strip: Control Mode | Base Points | Auto Loudness Normalization */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
@@ -3556,31 +3243,27 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
                       <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/55">
-                          Normalizzazione Volume
+                          Audio al Reveal
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            const next = !autoNormalize;
-                            setAutoNormalize(next);
-                            engine.setAutoNormalize(next);
-                          }}
+                          onClick={() => setPassAudioToTvOnReveal((v) => !v)}
                           className={`w-full rounded-xl py-2 px-3 text-xs font-extrabold flex items-center justify-between gap-2 cursor-pointer transition border ${
-                            autoNormalize
-                              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-                              : 'border-white/10 bg-white/6 text-white/60 hover:text-white'
+                            passAudioToTvOnReveal
+                              ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                              : 'border-white/10 bg-white/6 text-white/75 hover:text-white'
                           }`}
                         >
                           <span className="inline-flex items-center gap-1.5">
-                            <Volume2 className="w-4 h-4 text-emerald-300" />
-                            Livello uniforme (tutte le versioni)
+                            <Tv className="w-4 h-4 text-cyan-300" />
+                            Passa l&apos;audio alla TV al Reveal
                           </span>
                           <span
                             className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${
-                              autoNormalize ? 'bg-emerald-400 text-slate-950' : 'bg-white/10 text-white/60'
+                              passAudioToTvOnReveal ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-white/60'
                             }`}
                           >
-                            {autoNormalize ? 'ON' : 'OFF'}
+                            {passAudioToTvOnReveal ? 'ON' : 'OFF'}
                           </span>
                         </button>
                       </div>
@@ -3636,7 +3319,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       onClick={() => setLobbyStep('waiting')}
                       className="inline-flex items-center gap-2 rounded-2xl bg-white/8 hover:bg-white/15 border border-white/15 px-4 py-3 text-xs font-bold text-white/80 cursor-pointer transition"
                     >
-                      <QrCode className="w-4 h-4 text-cyan-300" /> Vai diretto a Sala d'Attesa (PIN {roomCode})
+                      <QrCode className="w-4 h-4 text-cyan-300" /> Vai diretto a Sala d&apos;Attesa (PIN {roomCode})
                     </button>
                     <button
                       type="button"
@@ -3653,20 +3336,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               {lobbyStep === 'playlist' && (
                 <div key="step-playlist" className="animate-tab-enter space-y-4">
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-widest text-cyan-200 mb-1.5">
-                          <ListMusic className="w-3.5 h-3.5" /> Step 2 di 3 • Round & Canzoni
-                        </div>
-                        <h2 className="font-display text-2xl font-black text-white">
-                          Costruisci la Scaletta ({tracks.length} {tracks.length === 1 ? 'brano' : 'brani'})
-                        </h2>
-                        <p className="text-xs text-white/60 mt-0.5">
-                          Genera in automatico con i preset, cerca su YouTube o carica MP3. Puoi personalizzare ogni
-                          singolo round con <strong>🎹 Strumentale</strong>, <strong>⏪ Reverse</strong> e{' '}
-                          <strong>⚡ Punti x2/x3</strong>!
-                        </p>
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-widest text-cyan-200 mb-1.5">
+                        <ListMusic className="w-3.5 h-3.5" /> Step 2 di 3 • Round & Canzoni YouTube
                       </div>
+                      <h2 className="font-display text-2xl font-black text-white">
+                        Costruisci la Scaletta ({tracks.length} {tracks.length === 1 ? 'brano' : 'brani'})
+                      </h2>
+                      <p className="text-xs text-white/60 mt-0.5">
+                        Cerca su YouTube, scegli dai Preset o dalle playlist Community. Imposta punto d&apos;inizio,
+                        velocità (0.5x–2x), durata clip e punti x2/x3 per ogni round.
+                      </p>
                     </div>
 
                     <PlaylistEditor
@@ -3676,15 +3356,13 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       onSelectTrack={(i) => setTrackIndex(i)}
                       account={account}
                       onRequestLogin={() => setShowAuthModal(true)}
-                      defaultInstrumental={gameMode === 'instrumental'}
-                      defaultReverse={gameMode === 'reverse'}
+                      defaultPlaybackRate={getGameModeMeta(gameMode).defaultPlaybackRate ?? 1}
                       isCustomMixMode={gameMode === 'custom'}
                       onEnableCustomMix={() => setGameMode('custom')}
                       defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
                     />
                   </div>
 
-                  {/* Step 2 Footer Navigation */}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="button"
@@ -3698,26 +3376,24 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                       onClick={() => setLobbyStep('waiting')}
                       className="inline-flex items-center gap-2 rounded-2xl border-b-4 border-emerald-800 bg-gradient-to-r from-emerald-400 to-teal-500 hover:brightness-110 active:translate-y-0.5 text-slate-950 px-6 py-3.5 text-sm sm:text-base font-black shadow-xl shadow-emerald-500/25 cursor-pointer transition"
                     >
-                      Avanti: Apri Sala d'Attesa (PIN {roomCode}) <ArrowRight className="w-5 h-5" />
+                      Avanti: Apri Sala d&apos;Attesa (PIN {roomCode}) <ArrowRight className="w-5 h-5" />
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* STEP 3: LIVE WAITING ROOM (SALA D'ATTESA) */}
+              {/* STEP 3: LIVE WAITING ROOM */}
               {lobbyStep === 'waiting' && (
                 <div key="step-waiting" className="animate-tab-enter space-y-5">
-                  {/* Massive PIN + QR Join Banner */}
                   <div className="rounded-3xl border-2 border-cyan-400/45 bg-gradient-to-br from-[#1d0f52] via-[#2b1066] to-[#0f1d4d] p-5 sm:p-7 shadow-2xl">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
                       <div className="lg:col-span-7 space-y-4">
                         <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 border border-emerald-400/50 px-3.5 py-1 text-xs font-black uppercase tracking-widest text-emerald-200">
                           <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
-                          Step 3 di 3 • Sala d'Attesa Aperta
+                          Step 3 di 3 • Sala d&apos;Attesa Aperta
                         </div>
 
-                        {/* Huge GAME PIN White Card */}
-                        <div className="w-full sm:w-auto inline-flex flex-col sm:flex-row items-center sm:items-center justify-between gap-3 sm:gap-5 rounded-3xl bg-white text-slate-950 px-5 sm:px-6 py-4 shadow-2xl border-b-4 border-slate-300">
+                        <div className="w-full sm:w-auto inline-flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-5 rounded-3xl bg-white text-slate-950 px-5 sm:px-6 py-4 shadow-2xl border-b-4 border-slate-300">
                           <div className="text-center sm:text-left">
                             <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.2em] text-slate-500">
                               CODICE STANZA (GAME PIN)
@@ -3734,7 +3410,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                               window.setTimeout(() => setCopiedJoinLink(false), 2500);
                             }}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-950 px-3 py-2 text-xs font-extrabold cursor-pointer transition shrink-0"
-                            title="Copia link diretto di ingresso"
                           >
                             {copiedJoinLink ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
                             {copiedJoinLink ? 'Link copiato!' : 'Copia link'}
@@ -3742,20 +3417,18 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         </div>
 
                         <p className="text-sm text-white/80 leading-relaxed max-w-xl">
-                          I concorrenti inquadrano il QR Code con la fotocamera del telefono (nessuna app richiesta) per
-                          scegliere nome, foto profilo e usare il <strong>Buzzer / View</strong>. Per condurre dal
-                          telefono:{' '}
+                          I concorrenti inquadrano il QR Code per collegare il proprio <strong>Buzzer</strong>. Il
+                          conduttore apre la{' '}
                           <button
                             type="button"
                             onClick={() => setQrModal('director')}
                             className="underline font-extrabold text-amber-300 hover:text-amber-200 cursor-pointer"
                           >
-                            Regia Mobile (PIN {directorPin})
-                          </button>
-                          .
+                            Regia Audio (PIN {directorPin})
+                          </button>{' '}
+                          sul dispositivo collegato alle casse per avviare i brani YouTube ufficiali.
                         </p>
 
-                        {/* Match Config Recap Pills */}
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <button
                             type="button"
@@ -3782,9 +3455,17 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           >
                             🎵 {tracks.length} {tracks.length === 1 ? 'brano' : 'brani'}
                           </button>
-                          <span className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 font-bold text-emerald-200">
-                            🔊 Volume {autoNormalize ? 'Normalizzato ON' : 'Originale'}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setQrModal('director')}
+                            className={`rounded-xl border px-3 py-1.5 font-bold cursor-pointer transition ${
+                              directorCount > 0
+                                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                                : 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                            }`}
+                          >
+                            🎙️ Regia Audio: {directorCount > 0 ? 'Connessa ✓' : `PIN ${directorPin}`}
+                          </button>
                         </div>
                       </div>
 
@@ -3809,7 +3490,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         </span>
                         <div>
                           <h2 className="font-display text-xl font-black text-white">
-                            Giocatori in Sala d'Attesa
+                            Giocatori in Sala d&apos;Attesa
                           </h2>
                           <p className="text-xs text-white/60">
                             Appena qualcuno scansiona il QR compare qui in tempo reale!
@@ -3817,7 +3498,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         </div>
                       </div>
 
-                      {/* Launch Buttons */}
                       <div className="flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
@@ -3899,7 +3579,6 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                 setPlayers((prev) => prev.filter((x) => x.id !== p.id));
                               }}
                               className="ml-1 p-1 rounded-lg opacity-50 group-hover:opacity-100 hover:bg-rose-500/35 text-white/75 hover:text-rose-200 cursor-pointer transition"
-                              title={`Rimuovi ${p.name}`}
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -3938,8 +3617,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 }}
                 account={account}
                 onRequestLogin={() => setShowAuthModal(true)}
-                defaultInstrumental={gameMode === 'instrumental'}
-                defaultReverse={gameMode === 'reverse'}
+                defaultPlaybackRate={getGameModeMeta(gameMode).defaultPlaybackRate ?? 1}
                 isCustomMixMode={gameMode === 'custom'}
                 onEnableCustomMix={() => setGameMode('custom')}
                 defaultAutoCueStrategy={gameMode === 'chorus_rush' ? 'chorus' : 'skip_intro'}
@@ -3948,67 +3626,63 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           )}
         </div>
 
-        {/* Right Sidebar: Scoreboard & Live Players (shown during active match; Lobby uses full-width Waiting Room!) */}
+        {/* Right Sidebar: Scoreboard & Live Players */}
         {phase !== 'lobby' && (!isGameFullscreen || showSidebarInFullscreen) && (
-        <aside className="lg:col-span-4 xl:col-span-3 space-y-4 lg:sticky lg:top-[74px]">
-          <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold uppercase tracking-wider flex items-center gap-2 text-amber-300">
-                <Users className="w-4 h-4" /> Classifica ({players.length})
-              </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  engine.stopAll();
-                  clearAutoTimer();
-                  setLobbyStep('waiting');
-                  setPhase('lobby');
-                }}
-                className="text-[11px] font-semibold text-white/55 hover:text-white underline cursor-pointer"
-              >
-                Lobby
-              </button>
-            </div>
-
-            <div className="lg:max-h-[calc(100dvh-18rem)] lg:overflow-y-auto lg:pr-1">
-              <Scoreboard
-                players={players}
-                buzzedPlayerId={buzzedPlayerId}
-                lockedPlayerIds={lockedPlayerIds}
-                editable
-                onAdjustScore={(pid, delta) =>
-                  setPlayers((prev) =>
-                    prev.map((p) => (p.id === pid ? { ...p, score: Math.max(0, p.score + delta) } : p))
-                  )
-                }
-                onKick={(pid) => {
-                  peerRef.current?.kickPlayer(pid);
-                  setPlayers((prev) => prev.filter((p) => p.id !== pid));
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Mini Director Hint Card (hidden in fullscreen TV mode) */}
-          {!isGameFullscreen && (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs text-white/65 space-y-2">
-              <div className="font-bold text-white/90 flex items-center gap-1.5">
-                <Mic className="w-3.5 h-3.5 text-amber-400" /> Scorciatoie Tastiera PC
+          <aside className="lg:col-span-4 xl:col-span-3 space-y-4 lg:sticky lg:top-[74px]">
+            <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold uppercase tracking-wider flex items-center gap-2 text-amber-300">
+                  <Users className="w-4 h-4" /> Classifica ({players.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDirectorPlaying(false);
+                    setRevealSync(null);
+                    setPhase('lobby');
+                  }}
+                  className="text-[11px] font-semibold text-white/60 hover:text-white underline cursor-pointer"
+                >
+                  Lobby
+                </button>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Spazio</kbd> Play / Pausa</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / Avanti</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">N / →</kbd> Prossimo brano</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">B / ←</kbd> Precedente</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Shift+N</kbd> Prossimo + Play</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">X</kbd> Errore</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">R</kbd> Rivela brano</div>
-                <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
-                <div className="col-span-2"><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">F</kbd> Schermo intero TV</div>
+              <div className="lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto lg:pr-1">
+                <Scoreboard
+                  players={players}
+                  buzzedPlayerId={buzzedPlayerId}
+                  lockedPlayerIds={lockedPlayerIds}
+                  editable
+                  compact
+                  onAdjustScore={(pid, delta) =>
+                    setPlayers((prev) =>
+                      prev.map((p) => (p.id === pid ? { ...p, score: Math.max(0, p.score + delta) } : p))
+                    )
+                  }
+                  onKick={(pid) => {
+                    peerRef.current?.kickPlayer(pid);
+                    setPlayers((prev) => prev.filter((p) => p.id !== pid));
+                  }}
+                />
               </div>
             </div>
-          )}
-        </aside>
+
+            {!isGameFullscreen && (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs text-white/65 space-y-2">
+                <div className="font-bold text-white/90 flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5 text-amber-400" /> Scorciatoie TV PC
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">Invio</kbd> Esatto / Avanti</div>
+                  <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">X</kbd> Errore</div>
+                  <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">N / →</kbd> Prossimo brano</div>
+                  <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">B / ←</kbd> Precedente</div>
+                  <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">R</kbd> Rivela brano</div>
+                  <div><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">P</kbd> Passo (7x30)</div>
+                  <div className="col-span-2"><kbd className="px-1.5 py-0.5 rounded bg-white/10 text-white">F</kbd> Schermo intero TV</div>
+                </div>
+              </div>
+            )}
+          </aside>
         )}
       </main>
 
@@ -4034,7 +3708,8 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <>
                 <h3 className="font-display text-2xl font-bold text-cyan-300">Entra come Giocatore</h3>
                 <p className="text-xs text-white/70">
-                  Inquadra il QR Code dal telefono oppure inserisci il codice stanza <strong className="text-white">{roomCode}</strong>.
+                  Inquadra il QR Code dal telefono oppure inserisci il codice stanza{' '}
+                  <strong className="text-white">{roomCode}</strong>.
                 </p>
                 <div className="flex justify-center">
                   <QRBadge url={playerJoinUrl} label={`STANZA ${roomCode}`} size={220} accent="cyan" />
@@ -4042,10 +3717,10 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               </>
             ) : (
               <>
-                <h3 className="font-display text-2xl font-bold text-amber-300">Regia Mobile (Conduttore)</h3>
+                <h3 className="font-display text-2xl font-bold text-amber-300">Regia Audio SONGSHOT</h3>
                 <p className="text-xs text-white/70">
-                  Apri questo QR <strong>solo sul telefono/tablet del conduttore</strong>: mostra in segreto i titoli delle
-                  canzoni e ti permette di comandare Play, Esatto, Errore e 7x30!
+                  Apri questo link sul <strong>dispositivo del conduttore collegato alle casse</strong>: riproduce il
+                  player ufficiale YouTube visibile e comanda la TV senza spoiler.
                 </p>
                 <div className="inline-flex items-center gap-3 rounded-xl bg-amber-500/15 border border-amber-400/40 px-4 py-2 text-sm">
                   <span>Stanza: <strong>{roomCode}</strong></span>
@@ -4055,13 +3730,21 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                 <div className="flex justify-center">
                   <QRBadge url={directorJoinUrl} label="ACCESSO RISERVATO REGIA" size={210} accent="amber" />
                 </div>
+                <a
+                  href={directorJoinUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 w-full rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs py-2.5 transition"
+                >
+                  <ExternalLink className="w-4 h-4" /> Apri Regia in una nuova scheda di questo PC
+                </a>
               </>
             )}
           </div>
         </div>
       )}
 
-      {/* 7x30 Setup Modal (Choose Finalist) */}
+      {/* 7x30 Setup Modal */}
       {show7x30Modal && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
@@ -4082,7 +3765,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
               <Flame className="w-6 h-6" /> Avvia la Finale 7x30
             </div>
             <p className="text-xs text-white/75">
-              Verranno caricati 7 brani dalla scaletta (partendo dal brano corrente). Seleziona il finalista che affronterà i 30 secondi:
+              Verranno caricati 7 brani dalla scaletta. Seleziona il finalista che affronterà i 30 secondi:
             </p>
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {players.map((p) => (
@@ -4145,7 +3828,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           revealedTrack={currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null}
           onResume={handleResumeAfterWrong}
           onNextTrack={() => loadClassicTrack(trackIndex + 1, false)}
-          onRevealVideo={() => handleReveal(true)}
+          onRevealVideo={() => handleReveal({ forceVideo: true })}
         />
       )}
     </div>

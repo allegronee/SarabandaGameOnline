@@ -24,7 +24,7 @@ export const DEFAULT_OWNER_ADMIN = {
   id: 'usr_admin_songuess_owner',
   username: 'admin_songuess',
   email: 'admin@songuess.app',
-  displayName: 'Admin SONGUESS',
+  displayName: 'Admin SONGSHOT',
   avatar: '👑',
   passwordHash:
     'pbkdf2_v1$1be26cd46a4421ea9cf0478798de0b98$9fba3440df1b8643669151f7540d7e9edbff774b79a755f78d25b6f523fa8a66',
@@ -326,18 +326,28 @@ function notifyAccountListeners() {
 
 function sanitizeTracksForStorage(tracks: Track[]): Track[] {
   return tracks
-    .filter((t) => t.source === 'youtube' && isValidYouTubeId(t.youtubeId))
+    .filter((t) => isValidYouTubeId(t.youtubeId))
     .slice(0, 120)
     .map((t) => ({
       id: sanitizeDisplayText(t.id, 40, `tr_${Date.now().toString(36)}`),
       title: sanitizeDisplayText(t.title, 120, 'Senza titolo'),
       artist: sanitizeDisplayText(t.artist, 80, 'Artista'),
-      source: 'youtube' as const,
       youtubeId: t.youtubeId,
       youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
       startTime: Math.max(0, Math.min(3600, Math.round(Number(t.startTime) || 0))),
-      playStyle:
-        t.playStyle === 'instrumental' || t.playStyle === 'reverse' ? t.playStyle : undefined,
+      durationSeconds:
+        t.durationSeconds && t.durationSeconds > 0
+          ? Math.max(3, Math.min(180, Math.round(Number(t.durationSeconds))))
+          : undefined,
+      playbackRate:
+        t.playbackRate === 0.5 ||
+        t.playbackRate === 0.75 ||
+        t.playbackRate === 1 ||
+        t.playbackRate === 1.25 ||
+        t.playbackRate === 1.5 ||
+        t.playbackRate === 2
+          ? t.playbackRate
+          : 1,
       pointsMultiplier:
         t.pointsMultiplier === 2 || t.pointsMultiplier === 3 ? t.pointsMultiplier : undefined,
       embedStatus: t.embedStatus,

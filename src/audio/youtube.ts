@@ -948,14 +948,14 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
         if (/provided to youtube by/i.test(item.description || '')) score += 14;
       }
 
-      // Ideal SONGUESS song length (1:55 - 5:40)
+      // Ideal SONGSHOT song length (1:55 - 5:40)
       if (item.durationSec >= 115 && item.durationSec <= 340) score += 35;
       else if (item.durationSec >= 75 && item.durationSec <= 400) score += 16;
 
       // Clean "Artist - Title" structure
       if (/\s[-–—]\s/.test(item.rawTitle) || /provided to youtube by/i.test(item.description || '')) score += 26;
 
-      // Popularity / recognizability for SONGUESS
+      // Popularity / recognizability for SONGSHOT
       if (item.viewCount !== undefined) {
         if (item.viewCount >= 15_000_000) score += 34;
         else if (item.viewCount >= 3_000_000) score += 25;
@@ -1071,13 +1071,7 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
   }
 
   if (selected.length === 0) {
-    throw new Error(
-      isReverse
-        ? 'Nessun brano reverse trovato per queste parole chiave. Prova con hit internazionali o usa file MP3 locali.'
-        : isInstrumental
-        ? 'Nessuna base strumentale trovata per queste parole chiave. Prova con un genere o artista più noto.'
-        : 'Nessun brano trovato per queste parole chiave. Prova con termini diversi.'
-    );
+    throw new Error('Nessun brano trovato per queste parole chiave. Prova con termini diversi.');
   }
 
   // Shuffle final selected N tracks so gameplay order is exciting
@@ -1090,23 +1084,6 @@ export async function generateSmartYouTubeTracks(options: SmartGenerateOptions):
   return selected;
 }
 
-// === AUTOMATIC INSTRUMENTAL EXTRACTOR FOR ANY YOUTUBE SONG ===
-
-export interface InstrumentalExtractionResult {
-  mode: 'youtube_instrumental' | 'unavailable';
-  youtubeId?: string;
-}
-
-const STOP_WORDS = new Set([
-  'the', 'and', 'for', 'with', 'from', 'that', 'this',
-  'con', 'per', 'una', 'uno', 'del', 'della', 'degli', 'delle', 'che', 'non', 'di', 'la', 'il', 'le', 'lo', 'gli', 'nel', 'sul',
-  'official', 'video', 'audio', 'lyrics', 'testo', 'remastered', 'hd', '4k', 'feat', 'ft', 'version', 'clip', 'videoclip',
-]);
-
-const BROAD_INSTRUMENTAL_RX =
-  /\b(instrumental|strumentale|karaoke|base\s+musicale|base\s+karaoke|basi\s+karaoke|backing\s+track|senza\s+voce|no\s+vocals|minus\s+one|sing\s+king|karafun|piano\s+version|piano\s+instrumental|acoustic\s+instrumental|versione\s+strumentale|versione\s+karaoke)\b/i;
-
-/** Normalizes text for token comparison WITHOUT truncating after words like "karaoke" or "instrumental" */
 function normalizeComparableText(str: string): string {
   return str
     .toLowerCase()
@@ -1114,309 +1091,6 @@ function normalizeComparableText(str: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-}
-
-function tokenizeComparable(str: string): string[] {
-  const cleaned = str
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-    .trim();
-  const rawTokens = normalizeComparableText(cleaned || str)
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
-  return Array.from(new Set(rawTokens));
-}
-
-function scoreInstrumentalCandidates(
-  candidates: YouTubeSearchResult[],
-  titleTokens: string[],
-  artistTokens: string[],
-  originalYoutubeId?: string,
-  durationSec?: number
-): { videoId: string; score: number } | null {
-  const seen = new Set<string>();
-  let bestCandidate: { videoId: string; score: number } | null = null;
-
-  for (const item of candidates) {
-    if (seen.has(item.videoId)) continue;
-    seen.add(item.videoId);
-
-    // Never return the exact same vocal video
-    if (originalYoutubeId && item.videoId === originalYoutubeId) continue;
-    // Reject shorts (<45s) and long mixes/compilations (>8m)
-    if (item.durationSec > 0 && (item.durationSec < 45 || item.durationSec > 480)) continue;
-    if (ALWAYS_REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
-
-    // Must genuinely indicate an instrumental / karaoke / backing track
-    const isInstrumentalUpload =
-      BROAD_INSTRUMENTAL_RX.test(item.rawTitle) ||
-      BROAD_INSTRUMENTAL_RX.test(item.channel) ||
-      /\b(karaoke|instrumental|strumentale|base)\b/i.test(item.rawTitle);
-    if (!isInstrumentalUpload) continue;
-
-    // Full comparable text (keeps words even when title starts with "Karaoke ..." or "Instrumental ...")
-    const candTitleNorm = normalizeComparableText(item.rawTitle);
-    const candAllNorm = `${candTitleNorm} ${normalizeComparableText(item.channel)}`;
-
-    let matchedTitleWords = 0;
-    for (const tok of titleTokens) {
-      if (candTitleNorm.includes(tok)) matchedTitleWords += 1;
-    }
-    const titleRatio = titleTokens.length > 0 ? matchedTitleWords / titleTokens.length : 0;
-
-    let matchedArtistWords = 0;
-    for (const tok of artistTokens) {
-      if (candAllNorm.includes(tok)) matchedArtistWords += 1;
-    }
-    const artistRatio = artistTokens.length > 0 ? matchedArtistWords / artistTokens.length : 0;
-
-    // Require solid title match so we never play a totally unrelated song
-    if (titleTokens.length === 1 && matchedTitleWords === 0) continue;
-    if (titleTokens.length >= 2 && titleRatio < 0.4 && !(matchedTitleWords >= 1 && artistRatio >= 0.5)) continue;
-
-    let score = 40 + Math.round(titleRatio * 55) + Math.round(artistRatio * 38);
-
-    // Strongly prefer clean instrumental / karaoke backing tracks
-    if (/\b(official\s+instrumental|instrumental\s+version|base\s+musicale|backing\s+track|senza\s+voce|no\s+vocals|versione\s+strumentale)\b/i.test(item.rawTitle)) {
-      score += 34;
-    } else if (/\b(instrumental|strumentale)\b/i.test(item.rawTitle)) {
-      score += 28;
-    } else if (/\b(karaoke|versione\s+karaoke)\b/i.test(item.rawTitle)) {
-      score += 24;
-    }
-
-    if (/(sing\s*king|karafun|karaoke|instrumental|backing|base\s*musicale|basi)/i.test(item.channel)) {
-      score += 14;
-    }
-
-    // Ideal song duration & similarity with original
-    if (item.durationSec >= 100 && item.durationSec <= 360) score += 10;
-    if (durationSec && durationSec > 40 && item.durationSec > 40) {
-      const diffRatio = Math.abs(item.durationSec - durationSec) / durationSec;
-      if (diffRatio <= 0.18) score += 18;
-      else if (diffRatio <= 0.35) score += 8;
-      else score -= 12;
-    }
-
-    // Penalize unwanted edits/tutorials/vocal-included tracks
-    const rawLower = item.rawTitle.toLowerCase();
-    if (/\b(slowed|reverb|sped up|nightcore|8d|remix|mashup|medley|tutorial|lesson|lezione|chords|accordi|reaction)\b/i.test(rawLower)) {
-      score -= 50;
-    }
-    if (/\b(with\s+vocals|con\s+voce|vocals\s+only|acapella|a\s+cappella)\b/i.test(rawLower)) {
-      score -= 80;
-    }
-
-    if (!bestCandidate || score > bestCandidate.score) {
-      bestCandidate = { videoId: item.videoId, score };
-    }
-  }
-
-  return bestCandidate;
-}
-
-/**
- * Automatically finds the best studio instrumental / karaoke backing track on YouTube for ANY given song.
- * Uses multi-query search with strict song+artist verification and non-truncating title normalization.
- */
-export async function extractInstrumentalForTrack(params: {
-  title: string;
-  artist: string;
-  originalYoutubeId?: string;
-  durationSec?: number;
-  signal?: AbortSignal;
-}): Promise<InstrumentalExtractionResult> {
-  let cleanTitle = params.title
-    .replace(/\((official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^)]*\)/gi, '')
-    .replace(/\[(official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^\]]*\]/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  let cleanArtist =
-    params.artist && !/^(youtube|artista sconosciuto|brano locale)$/i.test(params.artist.trim())
-      ? params.artist.trim()
-      : '';
-
-  // If title still contains "Artist - Song", split cleanly so tokens are accurate
-  if (!cleanArtist && /\s[-–—]\s/.test(cleanTitle)) {
-    const parsed = guessArtistAndTitle(cleanTitle);
-    cleanArtist = parsed.artist === 'Artista sconosciuto' ? '' : parsed.artist;
-    cleanTitle = parsed.title;
-  }
-
-  // If the original track is already instrumental/karaoke, reuse it directly!
-  if (params.originalYoutubeId && BROAD_INSTRUMENTAL_RX.test(params.title)) {
-    return { mode: 'youtube_instrumental', youtubeId: params.originalYoutubeId };
-  }
-
-  const baseQuery = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
-  const titleTokens = tokenizeComparable(cleanTitle);
-  const artistTokens = tokenizeComparable(cleanArtist);
-
-  if (baseQuery.trim().length < 2) {
-    return { mode: 'unavailable' };
-  }
-
-  // Pass 1: Fast parallel instrumental + karaoke search
-  const candidates: YouTubeSearchResult[] = [];
-  const pass1Queries = [`${baseQuery} instrumental`, `${baseQuery} karaoke`];
-  const pass1 = await Promise.allSettled(
-    pass1Queries.map((q) =>
-      searchYouTubeVideos(q, {
-        signal: params.signal,
-        maxResults: 12,
-        musicOnly: false,
-      })
-    )
-  );
-  for (const r of pass1) {
-    if (r.status === 'fulfilled') candidates.push(...r.value);
-  }
-
-  let best = scoreInstrumentalCandidates(
-    candidates,
-    titleTokens,
-    artistTokens,
-    params.originalYoutubeId,
-    params.durationSec
-  );
-
-  // Pass 2 fallback (only if Pass 1 found no confident match): try Italian "base musicale" & "piano instrumental"
-  if (!best || best.score < 72) {
-    const pass2Queries = [`${baseQuery} base musicale`, `${cleanTitle} ${cleanArtist} instrumental version`.trim()];
-    const pass2 = await Promise.allSettled(
-      pass2Queries.map((q) =>
-        searchYouTubeVideos(q, {
-          signal: params.signal,
-          maxResults: 12,
-          musicOnly: false,
-        })
-      )
-    );
-    for (const r of pass2) {
-      if (r.status === 'fulfilled') candidates.push(...r.value);
-    }
-    best = scoreInstrumentalCandidates(
-      candidates,
-      titleTokens,
-      artistTokens,
-      params.originalYoutubeId,
-      params.durationSec
-    );
-  }
-
-  if (best && best.score >= 65) {
-    return {
-      mode: 'youtube_instrumental',
-      youtubeId: best.videoId,
-    };
-  }
-
-  return { mode: 'unavailable' };
-}
-
-// === AUTOMATIC REVERSE TRACK EXTRACTOR FOR YOUTUBE SONGS ===
-
-export interface ReverseExtractionResult {
-  mode: 'youtube_reverse' | 'step_fallback';
-  youtubeId?: string;
-}
-
-const REVERSE_POSITIVE_RX = /\b(revers|backward|al\s+contrario|rovescio|backmask|in\s+reverse)\b/i;
-
-/**
- * Automatically finds a reversed/backwards YouTube version for a given song (matching title, artist & description).
- * If none exists on YouTube, returns 'step_fallback' so AudioEngine activates rhythmic Reverse-Step playback!
- */
-export async function extractReverseForTrack(params: {
-  title: string;
-  artist: string;
-  originalYoutubeId?: string;
-  durationSec?: number;
-  signal?: AbortSignal;
-}): Promise<ReverseExtractionResult> {
-  let cleanTitle = params.title
-    .replace(/\((official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^)]*\)/gi, '')
-    .replace(/\[(official|video|audio|lyric|lyrics|hd|4k|remastered|clip|live|videoclip)[^\]]*\]/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  let cleanArtist =
-    params.artist && !/^(youtube|artista sconosciuto|brano locale)$/i.test(params.artist.trim())
-      ? params.artist.trim()
-      : '';
-
-  if (!cleanArtist && /\s[-–—]\s/.test(cleanTitle)) {
-    const parsed = guessArtistAndTitle(cleanTitle);
-    cleanArtist = parsed.artist === 'Artista sconosciuto' ? '' : parsed.artist;
-    cleanTitle = parsed.title;
-  }
-
-  if (params.originalYoutubeId && REVERSE_POSITIVE_RX.test(params.title)) {
-    return { mode: 'youtube_reverse', youtubeId: params.originalYoutubeId };
-  }
-
-  const baseQuery = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
-  const titleTokens = tokenizeComparable(cleanTitle);
-  const artistTokens = tokenizeComparable(cleanArtist);
-
-  if (baseQuery.trim().length < 2) {
-    return { mode: 'step_fallback' };
-  }
-
-  const candidates: YouTubeSearchResult[] = [];
-  const pass1 = await Promise.allSettled(
-    [`${baseQuery} backwards`, `${baseQuery} reversed`, `${baseQuery} al contrario`].map((q) =>
-      searchYouTubeVideos(q, {
-        signal: params.signal,
-        maxResults: 10,
-        musicOnly: false,
-      })
-    )
-  );
-  for (const r of pass1) {
-    if (r.status === 'fulfilled') candidates.push(...r.value);
-  }
-
-  const seen = new Set<string>();
-  let best: { videoId: string; score: number } | null = null;
-
-  for (const item of candidates) {
-    if (seen.has(item.videoId)) continue;
-    seen.add(item.videoId);
-    if (params.originalYoutubeId && item.videoId === params.originalYoutubeId) continue;
-    if (item.durationSec > 0 && (item.durationSec < 40 || item.durationSec > 480)) continue;
-    if (ALWAYS_REJECT_TITLE_PATTERNS.some((rx) => rx.test(item.rawTitle))) continue;
-
-    const textWithDesc = `${item.rawTitle} ${item.description || ''}`;
-    if (!REVERSE_POSITIVE_RX.test(textWithDesc)) continue;
-
-    const candTitleNorm = normalizeComparableText(item.rawTitle);
-    const candAllNorm = normalizeComparableText(`${item.rawTitle} ${item.channel} ${item.description || ''}`);
-
-    const matchedTitle = titleTokens.filter((t) => candTitleNorm.includes(t)).length;
-    const titleRatio = titleTokens.length > 0 ? matchedTitle / titleTokens.length : 0;
-    const matchedArtist = artistTokens.filter((t) => candAllNorm.includes(t)).length;
-    const artistRatio = artistTokens.length > 0 ? matchedArtist / artistTokens.length : 0;
-
-    if (titleTokens.length === 1 && matchedTitle === 0) continue;
-    if (titleTokens.length >= 2 && titleRatio < 0.45 && !(matchedTitle >= 1 && artistRatio >= 0.5)) continue;
-
-    let score = 40 + Math.round(titleRatio * 55) + Math.round(artistRatio * 40);
-    if (REVERSE_POSITIVE_RX.test(item.rawTitle)) score += 30;
-    else score += 14;
-    if (params.durationSec && params.durationSec > 40 && item.durationSec > 40) {
-      const diffRatio = Math.abs(item.durationSec - params.durationSec) / params.durationSec;
-      if (diffRatio <= 0.2) score += 16;
-    }
-
-    if (!best || score > best.score) {
-      best = { videoId: item.videoId, score };
-    }
-  }
-
-  if (best && best.score >= 75) {
-    return { mode: 'youtube_reverse', youtubeId: best.videoId };
-  }
-
-  return { mode: 'step_fallback' };
 }
 
 // Global YouTube IFrame API types
@@ -1432,7 +1106,10 @@ export interface YTPlayer {
   setVolume(volume: number): void;
   mute(): void;
   unMute(): void;
+  isMuted(): boolean;
   setPlaybackRate(rate: number): void;
+  getPlaybackRate(): number;
+  getAvailablePlaybackRates(): number[];
   getPlayerState(): number;
   getCurrentTime(): number;
   getDuration(): number;
@@ -1514,207 +1191,99 @@ export function loadYouTubeIframeAPI(): Promise<YTGlobal> {
 export function describeYouTubeError(code: number): string {
   switch (code) {
     case 2:
-      return 'ID video non valido';
+      return 'ID video YouTube non valido.';
     case 5:
-      return 'Errore player HTML5';
+      return 'Errore riproduzione player HTML5.';
     case 100:
-      return 'Video rimosso o privato';
+      return 'Video rimosso, non trovato o privato.';
     case 101:
     case 150:
-      return 'Embed bloccato dal proprietario (usa un altro link/versione lyrics)';
+      return 'Video non incorporabile (codice ' + code + '): usa un link alternativo, es. canale "Topic" o Lyric Video.';
     default:
-      return `Errore YouTube (${code})`;
+      return `Errore YouTube (${code}). Prova un link alternativo.`;
   }
 }
 
-/**
- * Extracts all video IDs from a public/unlisted YouTube playlist directly in the browser
- * using YouTube's official IFrame Player API (cuePlaylist + getPlaylist) — no backend or API key needed!
- */
-export async function fetchYouTubePlaylistVideoIds(playlistId: string): Promise<string[]> {
-  const YT = await loadYouTubeIframeAPI();
-  return await new Promise<string[]>((resolve, reject) => {
-    const wrapper = document.createElement('div');
-    wrapper.style.position = 'fixed';
-    wrapper.style.left = '-9999px';
-    wrapper.style.top = '-9999px';
-    wrapper.style.width = '240px';
-    wrapper.style.height = '135px';
-    wrapper.style.opacity = '0.01';
-    wrapper.style.pointerEvents = 'none';
-    const inner = document.createElement('div');
-    wrapper.appendChild(inner);
-    document.body.appendChild(wrapper);
-
-    let settled = false;
-    let player: YTPlayer | null = null;
-    let pollTimer: number | null = null;
-    let cuedCalled = false;
-
-    const cleanup = () => {
-      window.clearTimeout(timeoutTimer);
-      if (pollTimer !== null) window.clearInterval(pollTimer);
-      try {
-        player?.stopVideo();
-        player?.destroy();
-      } catch {
-        // ignore
-      }
-      wrapper.remove();
-    };
-
-    const finishOk = (ids: string[]) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      // Deduplicate while preserving playlist order
-      const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.length === 11)));
-      resolve(unique);
-    };
-
-    const finishErr = (msg: string) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error(msg));
-    };
-
-    const tryReadPlaylist = () => {
-      if (!player || settled) return false;
-      try {
-        const list = player.getPlaylist();
-        if (Array.isArray(list) && list.length > 0) {
-          finishOk(list);
-          return true;
-        }
-      } catch {
-        // wait for cue
-      }
-      return false;
-    };
-
-    const timeoutTimer = window.setTimeout(() => {
-      if (!tryReadPlaylist()) {
-        finishErr('Impossibile leggere la playlist YouTube: verifica che sia Pubblica o Non in elenco.');
-      }
-    }, 12000);
-
-    player = new YT.Player(inner, {
-      width: 240,
-      height: 135,
-      playerVars: {
-        listType: 'playlist',
-        list: playlistId,
-        autoplay: 0,
-        mute: 1,
-        controls: 0,
-        playsinline: 1,
-        origin: window.location.origin,
-      },
-      events: {
-        onReady: (e) => {
-          if (tryReadPlaylist()) return;
-          if (!cuedCalled) {
-            cuedCalled = true;
-            try {
-              e.target.cuePlaylist({ listType: 'playlist', list: playlistId, index: 0 });
-            } catch {
-              // ignore
-            }
-          }
-          pollTimer = window.setInterval(() => {
-            tryReadPlaylist();
-          }, 250);
-        },
-        onStateChange: () => {
-          tryReadPlaylist();
-        },
-        onError: (e) => {
-          // Some playlists have 1 blocked/deleted video inside — still try reading the playlist IDs first!
-          if (!tryReadPlaylist()) {
-            finishErr(
-              `Errore caricamento playlist (${describeYouTubeError(e.data)}). Assicurati che sia pubblica o non in elenco.`
-            );
-          }
-        },
-      },
-    });
-  });
+export function isYouTubeEmbedBlockedCode(code: number): boolean {
+  return code === 101 || code === 150;
 }
 
 /**
- * Tests whether a YouTube video can be embedded and played inside an iframe.
- * Spawns a tiny muted hidden iframe, cues & plays briefly, resolves with ok/error, and destroys it.
+ * Fetches video IDs from a public YouTube playlist using YouTube Data API v3 (if user configured an API key)
+ * or Invidious/Piped public playlist metadata endpoints — ZERO hidden YouTube iframes!
+ */
+export async function fetchYouTubePlaylistVideoIds(playlistId: string): Promise<string[]> {
+  const apiKey = getSavedYouTubeApiKey();
+  if (apiKey) {
+    const ids: string[] = [];
+    let pageToken = '';
+    for (let page = 0; page < 2; page++) {
+      const url = `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${encodeURIComponent(
+        playlistId
+      )}&key=${encodeURIComponent(apiKey)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) break;
+      const data = (await res.json()) as {
+        items?: Array<{ contentDetails?: { videoId?: string } }>;
+        nextPageToken?: string;
+      };
+      for (const item of data.items ?? []) {
+        const vid = item.contentDetails?.videoId;
+        if (vid && vid.length === 11) ids.push(vid);
+      }
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+    if (ids.length > 0) return Array.from(new Set(ids));
+  }
+
+  // Fallback: public metadata APIs (no hidden iframes, no audio stream downloads)
+  const pipedBases = ['https://pipedapi.kavin.rocks', 'https://api.piped.private.coffee'];
+  for (const base of pipedBases) {
+    try {
+      const res = await fetch(`${base}/playlists/${encodeURIComponent(playlistId)}`, {
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { relatedStreams?: Array<{ url?: string }> };
+      const ids = (data.relatedStreams ?? [])
+        .map((s) => (s.url ? parseYouTubeUrl(`https://youtube.com${s.url}`)?.videoId : null))
+        .filter((id): id is string => Boolean(id && id.length === 11));
+      if (ids.length > 0) return Array.from(new Set(ids));
+    } catch {
+      // try next
+    }
+  }
+
+  throw new Error(
+    'Impossibile leggere la playlist automaticamente senza YouTube Data API Key. Aggiungi una chiave API nelle impostazioni ricerca oppure incolla i link dei singoli brani.'
+  );
+}
+
+/**
+ * Lightweight metadata check via official YouTube oEmbed endpoint (ZERO hidden iframes!).
+ * Note: actual embed restriction codes 101/150 are intercepted live via onError on the visible YouTube player.
  */
 export async function testYouTubeEmbed(videoId: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    const YT = await loadYouTubeIframeAPI();
-    return await new Promise((resolve) => {
-      const wrapper = document.createElement('div');
-      wrapper.style.position = 'fixed';
-      wrapper.style.left = '-9999px';
-      wrapper.style.top = '-9999px';
-      wrapper.style.width = '240px';
-      wrapper.style.height = '135px';
-      wrapper.style.opacity = '0.01';
-      wrapper.style.pointerEvents = 'none';
-      const inner = document.createElement('div');
-      wrapper.appendChild(inner);
-      document.body.appendChild(wrapper);
-
-      let settled = false;
-      let player: YTPlayer | null = null;
-
-      const finish = (result: { ok: boolean; error?: string }) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        try {
-          player?.stopVideo();
-          player?.destroy();
-        } catch {
-          // ignore
-        }
-        wrapper.remove();
-        resolve(result);
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+      { signal: AbortSignal.timeout(6000) }
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        error: 'Video non incorporabile (101/150): usa un link alternativo, es. canale "Topic" o Lyric Video.',
       };
-
-      const timer = window.setTimeout(() => {
-        // If no embed error occurred within 6s, assume ok (e.g. autoplay blocked but embed valid)
-        finish({ ok: true });
-      }, 6000);
-
-      player = new YT.Player(inner, {
-        width: 240,
-        height: 135,
-        videoId,
-        playerVars: {
-          autoplay: 1,
-          mute: 1,
-          controls: 0,
-          playsinline: 1,
-          origin: window.location.origin,
-        },
-        events: {
-          onReady: (e) => {
-            e.target.mute();
-            e.target.playVideo();
-          },
-          onStateChange: (e) => {
-            if (e.data === YT.PlayerState.PLAYING) {
-              finish({ ok: true });
-            }
-          },
-          onError: (e) => {
-            finish({ ok: false, error: describeYouTubeError(e.data) });
-          },
-        },
-      });
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Errore verifica YouTube',
-    };
+    }
+    if (res.status === 404) {
+      return { ok: false, error: 'Video rimosso o privato (100).' };
+    }
+    if (!res.ok) {
+      return { ok: false, error: `Impossibile verificare il video (HTTP ${res.status}).` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true };
   }
 }

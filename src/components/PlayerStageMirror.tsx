@@ -16,7 +16,6 @@ import {
 import type { PublicGameState } from '../types/game';
 import { formatScoringComboLabel, getGameModeMeta } from '../utils/gameModes';
 import { PlayerAvatar } from './PlayerAvatar';
-import { PlayerViewAudio } from './PlayerViewAudio';
 import { Scoreboard } from './Scoreboard';
 
 interface PlayerStageMirrorProps {
@@ -82,14 +81,20 @@ export function PlayerStageMirror({
                   ⚡ PUNTI x{gameState.activeRound.pointsMultiplier}!
                 </span>
               )}
-              {gameState.activeRound?.playStyle === 'reverse' && (
-                <span className="rounded-full bg-violet-500/25 border border-violet-400/55 px-2.5 py-0.5 text-[11px] font-extrabold text-violet-100">
-                  ⏪ REVERSE
+              {gameState.activeRound && gameState.activeRound.playbackRate !== 1 && (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                    gameState.activeRound.playbackRate < 1
+                      ? 'bg-violet-500/25 border-violet-400/55 text-violet-100'
+                      : 'bg-pink-500/20 border-pink-400/50 text-pink-200'
+                  }`}
+                >
+                  {gameState.activeRound.playbackRate < 1 ? '🐢' : '🚀'} {gameState.activeRound.playbackRate}x
                 </span>
               )}
-              {gameState.activeRound?.playStyle === 'instrumental' && (
-                <span className="rounded-full bg-pink-500/20 border border-pink-400/50 px-2.5 py-0.5 text-[11px] font-extrabold text-pink-200">
-                  🎹 STRUMENTALE
+              {gameState.activeRound?.durationSeconds && (
+                <span className="rounded-full bg-cyan-500/20 border border-cyan-400/45 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-200">
+                  ⏱️ Clip {gameState.activeRound.durationSeconds}s
                 </span>
               )}
             </div>
@@ -107,8 +112,7 @@ export function PlayerStageMirror({
             )}
           </div>
 
-          {/* Synced Spoiler-Free Song Audio for Modalità View */}
-          <PlayerViewAudio playbackSync={gameState.playbackSync} />
+          {/* ZERO YouTube player / ZERO song audio on Player smartphones (audio exclusively from Regia!) */}
 
           {/* === 7x30 MIRRORED BOARD === */}
           {is7x30 && gameState.state7x30 ? (
@@ -334,7 +338,7 @@ export function PlayerStageMirror({
 
                 {/* Bottom subtle status */}
                 <div className="text-[11px] text-white/45">
-                  Modalità View • Schermata principale sincronizzata in tempo reale
+                  Modalità View • Stato palco sincronizzato (audio dalla Regia in studio)
                 </div>
               </div>
 

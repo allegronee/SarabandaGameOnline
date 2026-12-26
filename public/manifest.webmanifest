@@ -1,7 +1,7 @@
 {
-  "name": "SONGUESS — Quiz Musicale Live",
-  "short_name": "SONGUESS",
-  "description": "Il quiz musicale live con buzzer smartphone, Reverse PCM, Strumentale DSP, playlist Community e gran finale 7x30.",
+  "name": "SONGSHOT — Quiz Musicale Live",
+  "short_name": "SONGSHOT",
+  "description": "Il quiz musicale live conforme alla YouTube IFrame API: Regia audio ufficiale, TV anti-spoiler con Reveal video sincronizzato, buzzer smartphone e gran finale 7x30.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpToLine,
@@ -20,7 +21,11 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import type { DirectorSecretState, TrackPlayStyle } from '../types/game';
+import {
+  SUPPORTED_PLAYBACK_RATES,
+  type DirectorSecretState,
+  type PlaybackRate,
+} from '../types/game';
 import type { DirectorAction } from '../net/protocol';
 import {
   fetchYouTubeMetadata,
@@ -41,16 +46,21 @@ import { TrackWaveformCue } from './TrackWaveformCue';
 interface DirectorPlaylistTabProps {
   tracks: DirectorSecretState['upcomingTracks'];
   currentTrackIndex: number;
-  defaultInstrumental?: boolean;
-  defaultReverse?: boolean;
+  defaultPlaybackRate?: PlaybackRate;
   onAction: (action: DirectorAction) => void;
   onSelectTrackAndGoLive: (index: number) => void;
 }
 
-function nextPlayStyle(cur?: TrackPlayStyle): TrackPlayStyle {
-  if (cur === 'instrumental') return 'reverse';
-  if (cur === 'reverse') return 'normal';
-  return 'instrumental';
+function nextPlaybackRate(cur?: PlaybackRate): PlaybackRate {
+  const idx = SUPPORTED_PLAYBACK_RATES.indexOf(cur ?? 1);
+  return SUPPORTED_PLAYBACK_RATES[(idx + 1) % SUPPORTED_PLAYBACK_RATES.length];
+}
+
+function nextClipDuration(cur?: number): number | null {
+  if (!cur) return 10;
+  if (cur <= 10) return 15;
+  if (cur <= 15) return 30;
+  return null;
 }
 
 function nextMultiplier(cur?: 1 | 2 | 3): 1 | 2 | 3 {
@@ -62,8 +72,7 @@ function nextMultiplier(cur?: 1 | 2 | 3): 1 | 2 | 3 {
 export function DirectorPlaylistTab({
   tracks,
   currentTrackIndex,
-  defaultInstrumental = false,
-  defaultReverse = false,
+  defaultPlaybackRate = 1,
   onAction,
   onSelectTrackAndGoLive,
 }: DirectorPlaylistTabProps) {
@@ -81,9 +90,7 @@ export function DirectorPlaylistTab({
   // Preset & Smart Auto-Gen state
   const [presetCount, setPresetCount] = useState(10);
   const [genKeywords, setGenKeywords] = useState('');
-  const [styleFilter, setStyleFilter] = useState<TrackPlayStyle>(
-    defaultReverse ? 'reverse' : defaultInstrumental ? 'instrumental' : 'normal'
-  );
+  const [newTrackRate, setNewTrackRate] = useState<PlaybackRate>(defaultPlaybackRate);
   const [generatingPresetId, setGeneratingPresetId] = useState<string | null>(null);
 
   // Internal DB & Community quick browser inside Regia
@@ -92,8 +99,8 @@ export function DirectorPlaylistTab({
   const communityPlaylists = useMemo(() => getAllCommunityPlaylists(), []);
 
   useEffect(() => {
-    setStyleFilter(defaultReverse ? 'reverse' : defaultInstrumental ? 'instrumental' : 'normal');
-  }, [defaultInstrumental, defaultReverse]);
+    setNewTrackRate(defaultPlaybackRate);
+  }, [defaultPlaybackRate]);
 
   // Inline track edit state
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
@@ -148,7 +155,7 @@ export function DirectorPlaylistTab({
         debounceRef.current = null;
       }
     };
-  }, [query, styleFilter]);
+  }, [query]);
 
   const runSearch = async (q: string) => {
     abortRef.current?.abort();
@@ -258,12 +265,12 @@ export function DirectorPlaylistTab({
           youtubeId: item.videoId,
           youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
           startTime: 0,
-          durationSec: item.durationSec > 0 ? item.durationSec : undefined,
-          playStyle: styleFilter !== 'normal' ? styleFilter : undefined,
+          videoDurationSec: item.durationSec > 0 ? item.durationSec : undefined,
+          playbackRate: newTrackRate !== 1 ? newTrackRate : undefined,
         },
       ],
     });
-    flash(`Aggiunto "${item.title}" alla scaletta TV!`);
+    flash(`Aggiunto "${item.title}" alla scaletta!`);
   };
 
   const handleGenerateSmart = async (params: { preset?: CategoryPreset; keywords?: string }) => {
@@ -275,10 +282,6 @@ export function DirectorPlaylistTab({
     setErrorNote(null);
     try {
       const existingIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
-      const useReverse = Boolean(params.preset?.reverseOnly || styleFilter === 'reverse');
-      const useInstrumental = Boolean(
-        !useReverse && (params.preset?.instrumentalOnly || styleFilter === 'instrumental')
-      );
       const picked = await generateSmartYouTubeTracks({
         keywords: params.preset ? params.preset.defaultKeywords : kw,
         seedQueries: params.preset?.queries,
@@ -297,10 +300,9 @@ export function DirectorPlaylistTab({
               id: item.videoId,
               title: item.title,
               artist: item.artist,
-              source: 'youtube',
               youtubeId: item.videoId,
               startTime: 0,
-              durationSec: item.durationSec,
+              videoDurationSec: item.durationSec,
             },
             'skip_intro'
           );
@@ -310,19 +312,13 @@ export function DirectorPlaylistTab({
             youtubeId: item.videoId,
             youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
             startTime,
-            durationSec: item.durationSec > 0 ? item.durationSec : undefined,
-            playStyle: (useReverse ? 'reverse' : useInstrumental ? 'instrumental' : undefined) as
-              | TrackPlayStyle
-              | undefined,
+            videoDurationSec: item.durationSec > 0 ? item.durationSec : undefined,
+            playbackRate: newTrackRate !== 1 ? newTrackRate : undefined,
           };
         })
       );
       onAction({ type: 'add_tracks', tracks: prepared });
-      flash(
-        `Aggiunti ${prepared.length} brani unici${useReverse ? ' reverse' : useInstrumental ? ' strumentali' : ''} (${
-          params.preset ? params.preset.name : kw
-        })!`
-      );
+      flash(`Aggiunti ${prepared.length} brani (${params.preset ? params.preset.name : kw})!`);
     } catch (err) {
       setErrorNote(err instanceof Error ? err.message : 'Errore generazione brani.');
     } finally {
@@ -384,7 +380,7 @@ export function DirectorPlaylistTab({
               type="button"
               onClick={() => {
                 onAction({ type: 'apply_custom_mix' });
-                flash('🎲 Mix Casuale applicato (Normale, x2, Strumentale, Reverse)!');
+                flash('🎲 Mix Casuale applicato (Velocità 0.5x/1.5x, Clip 10s, Punti x2/x3)!');
               }}
               className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-violet-600/80 to-fuchsia-600/80 hover:brightness-110 px-2.5 py-2 text-xs font-extrabold text-white cursor-pointer"
               title="Applica Mix Personalizzato casuale sui brani"
@@ -463,26 +459,26 @@ export function DirectorPlaylistTab({
             </button>
           </div>
 
-          {/* Style Tag Selector for newly added tracks */}
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-white/60 font-bold">Stile nuovi brani:</span>
+          {/* Playback Rate Selector for newly added tracks */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-white/60 font-bold">Velocità nuovi brani:</span>
             <div className="inline-flex rounded-lg border border-white/15 bg-black/40 p-0.5 text-[10px] font-extrabold">
-              {(
-                [
-                  { id: 'normal', label: '🎵 Norm.', active: 'bg-white/20 text-white' },
-                  { id: 'instrumental', label: '🎹 Strum.', active: 'bg-pink-500 text-white' },
-                  { id: 'reverse', label: '⏪ Rev.', active: 'bg-violet-500 text-white' },
-                ] as const
-              ).map((s) => (
+              {SUPPORTED_PLAYBACK_RATES.map((r) => (
                 <button
-                  key={s.id}
+                  key={r}
                   type="button"
-                  onClick={() => setStyleFilter(s.id)}
+                  onClick={() => setNewTrackRate(r)}
                   className={`px-2 py-1 rounded cursor-pointer transition ${
-                    styleFilter === s.id ? s.active : 'text-white/55 hover:text-white'
+                    newTrackRate === r
+                      ? r < 1
+                        ? 'bg-violet-500 text-white'
+                        : r > 1
+                        ? 'bg-pink-500 text-white'
+                        : 'bg-white/25 text-white'
+                      : 'text-white/55 hover:text-white'
                   }`}
                 >
-                  {s.label}
+                  {r}x
                 </button>
               ))}
             </div>
@@ -672,8 +668,8 @@ export function DirectorPlaylistTab({
                             youtubeId: t.youtubeId,
                             youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
                             startTime: t.startTime ?? 0,
-                            playStyle:
-                              t.playStyle ?? (styleFilter !== 'normal' ? styleFilter : undefined),
+                            durationSeconds: t.durationSeconds,
+                            playbackRate: t.playbackRate ?? (newTrackRate !== 1 ? newTrackRate : undefined),
                             pointsMultiplier: t.pointsMultiplier,
                           }));
                         if (fresh.length === 0) {
@@ -747,7 +743,7 @@ export function DirectorPlaylistTab({
                                   youtubeId: s.youtubeId,
                                   youtubeUrl: `https://www.youtube.com/watch?v=${s.youtubeId}`,
                                   startTime: s.startTime ?? 15,
-                                  playStyle: styleFilter !== 'normal' ? styleFilter : undefined,
+                                  playbackRate: newTrackRate !== 1 ? newTrackRate : undefined,
                                 },
                               ],
                             });
@@ -895,37 +891,58 @@ export function DirectorPlaylistTab({
                       )}
                     </div>
                     <div className="text-[11px] text-white/60 truncate">
-                      {tr.artist} • {tr.source === 'youtube' ? 'YT' : 'MP3'} • Inizio {tr.startTime}s
+                      {tr.artist} • YouTube • Inizio {tr.startTime}s
+                      {tr.durationSeconds ? ` • Clip ${tr.durationSeconds}s` : ''}
                     </div>
+                    {tr.embedStatus === 'error' && (
+                      <div className="mt-1 inline-flex items-center gap-1 rounded bg-rose-500/20 border border-rose-400/40 px-1.5 py-0.5 text-[10px] font-bold text-rose-200">
+                        <AlertTriangle className="w-3 h-3 text-amber-300" /> Video non incorporabile — sostituisci link
+                      </div>
+                    )}
                   </button>
                 </div>
 
-                {/* Row 2: Touch-Friendly Style, Multiplier, Queue-Next & Reorder Controls */}
+                {/* Row 2: Touch-Friendly Speed, Clip Duration, Multiplier, Queue-Next & Reorder Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-white/8" data-no-drag="true">
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
                       onClick={() =>
                         onAction({
                           type: 'update_track_meta',
                           trackId: tr.id,
-                          playStyle: nextPlayStyle(tr.playStyle),
+                          playbackRate: nextPlaybackRate(tr.playbackRate),
                         })
                       }
                       className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold cursor-pointer transition ${
-                        tr.playStyle === 'reverse'
+                        (tr.playbackRate ?? 1) < 1
                           ? 'border-violet-400/70 bg-violet-500/25 text-violet-100'
-                          : tr.playStyle === 'instrumental'
+                          : (tr.playbackRate ?? 1) > 1
                           ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
                           : 'border-white/12 bg-white/5 text-white/70'
                       }`}
-                      title="Stile brano: Normale → Strumentale → Reverse"
+                      title="Velocità YouTube: 0.5x → 0.75x → 1x → 1.25x → 1.5x → 2x"
                     >
-                      {tr.playStyle === 'reverse'
-                        ? '⏪ Rev.'
-                        : tr.playStyle === 'instrumental'
-                        ? '🎹 Strum.'
-                        : '🎵 Norm.'}
+                      {(tr.playbackRate ?? 1) < 1 ? '🐢' : (tr.playbackRate ?? 1) > 1 ? '🚀' : '🎵'}{' '}
+                      {tr.playbackRate ?? 1}x
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAction({
+                          type: 'update_track_meta',
+                          trackId: tr.id,
+                          durationSeconds: nextClipDuration(tr.durationSeconds),
+                        })
+                      }
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold cursor-pointer transition ${
+                        tr.durationSeconds
+                          ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                          : 'border-white/12 bg-white/5 text-white/60'
+                      }`}
+                      title="Durata clip: Intera → 10s → 15s → 30s"
+                    >
+                      ⏱️ {tr.durationSeconds ? `${tr.durationSeconds}s` : 'Intera'}
                     </button>
                     <button
                       type="button"
@@ -1111,6 +1128,16 @@ export function DirectorPlaylistTab({
                       onChangeStartTime={(sec) =>
                         onAction({ type: 'set_track_start_time', trackId: tr.id, startTime: sec })
                       }
+                      onEmbedError={(_code, msg, blocked) => {
+                        if (blocked) {
+                          onAction({
+                            type: 'update_track_meta',
+                            trackId: tr.id,
+                            embedStatus: 'error',
+                            embedError: msg,
+                          });
+                        }
+                      }}
                     />
                   </div>
                 )}

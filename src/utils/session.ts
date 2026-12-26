@@ -42,8 +42,8 @@ export interface SavedHostSession {
   slots7x30: Slot7x30[];
   currentSlot7x30: number;
   time7x30Ms: number;
-  showTitlesOnHost: boolean;
   showVideoOnReveal: boolean;
+  passAudioToTvOnReveal?: boolean;
   updatedAt: number;
 }
 
@@ -252,15 +252,18 @@ export function loadHostSession(): SavedHostSession | null {
         trackIndex: typeof parsed.trackIndex === 'number' && parsed.trackIndex >= 0 ? parsed.trackIndex : 0,
         controlMode: parsed.controlMode === 'auto' ? 'auto' : 'host',
         gameMode:
-          parsed.gameMode === 'speed' || parsed.gameMode === 'hardcore' || parsed.gameMode === 'blitz'
+          parsed.gameMode &&
+          ['classic', 'custom', 'slow', 'turbo', 'speed', 'hardcore', 'blitz', 'flash', 'one_shot', 'chorus_rush'].includes(
+            parsed.gameMode
+          )
             ? parsed.gameMode
             : 'classic',
         scoringMode:
-          parsed.scoringMode === 'penalty' ||
-          parsed.scoringMode === 'speed_bonus' ||
-          parsed.scoringMode === 'streak'
+          parsed.scoringMode &&
+          ['standard', 'penalty', 'speed_bonus', 'streak', 'comeback', 'first_try'].includes(parsed.scoringMode)
             ? parsed.scoringMode
             : 'standard',
+        scoringModes: Array.isArray(parsed.scoringModes) ? parsed.scoringModes : undefined,
         basePoints: typeof parsed.basePoints === 'number' && parsed.basePoints >= 25 ? parsed.basePoints : 100,
         phase: restoredPhase,
         lockedPlayerIds: Array.isArray(parsed.lockedPlayerIds) ? parsed.lockedPlayerIds : [],
@@ -269,8 +272,8 @@ export function loadHostSession(): SavedHostSession | null {
         slots7x30: Array.isArray(parsed.slots7x30) ? parsed.slots7x30 : [],
         currentSlot7x30: typeof parsed.currentSlot7x30 === 'number' ? parsed.currentSlot7x30 : 0,
         time7x30Ms: typeof parsed.time7x30Ms === 'number' ? parsed.time7x30Ms : 30000,
-        showTitlesOnHost: Boolean(parsed.showTitlesOnHost),
         showVideoOnReveal: parsed.showVideoOnReveal !== false,
+        passAudioToTvOnReveal: Boolean(parsed.passAudioToTvOnReveal),
         updatedAt: parsed.updatedAt as number,
       };
     }

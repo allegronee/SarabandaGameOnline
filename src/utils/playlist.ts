@@ -1,10 +1,18 @@
-import type { QuizChoice, Track } from '../types/game';
-import { guessArtistAndTitle } from '../audio/youtube';
+import type { PlaybackRate, QuizChoice, Track } from '../types/game';
+import { SUPPORTED_PLAYBACK_RATES } from '../types/game';
 
 const STORAGE_KEY = 'sarabanda_playlist_v1';
 
 export function createTrackId(): string {
   return `trk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function normalizePlaybackRate(val: unknown): PlaybackRate {
+  const num = Number(val);
+  if ((SUPPORTED_PLAYBACK_RATES as readonly number[]).includes(num)) {
+    return num as PlaybackRate;
+  }
+  return 1;
 }
 
 export interface CategoryPreset {
@@ -15,8 +23,8 @@ export interface CategoryPreset {
   accentClass: string;
   queries: string[];
   defaultKeywords: string;
-  instrumentalOnly?: boolean;
-  reverseOnly?: boolean;
+  defaultPlaybackRate?: PlaybackRate;
+  defaultDurationSeconds?: number;
 }
 
 export const CATEGORY_PRESETS: CategoryPreset[] = [
@@ -144,25 +152,10 @@ export const CATEGORY_PRESETS: CategoryPreset[] = [
     defaultKeywords: 'indie italiano cantautori',
   },
   {
-    id: 'strumentali_karaoke',
-    name: 'Hit in Strumentale (DSP)',
-    emoji: '🎹',
-    description: 'Grandi hit originali a cui il programma rimuove la voce in DSP',
-    accentClass: 'border-pink-400/50 bg-pink-950/30 hover:border-pink-400/80',
-    queries: [
-      'Queen Michael Jackson Coldplay official video',
-      'Vasco Rossi 883 Ligabue Lucio Battisti official',
-      'pop rock hits famose official audio',
-      'sanremo successi famosi official video',
-    ],
-    defaultKeywords: 'grandi hit pop rock italiani e internazionali',
-    instrumentalOnly: true,
-  },
-  {
-    id: 'reverse_hits',
-    name: 'Hit al Contrario (Reverse)',
-    emoji: '⏪',
-    description: 'Grandi classici originali riprodotti in Reverse PCM dal programma',
+    id: 'slow_motion_hits',
+    name: 'Sfida Slow Motion (0.5x)',
+    emoji: '🐢',
+    description: 'Grandi hit riprodotte a metà velocità (0.5x) per una sfida super tecnica',
     accentClass: 'border-violet-400/50 bg-violet-950/30 hover:border-violet-400/80',
     queries: [
       'hit anni 80 90 famose official video',
@@ -171,107 +164,116 @@ export const CATEGORY_PRESETS: CategoryPreset[] = [
       'tormentoni pop famosi official video',
     ],
     defaultKeywords: 'grandi classici pop rock italiani e internazionali',
-    reverseOnly: true,
+    defaultPlaybackRate: 0.5,
+  },
+  {
+    id: 'turbo_hits',
+    name: 'Sfida Turbo (1.5x)',
+    emoji: '🚀',
+    description: 'Successi pop e rock accelerati a 1.5x: chi ha i riflessi migliori?',
+    accentClass: 'border-pink-400/50 bg-pink-950/30 hover:border-pink-400/80',
+    queries: [
+      'Queen Michael Jackson Coldplay official video',
+      'Vasco Rossi 883 Ligabue Lucio Battisti official',
+      'pop rock hits famose official audio',
+      'sanremo successi famosi official video',
+    ],
+    defaultKeywords: 'grandi hit pop rock italiani e internazionali',
+    defaultPlaybackRate: 1.5,
   },
 ];
 
-/** Parse a local audio filename like "01 - Vasco Rossi - Albachiara.mp3" */
-export function parseLocalFileName(fileName: string): { artist: string; title: string } {
-  const withoutExt = fileName.replace(/\.[^/.]+$/, '').replace(/^\d+[\s._-]+/, '').trim();
-  return guessArtistAndTitle(withoutExt, 'Brano Locale');
-}
-
-/** Built-in Italian & international classics (embed-friendly YouTube audio/lyrics/official links) */
+/** Built-in Italian & international classics (lightweight YouTube metadata only) */
 export function getDemoPlaylist(): Track[] {
   return [
     {
       id: createTrackId(),
       title: 'Nel blu dipinto di blu (Volare)',
       artist: 'Domenico Modugno',
-      source: 'youtube',
       youtubeId: 'Z-DVi0ugelc',
       youtubeUrl: 'https://www.youtube.com/watch?v=Z-DVi0ugelc',
       startTime: 18,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Azzurro',
       artist: 'Adriano Celentano',
-      source: 'youtube',
       youtubeId: 'Q1VGoKBKR3I',
       youtubeUrl: 'https://www.youtube.com/watch?v=Q1VGoKBKR3I',
       startTime: 14,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Sarà perché ti amo',
       artist: 'Ricchi e Poveri',
-      source: 'youtube',
       youtubeId: 'Nn1Ie17J7A0',
       youtubeUrl: 'https://www.youtube.com/watch?v=Nn1Ie17J7A0',
       startTime: 12,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Ma il cielo è sempre più blu',
       artist: 'Rino Gaetano',
-      source: 'youtube',
       youtubeId: 'K2m3x8l4R8Y',
       youtubeUrl: 'https://www.youtube.com/watch?v=K2m3x8l4R8Y',
       startTime: 10,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Gloria',
       artist: 'Umberto Tozzi',
-      source: 'youtube',
       youtubeId: 'n4RjJKxsamQ',
       youtubeUrl: 'https://www.youtube.com/watch?v=n4RjJKxsamQ',
       startTime: 15,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Take On Me',
       artist: 'a-ha',
-      source: 'youtube',
       youtubeId: 'djV11Xbc914',
       youtubeUrl: 'https://www.youtube.com/watch?v=djV11Xbc914',
       startTime: 18,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Billie Jean',
       artist: 'Michael Jackson',
-      source: 'youtube',
       youtubeId: 'Zi_XLOBDo_Y',
       youtubeUrl: 'https://www.youtube.com/watch?v=Zi_XLOBDo_Y',
       startTime: 28,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Never Gonna Give You Up',
       artist: 'Rick Astley',
-      source: 'youtube',
       youtubeId: 'dQw4w9WgXcQ',
       youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       startTime: 18,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
     {
       id: createTrackId(),
       title: 'Bohemian Rhapsody',
       artist: 'Queen',
-      source: 'youtube',
       youtubeId: 'fJ9rUzIMcZQ',
       youtubeUrl: 'https://www.youtube.com/watch?v=fJ9rUzIMcZQ',
       startTime: 50,
+      playbackRate: 1,
       embedStatus: 'untested',
     },
   ];
@@ -341,19 +343,24 @@ export function buildQuizChoices(correctTrack: Track, allTracks: Track[]): QuizC
 
 export function savePlaylistToStorage(tracks: Track[]) {
   try {
-    // Persist YouTube tracks cleanly (keep cached instrumental/reverse IDs + custom round modifiers, strip volatile runtime fields)
+    // Store ONLY lightweight metadata (youtubeId, startTime, durationSeconds, playbackRate, title, artist, pointsMultiplier)
     const serializable = tracks
-      .filter((t) => t.source === 'youtube')
-      .map(
-        ({
-          localUrl: _l,
-          embedStatus: _s,
-          embedError: _e,
-          instrumentalStatus: _ist,
-          reverseStatus: _rst,
-          ...rest
-        }) => rest
-      );
+      .filter((t) => Boolean(t.youtubeId))
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        youtubeId: t.youtubeId,
+        youtubeUrl: t.youtubeUrl || `https://www.youtube.com/watch?v=${t.youtubeId}`,
+        startTime: Math.max(0, Math.round(Number(t.startTime) || 0)),
+        durationSeconds:
+          t.durationSeconds && t.durationSeconds > 0 ? Math.round(t.durationSeconds) : undefined,
+        videoDurationSec:
+          t.videoDurationSec && t.videoDurationSec > 0 ? Math.round(t.videoDurationSec) : undefined,
+        playbackRate: normalizePlaybackRate(t.playbackRate),
+        pointsMultiplier: t.pointsMultiplier === 2 || t.pointsMultiplier === 3 ? t.pointsMultiplier : undefined,
+        year: t.year,
+      }));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
   } catch {
     // ignore quota errors
@@ -364,17 +371,25 @@ export function loadPlaylistFromStorage(): Track[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as Track[];
+    const parsed = JSON.parse(raw) as Array<Partial<Track>>;
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((t) => t && t.source === 'youtube' && t.youtubeId)
+      .filter((t): t is Partial<Track> & { youtubeId: string } => Boolean(t && typeof t.youtubeId === 'string' && t.youtubeId.length === 11))
       .map((t) => ({
-        ...t,
         id: t.id || createTrackId(),
-        startTime: Number.isFinite(t.startTime) ? t.startTime : 0,
+        title: String(t.title || 'Senza titolo'),
+        artist: String(t.artist || 'Artista'),
+        youtubeId: t.youtubeId,
+        youtubeUrl: t.youtubeUrl || `https://www.youtube.com/watch?v=${t.youtubeId}`,
+        startTime: Number.isFinite(t.startTime) ? Math.max(0, Math.round(t.startTime!)) : 0,
+        durationSeconds:
+          t.durationSeconds && Number(t.durationSeconds) > 0 ? Math.round(Number(t.durationSeconds)) : undefined,
+        videoDurationSec:
+          t.videoDurationSec && Number(t.videoDurationSec) > 0 ? Math.round(Number(t.videoDurationSec)) : undefined,
+        playbackRate: normalizePlaybackRate(t.playbackRate),
+        pointsMultiplier: t.pointsMultiplier === 2 || t.pointsMultiplier === 3 ? t.pointsMultiplier : undefined,
+        year: t.year,
         embedStatus: 'untested',
-        instrumentalStatus: t.instrumentalYoutubeId ? 'ready' : undefined,
-        reverseStatus: t.reverseYoutubeId ? 'ready' : undefined,
       }));
   } catch {
     return [];
@@ -383,18 +398,19 @@ export function loadPlaylistFromStorage(): Track[] {
 
 export function exportPlaylistJson(tracks: Track[]): string {
   const payload = {
-    app: 'SONGUESS',
-    version: 2,
+    app: 'SONGSHOT',
+    version: 3,
     exportedAt: new Date().toISOString(),
     tracks: tracks.map((t) => ({
       title: t.title,
       artist: t.artist,
-      source: t.source,
+      youtubeVideoId: t.youtubeId,
       youtubeId: t.youtubeId,
-      youtubeUrl: t.youtubeUrl,
-      fileName: t.fileName,
+      youtubeUrl: t.youtubeUrl || `https://www.youtube.com/watch?v=${t.youtubeId}`,
+      startSeconds: t.startTime,
       startTime: t.startTime,
-      playStyle: t.playStyle,
+      durationSeconds: t.durationSeconds,
+      playbackRate: normalizePlaybackRate(t.playbackRate),
       pointsMultiplier: t.pointsMultiplier,
       year: t.year,
     })),
@@ -403,28 +419,37 @@ export function exportPlaylistJson(tracks: Track[]): string {
 }
 
 export function importPlaylistJson(rawJson: string): Track[] {
-  const parsed = JSON.parse(rawJson) as { tracks?: Array<Partial<Track>> } | Array<Partial<Track>>;
+  const parsed = JSON.parse(rawJson) as
+    | { tracks?: Array<Partial<Track> & { youtubeVideoId?: string; startSeconds?: number }> }
+    | Array<Partial<Track> & { youtubeVideoId?: string; startSeconds?: number }>;
   const list = Array.isArray(parsed) ? parsed : parsed.tracks;
   if (!Array.isArray(list)) {
     throw new Error('Formato JSON non valido.');
   }
 
   return list
-    .filter((item) => item && (item.youtubeId || item.source === 'local'))
-    .map((item) => ({
-      id: createTrackId(),
-      title: String(item.title || 'Senza titolo'),
-      artist: String(item.artist || 'Artista sconosciuto'),
-      source: item.source === 'local' ? 'local' : 'youtube',
-      youtubeId: item.youtubeId,
-      youtubeUrl: item.youtubeUrl || (item.youtubeId ? `https://www.youtube.com/watch?v=${item.youtubeId}` : undefined),
-      fileName: item.fileName,
-      startTime: Number(item.startTime) || 0,
-      playStyle:
-        item.playStyle === 'instrumental' || item.playStyle === 'reverse' ? item.playStyle : undefined,
-      pointsMultiplier:
-        item.pointsMultiplier === 2 || item.pointsMultiplier === 3 ? item.pointsMultiplier : undefined,
-      year: item.year,
-      embedStatus: 'untested',
-    }));
+    .map((item) => {
+      const vid = item?.youtubeVideoId || item?.youtubeId;
+      if (!vid || typeof vid !== 'string' || vid.length !== 11) return null;
+      const startSec = Number(item.startSeconds ?? item.startTime) || 0;
+      const track: Track = {
+        id: createTrackId(),
+        title: String(item.title || 'Senza titolo'),
+        artist: String(item.artist || 'Artista sconosciuto'),
+        youtubeId: vid,
+        youtubeUrl: item.youtubeUrl || `https://www.youtube.com/watch?v=${vid}`,
+        startTime: Math.max(0, Math.round(startSec)),
+        durationSeconds:
+          item.durationSeconds && Number(item.durationSeconds) > 0
+            ? Math.round(Number(item.durationSeconds))
+            : undefined,
+        playbackRate: normalizePlaybackRate(item.playbackRate),
+        pointsMultiplier:
+          item.pointsMultiplier === 2 || item.pointsMultiplier === 3 ? item.pointsMultiplier : undefined,
+        year: item.year,
+        embedStatus: 'untested',
+      };
+      return track;
+    })
+    .filter((t): t is Track => t !== null);
 }

@@ -15,7 +15,6 @@ import {
   Dices,
   Download,
   Eye,
-  FileAudio,
   Flame,
   FolderHeart,
   Globe,
@@ -42,9 +41,14 @@ import {
   Youtube,
   Zap,
 } from 'lucide-react';
-import type { Track, TrackPlayStyle } from '../types/game';
+import {
+  SUPPORTED_PLAYBACK_RATES,
+  type PlaybackRate,
+  type Track,
+} from '../types/game';
 import { computeAutoStartTime, type AutoStartStrategy } from '../audio/autoCue';
 import { TrackWaveformCue } from './TrackWaveformCue';
+import { YouTubeOfficialPlayer } from './YouTubeOfficialPlayer';
 import { telemetryRecordYouTubeSearch } from '../utils/telemetry';
 import { buildRandomCustomMix } from '../utils/gameModes';
 import {
@@ -69,7 +73,6 @@ import {
   exportPlaylistJson,
   getDemoPlaylist,
   importPlaylistJson,
-  parseLocalFileName,
   type CategoryPreset,
 } from '../utils/playlist';
 import {
@@ -107,19 +110,25 @@ interface PlaylistEditorProps {
   onSelectTrack?: (index: number) => void;
   account?: UserProfile | null;
   onRequestLogin?: () => void;
-  defaultInstrumental?: boolean;
-  defaultReverse?: boolean;
+  defaultPlaybackRate?: PlaybackRate;
   isCustomMixMode?: boolean;
   onEnableCustomMix?: () => void;
   defaultAutoCueStrategy?: AutoStartStrategy;
 }
 
-type AddHubTab = 'auto' | 'database' | 'search' | 'links' | 'local';
+type AddHubTab = 'auto' | 'database' | 'search' | 'links';
 
-function cyclePlayStyle(current?: TrackPlayStyle): TrackPlayStyle {
-  if (current === 'instrumental') return 'reverse';
-  if (current === 'reverse') return 'normal';
-  return 'instrumental';
+function cyclePlaybackRate(current?: PlaybackRate): PlaybackRate {
+  const idx = SUPPORTED_PLAYBACK_RATES.indexOf(current ?? 1);
+  return SUPPORTED_PLAYBACK_RATES[(idx + 1) % SUPPORTED_PLAYBACK_RATES.length];
+}
+
+function cycleClipDuration(current?: number): number | undefined {
+  if (!current) return 5;
+  if (current <= 5) return 10;
+  if (current <= 10) return 15;
+  if (current <= 15) return 30;
+  return undefined;
 }
 
 function cycleMultiplier(current?: 1 | 2 | 3): 1 | 2 | 3 {
@@ -135,8 +144,7 @@ export function PlaylistEditor({
   onSelectTrack,
   account,
   onRequestLogin,
-  defaultInstrumental = false,
-  defaultReverse = false,
+  defaultPlaybackRate = 1,
   isCustomMixMode = false,
   onEnableCustomMix,
   defaultAutoCueStrategy = 'skip_intro',
@@ -167,11 +175,8 @@ export function PlaylistEditor({
   const [addingYt, setAddingYt] = useState(false);
   const [ytProgress, setYtProgress] = useState<string | null>(null);
   const [verifyingAll, setVerifyingAll] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
+  const [testingTrackId, setTestingTrackId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const dbJsonInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -195,9 +200,7 @@ export function PlaylistEditor({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchingYt, setSearchingYt] = useState(false);
   const [searchMusicOnly, setSearchMusicOnly] = useState(false);
-  const [searchStyle, setSearchStyle] = useState<TrackPlayStyle>(
-    defaultReverse ? 'reverse' : defaultInstrumental ? 'instrumental' : 'normal'
-  );
+  const [searchRate, setSearchRate] = useState<PlaybackRate>(defaultPlaybackRate);
   const [searchResults, setSearchResults] = useState<YouTubeSearchResult[]>([]);
   const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -220,9 +223,7 @@ export function PlaylistEditor({
   const [genCount, setGenCount] = useState(10);
   const [genMode, setGenMode] = useState<'append' | 'replace'>('append');
   const [genAutoSkipIntro, setGenAutoSkipIntro] = useState(true);
-  const [genStyleFilter, setGenStyleFilter] = useState<TrackPlayStyle>(
-    defaultReverse ? 'reverse' : defaultInstrumental ? 'instrumental' : 'normal'
-  );
+  const [genRateFilter, setGenRateFilter] = useState<PlaybackRate>(defaultPlaybackRate);
   const [generating, setGenerating] = useState(false);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [genProgress, setGenProgress] = useState<string | null>(null);
@@ -239,14 +240,9 @@ export function PlaylistEditor({
   const lastTelemetryQueryRef = useRef<string>('');
 
   useEffect(() => {
-    const nextStyle: TrackPlayStyle = defaultReverse
-      ? 'reverse'
-      : defaultInstrumental
-      ? 'instrumental'
-      : 'normal';
-    setGenStyleFilter(nextStyle);
-    setSearchStyle(nextStyle);
-  }, [defaultInstrumental, defaultReverse]);
+    setGenRateFilter(defaultPlaybackRate);
+    setSearchRate(defaultPlaybackRate);
+  }, [defaultPlaybackRate]);
 
   useEffect(() => {
     if (tracks.length === 0) {
@@ -302,7 +298,7 @@ export function PlaylistEditor({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, searchMusicOnly, searchStyle]);
+  }, [searchQuery, searchMusicOnly]);
 
   const flash = (msg: string) => {
     setFeedback(msg);
@@ -381,13 +377,12 @@ export function PlaylistEditor({
       id: createTrackId(),
       title: item.title,
       artist: item.artist,
-      source: 'youtube',
       youtubeId: item.videoId,
       youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
       startTime: 0,
-      durationSec: item.durationSec > 0 ? item.durationSec : undefined,
+      videoDurationSec: item.durationSec > 0 ? item.durationSec : undefined,
       embedStatus: previewSearchResult?.videoId === item.videoId ? 'ok' : 'untested',
-      playStyle: searchStyle !== 'normal' ? searchStyle : undefined,
+      playbackRate: searchRate !== 1 ? searchRate : undefined,
     };
     onChange([...tracks, newTrack]);
     flash(
@@ -474,15 +469,8 @@ export function PlaylistEditor({
         ? new Set<string>()
         : new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
 
-      const useReverse = Boolean(params.preset?.reverseOnly || genStyleFilter === 'reverse');
-      const useInstrumental = Boolean(
-        !useReverse && (params.preset?.instrumentalOnly || genStyleFilter === 'instrumental')
-      );
-      const effectiveStyle: TrackPlayStyle | undefined = useReverse
-        ? 'reverse'
-        : useInstrumental
-        ? 'instrumental'
-        : undefined;
+      const effectiveRate: PlaybackRate | undefined =
+        params.preset?.defaultPlaybackRate ?? (genRateFilter !== 1 ? genRateFilter : undefined);
 
       // 1. Sample instant diverse hits from the Internal + Player-Created Song Database (up to ~45% of requested count)
       const dbKeywords = params.preset ? `${params.preset.name} ${params.preset.defaultKeywords}` : kw;
@@ -498,12 +486,11 @@ export function PlaylistEditor({
         id: createTrackId(),
         title: s.title,
         artist: s.artist,
-        source: 'youtube',
         youtubeId: s.youtubeId,
         youtubeUrl: `https://www.youtube.com/watch?v=${s.youtubeId}`,
         startTime: genAutoSkipIntro ? s.startTime ?? 16 : 0,
         embedStatus: 'untested',
-        playStyle: effectiveStyle,
+        playbackRate: effectiveRate,
       }));
 
       const combinedExcludeIds = new Set(existingIds);
@@ -517,7 +504,6 @@ export function PlaylistEditor({
       let ytPicked: YouTubeSearchResult[] = [];
       if (remainingNeed > 0) {
         try {
-          // 2. Always fetch ORIGINAL songs from YouTube (deep randomized pool — never just the first results!)
           ytPicked = await generateSmartYouTubeTracks({
             keywords: params.preset ? params.preset.defaultKeywords : kw,
             seedQueries: params.preset?.queries,
@@ -529,7 +515,6 @@ export function PlaylistEditor({
           });
         } catch (err) {
           if (controller.signal.aborted) return;
-          // If YouTube had a hiccup, top up from the Internal Database so generation NEVER fails!
           if (dbTracks.length === 0) {
             throw err;
           }
@@ -544,13 +529,12 @@ export function PlaylistEditor({
             id: createTrackId(),
             title: item.title,
             artist: item.artist,
-            source: 'youtube',
             youtubeId: item.videoId,
             youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
             startTime: 0,
-            durationSec: item.durationSec > 0 ? item.durationSec : undefined,
+            videoDurationSec: item.durationSec > 0 ? item.durationSec : undefined,
             embedStatus: 'untested',
-            playStyle: effectiveStyle,
+            playbackRate: effectiveRate,
           };
           if (genAutoSkipIntro) {
             baseTrack.startTime = await computeAutoStartTime(baseTrack, defaultAutoCueStrategy);
@@ -575,9 +559,9 @@ export function PlaylistEditor({
       }
 
       const label = params.preset ? params.preset.name : `"${kw}"`;
-      const styleNote = useReverse ? ' al contrario' : useInstrumental ? ' strumentali' : '';
+      const rateNote = effectiveRate && effectiveRate !== 1 ? ` (${effectiveRate}x)` : '';
       flash(
-        `Selezionati ${generatedTracks.length} brani unici${styleNote} per ${label}${
+        `Selezionati ${generatedTracks.length} brani unici${rateNote} per ${label}${
           genAutoSkipIntro ? ' (con Auto-Inizio)' : ''
         }!`
       );
@@ -641,7 +625,6 @@ export function PlaylistEditor({
             id: createTrackId(),
             title: meta?.title || `Brano YouTube (${videoId})`,
             artist: meta?.artist || 'YouTube',
-            source: 'youtube',
             youtubeId: videoId,
             youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
             startTime: 0,
@@ -706,7 +689,6 @@ export function PlaylistEditor({
         id: createTrackId(),
         title: meta?.title || `Brano YouTube (${parsed.videoId})`,
         artist: meta?.artist || 'YouTube',
-        source: 'youtube',
         youtubeId: parsed.videoId,
         youtubeUrl: parsed.canonicalUrl,
         startTime: parsed.startTime,
@@ -742,55 +724,13 @@ export function PlaylistEditor({
     return plId;
   })();
 
-  const handleLocalFiles = (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList).filter(
-      (f) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i.test(f.name)
-    );
-    if (files.length === 0) {
-      flash('Seleziona file audio validi (MP3, WAV, M4A, OGG, FLAC).');
-      return;
-    }
-
-    let relinkedCount = 0;
-    const updated = [...tracks];
-    const newTracks: Track[] = [];
-
-    for (const file of files) {
-      const objectUrl = URL.createObjectURL(file);
-      const existingIdx = updated.findIndex(
-        (t) => t.source === 'local' && !t.localUrl && t.fileName?.toLowerCase() === file.name.toLowerCase()
-      );
-      if (existingIdx >= 0) {
-        updated[existingIdx] = { ...updated[existingIdx], localUrl: objectUrl };
-        relinkedCount++;
-      } else {
-        const parsed = parseLocalFileName(file.name);
-        newTracks.push({
-          id: createTrackId(),
-          title: parsed.title,
-          artist: parsed.artist,
-          source: 'local',
-          localUrl: objectUrl,
-          fileName: file.name,
-          startTime: 0,
-        });
-      }
-    }
-
-    onChange([...updated, ...newTracks]);
-    const parts: string[] = [];
-    if (newTracks.length > 0) parts.push(`${newTracks.length} nuovi file audio aggiunti`);
-    if (relinkedCount > 0) parts.push(`${relinkedCount} file ricollegati`);
-    flash(parts.join(' • '));
-  };
-
   const handleVerifySingle = async (trackId: string) => {
     const target = tracks.find((t) => t.id === trackId);
-    if (!target || target.source !== 'youtube' || !target.youtubeId) return;
+    if (!target || !target.youtubeId) return;
 
-    onChange(tracks.map((t) => (t.id === trackId ? { ...t, embedStatus: 'testing', embedError: undefined } : t)));
+    setTestingTrackId(trackId);
     const result = await testYouTubeEmbed(target.youtubeId);
+    setTestingTrackId(null);
     onChange(
       tracks.map((t) =>
         t.id === trackId
@@ -801,28 +741,28 @@ export function PlaylistEditor({
   };
 
   const handleVerifyAllYouTube = async () => {
-    const ytTracks = tracks.filter((t) => t.source === 'youtube' && t.youtubeId);
+    const ytTracks = tracks.filter((t) => Boolean(t.youtubeId));
     if (ytTracks.length === 0) return;
 
     setVerifyingAll(true);
     let working = [...tracks];
 
     for (const tr of ytTracks) {
-      working = working.map((t) => (t.id === tr.id ? { ...t, embedStatus: 'testing', embedError: undefined } : t));
-      onChange(working);
-      const res = await testYouTubeEmbed(tr.youtubeId!);
+      setTestingTrackId(tr.id);
+      const res = await testYouTubeEmbed(tr.youtubeId);
       working = working.map((t) =>
         t.id === tr.id ? { ...t, embedStatus: res.ok ? 'ok' : 'error', embedError: res.error } : t
       );
       onChange(working);
     }
 
+    setTestingTrackId(null);
     setVerifyingAll(false);
     const failed = working.filter((t) => t.embedStatus === 'error').length;
     flash(
       failed === 0
-        ? 'Tutti i link YouTube sono riproducibili!'
-        : `Verifica completata: ${failed} link con embed bloccato (sostituiscili con un’altra versione).`
+        ? 'Tutti i link YouTube sono disponibili!'
+        : `Verifica completata: ${failed} link non incorporabili (sostituiscili con canale "Topic" o Lyric Video).`
     );
   };
 
@@ -831,10 +771,6 @@ export function PlaylistEditor({
   };
 
   const removeTrack = (id: string) => {
-    if (previewId === id) {
-      previewAudioRef.current?.pause();
-      setPreviewId(null);
-    }
     onChange(tracks.filter((t) => t.id !== id));
   };
 
@@ -860,13 +796,13 @@ export function PlaylistEditor({
     if (tracks.length === 0) return;
     onChange(buildRandomCustomMix(tracks));
     onEnableCustomMix?.();
-    flash('🎲 Mix Personalizzato distribuito (Normale, Punti x2, Strumentale e Reverse)! Modalità Personalizzata attiva.');
+    flash('🎲 Mix Personalizzato distribuito (Velocità 0.5x/1.5x, Clip 10s, Punti x2/x3)! Modalità Personalizzata attiva.');
   };
 
   const handleResetCustomStyles = () => {
     if (tracks.length === 0) return;
-    onChange(tracks.map((t) => ({ ...t, playStyle: 'normal', pointsMultiplier: 1 })));
-    flash('Tutti i brani riportati a Normale (1x).');
+    onChange(tracks.map((t) => ({ ...t, playbackRate: 1, durationSeconds: undefined, pointsMultiplier: 1 })));
+    flash('Tutti i brani riportati a 1x standard.');
   };
 
   const handleExportJson = () => {
@@ -875,7 +811,7 @@ export function PlaylistEditor({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `songuess-scaletta-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `songshot-scaletta-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -896,31 +832,6 @@ export function PlaylistEditor({
     }
   };
 
-  const toggleLocalPreview = (track: Track) => {
-    if (!track.localUrl) return;
-    if (previewId === track.id) {
-      previewAudioRef.current?.pause();
-      setPreviewId(null);
-      return;
-    }
-    if (!previewAudioRef.current) {
-      previewAudioRef.current = new Audio();
-    }
-    const audio = previewAudioRef.current;
-    audio.src = track.localUrl;
-    audio.currentTime = track.startTime || 0;
-    audio.play().catch(() => {});
-    audio.onended = () => setPreviewId(null);
-    setPreviewId(track.id);
-  };
-
-  const captureCurrentPreviewTime = (trackId: string) => {
-    if (previewId !== trackId || !previewAudioRef.current) return;
-    const sec = Math.floor(previewAudioRef.current.currentTime);
-    updateTrack(trackId, { startTime: sec });
-    flash(`Punto di partenza impostato a ${sec}s!`);
-  };
-
   const handleSampleFromDatabase = (keywordsOverride?: string) => {
     const safeCount = Math.min(30, Math.max(1, Math.round(genCount || 10)));
     const isReplace = genMode === 'replace' || tracks.length === 0;
@@ -937,18 +848,15 @@ export function PlaylistEditor({
       flash('Nessun nuovo brano corrispondente nel Database interno (prova altri tag o Sostituisci).');
       return;
     }
-    const effectiveStyle: TrackPlayStyle | undefined =
-      genStyleFilter === 'reverse' ? 'reverse' : genStyleFilter === 'instrumental' ? 'instrumental' : undefined;
     const nextTracks: Track[] = picked.map((s) => ({
       id: createTrackId(),
       title: s.title,
       artist: s.artist,
-      source: 'youtube',
       youtubeId: s.youtubeId,
       youtubeUrl: `https://www.youtube.com/watch?v=${s.youtubeId}`,
       startTime: genAutoSkipIntro ? s.startTime ?? 15 : 0,
       embedStatus: 'untested',
-      playStyle: effectiveStyle,
+      playbackRate: genRateFilter !== 1 ? genRateFilter : undefined,
     }));
     onChange(isReplace ? nextTracks : [...tracks, ...nextTracks]);
     flash(`⚡ Pescati ${nextTracks.length} brani unici dal Database Interno!`);
@@ -966,11 +874,11 @@ export function PlaylistEditor({
           id: createTrackId(),
           title: t.title,
           artist: t.artist,
-          source: 'youtube',
           youtubeId: t.youtubeId,
           youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
           startTime: t.startTime,
-          playStyle: t.playStyle ?? preset.playStyle,
+          durationSeconds: t.durationSeconds,
+          playbackRate: t.playbackRate ?? preset.playbackRate,
           pointsMultiplier: t.pointsMultiplier,
           embedStatus: 'untested',
         }));
@@ -1034,7 +942,7 @@ export function PlaylistEditor({
       emoji: newPresetEmoji || '⭐',
       keywords: newPresetKeywords || newPresetName,
       authorName: newPresetAuthor.trim() || account?.displayName || 'Giocatore',
-      tracks: tracks.filter((t) => t.source === 'youtube' && t.youtubeId),
+      tracks: tracks.filter((t) => Boolean(t.youtubeId)),
     });
     setCustomPresets(loadCustomPresets());
     setNewPresetName('');
@@ -1067,7 +975,7 @@ export function PlaylistEditor({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `songuess-database-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `songshot-database-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1098,11 +1006,11 @@ export function PlaylistEditor({
         id: createTrackId(),
         title: t.title,
         artist: t.artist,
-        source: 'youtube',
         youtubeId: t.youtubeId,
         youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
         startTime: t.startTime,
-        playStyle: t.playStyle,
+        durationSeconds: t.durationSeconds,
+        playbackRate: t.playbackRate,
         pointsMultiplier: t.pointsMultiplier,
         embedStatus: 'untested',
       }));
@@ -1117,7 +1025,10 @@ export function PlaylistEditor({
     setCommunityPlaylists(getAllCommunityPlaylists());
 
     const hasCustomMix = incoming.some(
-      (t) => (t.playStyle && t.playStyle !== 'normal') || (t.pointsMultiplier ?? 1) > 1
+      (t) =>
+        (t.playbackRate && t.playbackRate !== 1) ||
+        Boolean(t.durationSeconds) ||
+        (t.pointsMultiplier ?? 1) > 1
     );
     if (hasCustomMix && mode === 'replace') {
       onEnableCustomMix?.();
@@ -1185,19 +1096,21 @@ export function PlaylistEditor({
     });
   }, [dbSongs, dbFilter]);
 
-  const ytCount = tracks.filter((t) => t.source === 'youtube').length;
+  const ytCount = tracks.length;
   const existingYoutubeIds = new Set(tracks.map((t) => t.youtubeId).filter(Boolean) as string[]);
 
   const customCounts = useMemo(() => {
-    let instrumental = 0;
-    let reverse = 0;
+    let slow = 0;
+    let fast = 0;
+    let timed = 0;
     let bonus = 0;
     for (const t of tracks) {
-      if (t.playStyle === 'instrumental') instrumental++;
-      if (t.playStyle === 'reverse') reverse++;
+      if ((t.playbackRate ?? 1) < 1) slow++;
+      if ((t.playbackRate ?? 1) > 1) fast++;
+      if (t.durationSeconds) timed++;
       if ((t.pointsMultiplier ?? 1) > 1) bonus++;
     }
-    return { instrumental, reverse, bonus, total: instrumental + reverse + bonus };
+    return { slow, fast, timed, bonus, total: slow + fast + timed + bonus };
   }, [tracks]);
 
   return (
@@ -1220,7 +1133,7 @@ export function PlaylistEditor({
             <div className="min-w-0">
               <div className="font-display text-sm sm:text-base font-black leading-tight">Crea tu</div>
               <div className={`text-[11px] truncate ${playlistSection === 'create' ? 'text-white/85' : 'text-white/55'}`}>
-                Preset, Database, YouTube & MP3
+                Preset, Database & YouTube
               </div>
             </div>
           </div>
@@ -1430,7 +1343,7 @@ export function PlaylistEditor({
                       <option value="rock">🎸 Rock & Leggende</option>
                       <option value="party">🎉 Party & Dance</option>
                       <option value="anime_cinema">📺 Anime, TV & Disney</option>
-                      <option value="sfida_mix">🎛️ Mix / Reverse / Strum.</option>
+                      <option value="sfida_mix">🎛️ Mix / Velocità / x2</option>
                     </select>
                     <input
                       type="text"
@@ -1484,8 +1397,8 @@ export function PlaylistEditor({
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredCommunityPlaylists.map((pl) => {
                 const isLiked = likedCommunityIds.has(pl.id);
-                const revCount = pl.tracks.filter((t) => t.playStyle === 'reverse').length;
-                const instCount = pl.tracks.filter((t) => t.playStyle === 'instrumental').length;
+                const slowCount = pl.tracks.filter((t) => (t.playbackRate ?? 1) < 1).length;
+                const fastCount = pl.tracks.filter((t) => (t.playbackRate ?? 1) > 1).length;
                 const multCount = pl.tracks.filter((t) => (t.pointsMultiplier ?? 1) > 1).length;
                 const coverTracks = pl.tracks.slice(0, 2);
 
@@ -1613,14 +1526,14 @@ export function PlaylistEditor({
                             </span>
                             {pl.author}
                           </span>
-                          {revCount > 0 && (
+                          {slowCount > 0 && (
                             <span className="rounded-full bg-violet-500/25 border border-violet-400/40 px-1.5 py-0.5 font-extrabold text-violet-100">
-                              ⏪ {revCount}
+                              🐢 {slowCount}
                             </span>
                           )}
-                          {instCount > 0 && (
+                          {fastCount > 0 && (
                             <span className="rounded-full bg-pink-500/25 border border-pink-400/40 px-1.5 py-0.5 font-extrabold text-pink-100">
-                              🎹 {instCount}
+                              🚀 {fastCount}
                             </span>
                           )}
                           {multCount > 0 && (
@@ -1735,14 +1648,20 @@ export function PlaylistEditor({
                           <div className="text-[11px] text-white/60 truncate">{tr.artist}</div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0 text-[10px] font-black">
-                          {tr.playStyle === 'reverse' && (
-                            <span className="rounded-md bg-violet-500/30 border border-violet-400/50 px-1.5 py-0.5 text-violet-100">
-                              ⏪ Reverse
+                          {tr.playbackRate && tr.playbackRate !== 1 && (
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 ${
+                                tr.playbackRate < 1
+                                  ? 'bg-violet-500/30 border-violet-400/50 text-violet-100'
+                                  : 'bg-pink-500/30 border-pink-400/50 text-pink-100'
+                              }`}
+                            >
+                              {tr.playbackRate < 1 ? '🐢' : '🚀'} {tr.playbackRate}x
                             </span>
                           )}
-                          {tr.playStyle === 'instrumental' && (
-                            <span className="rounded-md bg-pink-500/30 border border-pink-400/50 px-1.5 py-0.5 text-pink-100">
-                              🎹 Strum.
+                          {tr.durationSeconds && (
+                            <span className="rounded-md bg-cyan-500/25 border border-cyan-400/50 px-1.5 py-0.5 text-cyan-100">
+                              ⏱️ {tr.durationSeconds}s
                             </span>
                           )}
                           {(tr.pointsMultiplier ?? 1) > 1 && (
@@ -1801,7 +1720,6 @@ export function PlaylistEditor({
                 { id: 'database', label: `Database (${dbSongs.length})`, icon: Database, accent: 'bg-emerald-500 text-slate-950' },
                 { id: 'search', label: 'Cerca YouTube', icon: Search, accent: 'bg-fuchsia-600 text-white' },
                 { id: 'links', label: 'Link / Playlist', icon: Link2, accent: 'bg-rose-600 text-white' },
-                { id: 'local', label: 'MP3 Locali', icon: FileAudio, accent: 'bg-cyan-500 text-slate-950' },
               ] as const
             ).map(({ id, label, icon: Icon, accent }) => {
               const active = addPanelOpen && addTab === id;
@@ -1850,24 +1768,24 @@ export function PlaylistEditor({
         {addPanelOpen && addTab === 'auto' && (
           <div className="p-4 space-y-3.5 bg-gradient-to-br from-amber-950/20 via-fuchsia-950/15 to-indigo-950/20">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* 3-way Style Filter Pill */}
+              {/* Playback Rate Filter Pill */}
               <div className="inline-flex items-center rounded-xl border border-white/12 bg-black/40 p-0.5 text-[11px] font-extrabold">
-                {(
-                  [
-                    { id: 'normal', label: '🎵 Normali', activeClass: 'bg-white/20 text-white' },
-                    { id: 'instrumental', label: '🎹 Strumentali', activeClass: 'bg-pink-500 text-white' },
-                    { id: 'reverse', label: '⏪ Reverse', activeClass: 'bg-violet-500 text-white' },
-                  ] as const
-                ).map((s) => (
+                {SUPPORTED_PLAYBACK_RATES.map((rate) => (
                   <button
-                    key={s.id}
+                    key={rate}
                     type="button"
-                    onClick={() => setGenStyleFilter(s.id)}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition ${
-                      genStyleFilter === s.id ? s.activeClass : 'text-white/60 hover:text-white'
+                    onClick={() => setGenRateFilter(rate)}
+                    className={`px-2 py-1 rounded-lg cursor-pointer transition ${
+                      genRateFilter === rate
+                        ? rate < 1
+                          ? 'bg-violet-500 text-white'
+                          : rate > 1
+                          ? 'bg-pink-500 text-white'
+                          : 'bg-white/25 text-white'
+                        : 'text-white/60 hover:text-white'
                     }`}
                   >
-                    {s.label}
+                    {rate}x
                   </button>
                 ))}
               </div>
@@ -1925,13 +1843,7 @@ export function PlaylistEditor({
                   type="text"
                   value={genKeywords}
                   onChange={(e) => setGenKeywords(e.target.value)}
-                  placeholder={
-                    genStyleFilter === 'reverse'
-                      ? 'Parole chiave o descrizione per brani al contrario (es. rock anni 80, pop, sanremo...)'
-                      : genStyleFilter === 'instrumental'
-                      ? 'Parole chiave o descrizione per basi strumentali (es. queen, vasco, sanremo...)'
-                      : 'Scrivi genere, artisti, decennio o parole nella descrizione (deduplica automatica attiva)'
-                  }
+                  placeholder="Scrivi genere, artisti, decennio o parole chiave (es. rock anni 80, pop, sanremo...)"
                   className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-3 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-amber-400"
                 />
               </div>
@@ -2339,13 +2251,11 @@ export function PlaylistEditor({
                             id: createTrackId(),
                             title: song.title,
                             artist: song.artist,
-                            source: 'youtube',
                             youtubeId: song.youtubeId,
                             youtubeUrl: `https://www.youtube.com/watch?v=${song.youtubeId}`,
                             startTime: genAutoSkipIntro ? song.startTime ?? 15 : 0,
                             embedStatus: 'untested',
-                            playStyle:
-                              genStyleFilter !== 'normal' ? genStyleFilter : undefined,
+                            playbackRate: genRateFilter !== 1 ? genRateFilter : undefined,
                           };
                           onChange([...tracks, newTrack]);
                           flash(`Aggiunto "${song.title}" dal Database!`);
@@ -2371,22 +2281,22 @@ export function PlaylistEditor({
           <div className="p-4 space-y-3 bg-gradient-to-br from-fuchsia-950/25 via-indigo-950/20 to-rose-950/15">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center rounded-xl border border-white/12 bg-black/40 p-0.5 text-[11px] font-extrabold">
-                {(
-                  [
-                    { id: 'normal', label: '🎵 Originale', activeClass: 'bg-white/20 text-white' },
-                    { id: 'instrumental', label: '🎹 Strumentale', activeClass: 'bg-pink-500 text-white' },
-                    { id: 'reverse', label: '⏪ Reverse', activeClass: 'bg-violet-500 text-white' },
-                  ] as const
-                ).map((s) => (
+                {SUPPORTED_PLAYBACK_RATES.map((rate) => (
                   <button
-                    key={s.id}
+                    key={rate}
                     type="button"
-                    onClick={() => setSearchStyle(s.id)}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition ${
-                      searchStyle === s.id ? s.activeClass : 'text-white/60 hover:text-white'
+                    onClick={() => setSearchRate(rate)}
+                    className={`px-2 py-1 rounded-lg cursor-pointer transition ${
+                      searchRate === rate
+                        ? rate < 1
+                          ? 'bg-violet-500 text-white'
+                          : rate > 1
+                          ? 'bg-pink-500 text-white'
+                          : 'bg-white/25 text-white'
+                        : 'text-white/60 hover:text-white'
                     }`}
                   >
-                    {s.label}
+                    {rate}x
                   </button>
                 ))}
               </div>
@@ -2510,14 +2420,14 @@ export function PlaylistEditor({
             )}
 
             {previewSearchResult && (
-              <div className="rounded-xl border border-cyan-400/40 bg-black/55 p-3 flex flex-col sm:flex-row items-center gap-3">
-                <div className="w-full sm:w-56 aspect-video rounded-lg overflow-hidden bg-black shrink-0 border border-white/15">
-                  <iframe
+              <div className="rounded-xl border border-cyan-400/40 bg-black/55 p-3 flex flex-col sm:flex-row items-start gap-3">
+                <div className="w-full sm:w-72 shrink-0">
+                  <YouTubeOfficialPlayer
                     key={previewSearchResult.videoId}
-                    src={`https://www.youtube.com/embed/${encodeURIComponent(previewSearchResult.videoId)}?autoplay=1&rel=0`}
-                    title={previewSearchResult.rawTitle}
-                    allow="autoplay; encrypted-media"
-                    className="w-full h-full border-0"
+                    videoId={previewSearchResult.videoId}
+                    playbackRate={searchRate}
+                    autoPlay
+                    controls
                   />
                 </div>
                 <div className="flex-1 min-w-0 space-y-2 w-full">
@@ -2750,48 +2660,6 @@ export function PlaylistEditor({
           </div>
         )}
 
-        {/* Tab 4: Local MP3 / WAV Files */}
-        {addPanelOpen && addTab === 'local' && (
-          <div className="p-4">
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                handleLocalFiles(e.dataTransfer.files);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className={`rounded-2xl border-2 border-dashed p-6 flex flex-col items-center justify-center text-center cursor-pointer transition ${
-                dragOver
-                  ? 'border-cyan-400 bg-cyan-500/20'
-                  : 'border-cyan-400/35 bg-cyan-950/15 hover:border-cyan-400/70 hover:bg-cyan-950/25'
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  handleLocalFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <FileAudio className="w-9 h-9 text-cyan-300 mb-2" />
-              <div className="font-bold text-sm text-cyan-100">Trascina qui i tuoi file audio MP3 / WAV / M4A</div>
-              <p className="text-xs text-white/60 mt-1 max-w-md">
-                Riproduci subito i brani dal tuo dispositivo, compatibili anche con{' '}
-                <strong className="text-violet-300">Reverse</strong> e{' '}
-                <strong className="text-pink-300">Strumentale</strong>.
-              </p>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Compact Playlist Toolbar */}
@@ -2830,7 +2698,7 @@ export function PlaylistEditor({
                     <div className="text-xs font-bold text-cyan-200 flex items-center gap-1.5">
                       <Zap className="w-3.5 h-3.5" /> Salta Intro / Silenzio
                     </div>
-                    <div className="text-[10px] text-white/55">Salta silenzi reali (MP3) e intro (~15s su YouTube)</div>
+                    <div className="text-[10px] text-white/55">Salta le intro (~15s sui brani YouTube)</div>
                   </button>
                   <button
                     type="button"
@@ -2840,7 +2708,7 @@ export function PlaylistEditor({
                     <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5" /> Auto Ritornello / Picco
                     </div>
-                    <div className="text-[10px] text-white/55">Analisi picco audio (MP3) o ~32% (YouTube)</div>
+                    <div className="text-[10px] text-white/55">Imposta la partenza verso ~32% del brano</div>
                   </button>
                   <button
                     type="button"
@@ -2993,11 +2861,15 @@ export function PlaylistEditor({
             </span>
             <span>•</span>
             <span>
-              <strong>{customCounts.instrumental}</strong> Strumentali
+              <strong>{customCounts.slow}</strong> Slow
             </span>
             <span>•</span>
             <span>
-              <strong>{customCounts.reverse}</strong> Reverse
+              <strong>{customCounts.fast}</strong> Turbo
+            </span>
+            <span>•</span>
+            <span>
+              <strong>{customCounts.timed}</strong> Clip temporizzate
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -3138,32 +3010,42 @@ export function PlaylistEditor({
             <button
               type="button"
               onClick={() => {
-                onChange(tracks.map((t) => ({ ...t, playStyle: 'normal' })));
-                flash('Tutti i brani impostati su 🎵 Normale.');
+                onChange(tracks.map((t) => ({ ...t, playbackRate: 1 })));
+                flash('Tutti i brani impostati su 🎵 1x normale.');
               }}
               className="shrink-0 rounded-lg border border-white/12 bg-white/6 hover:bg-white/15 px-2 py-1 text-white/80 cursor-pointer transition"
             >
-              🎵 Tutti
+              🎵 Tutti 1x
             </button>
             <button
               type="button"
               onClick={() => {
-                onChange(tracks.map((t) => ({ ...t, playStyle: 'instrumental' })));
-                flash('Tutti i brani impostati su 🎹 Strumentale!');
-              }}
-              className="shrink-0 rounded-lg border border-pink-400/35 bg-pink-500/15 hover:bg-pink-500/25 px-2 py-1 text-pink-200 cursor-pointer transition"
-            >
-              🎹 Tutti
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onChange(tracks.map((t) => ({ ...t, playStyle: 'reverse' })));
-                flash('Tutti i brani impostati su ⏪ Reverse!');
+                onChange(tracks.map((t) => ({ ...t, playbackRate: 0.5 })));
+                flash('Tutti i brani impostati su 🐢 0.5x Slow!');
               }}
               className="shrink-0 rounded-lg border border-violet-400/35 bg-violet-500/15 hover:bg-violet-500/25 px-2 py-1 text-violet-200 cursor-pointer transition"
             >
-              ⏪ Tutti
+              🐢 Tutti 0.5x
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(tracks.map((t) => ({ ...t, playbackRate: 1.5 })));
+                flash('Tutti i brani impostati su 🚀 1.5x Turbo!');
+              }}
+              className="shrink-0 rounded-lg border border-pink-400/35 bg-pink-500/15 hover:bg-pink-500/25 px-2 py-1 text-pink-200 cursor-pointer transition"
+            >
+              🚀 Tutti 1.5x
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(tracks.map((t) => ({ ...t, durationSeconds: 15 })));
+                flash('Clip automatica ⏱️ 15s applicata a tutta la scaletta!');
+              }}
+              className="shrink-0 rounded-lg border border-cyan-400/35 bg-cyan-500/15 hover:bg-cyan-500/25 px-2 py-1 text-cyan-200 cursor-pointer transition"
+            >
+              ⏱️ Clip 15s
             </button>
             <button
               type="button"
@@ -3186,7 +3068,7 @@ export function PlaylistEditor({
           <p className="text-sm font-semibold text-white/75">La scaletta è vuota</p>
           <p className="text-xs text-white/45 mt-1">
             Usa le schede qui sopra per generare <strong>{genCount} brani unici</strong> da un preset o parole chiave,
-            cercare su YouTube, incollare link o caricare MP3 locali.
+            pescare dal Database interno, cercare su YouTube o incollare link/playlist.
           </p>
         </div>
       ) : (
@@ -3204,12 +3086,12 @@ export function PlaylistEditor({
             })
             .map(({ track, idx }) => {
             const isActive = idx === currentTrackIndex;
-            const missingLocal = track.source === 'local' && !track.localUrl;
             const isDragged = draggedIdx === idx;
             const isDropTarget = dropTargetIdx === idx && draggedIdx !== null && draggedIdx !== idx;
             const isSpectrumOpen = expandedSpectrumId === track.id;
-            const style: TrackPlayStyle = track.playStyle ?? 'normal';
+            const rate: PlaybackRate = track.playbackRate ?? 1;
             const mult: 1 | 2 | 3 = track.pointsMultiplier ?? 1;
+            const isTestingThis = testingTrackId === track.id;
 
             return (
               <div
@@ -3257,7 +3139,7 @@ export function PlaylistEditor({
                     ? 'border-cyan-400 bg-cyan-500/15 ring-2 ring-cyan-400/50'
                     : isActive
                     ? 'border-fuchsia-400/70 bg-fuchsia-500/15'
-                    : track.embedStatus === 'error' || missingLocal
+                    : track.embedStatus === 'error'
                     ? 'border-rose-500/45 bg-rose-950/25'
                     : 'border-white/10 bg-white/[0.03] hover:border-white/20'
                 }`}
@@ -3285,45 +3167,23 @@ export function PlaylistEditor({
                       {idx + 1}
                     </button>
 
-                    {track.source === 'youtube' ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/20 text-rose-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
-                        <Youtube className="w-3 h-3" /> YT
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
-                        <FileAudio className="w-3 h-3" /> MP3
-                      </span>
-                    )}
+                    <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/20 text-rose-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                      <Youtube className="w-3 h-3" /> YT
+                    </span>
 
                     {/* Editable Title & Artist (Stacked on mobile, inline on sm+) */}
                     <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-1.5">
                       <input
                         type="text"
                         value={track.title}
-                        onChange={(e) =>
-                          updateTrack(track.id, {
-                            title: e.target.value,
-                            instrumentalYoutubeId: undefined,
-                            instrumentalStatus: undefined,
-                            reverseYoutubeId: undefined,
-                            reverseStatus: undefined,
-                          })
-                        }
+                        onChange={(e) => updateTrack(track.id, { title: e.target.value })}
                         placeholder="Titolo canzone"
                         className="sm:col-span-7 w-full rounded-lg bg-black/35 border border-white/10 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-fuchsia-400"
                       />
                       <input
                         type="text"
                         value={track.artist}
-                        onChange={(e) =>
-                          updateTrack(track.id, {
-                            artist: e.target.value,
-                            instrumentalYoutubeId: undefined,
-                            instrumentalStatus: undefined,
-                            reverseYoutubeId: undefined,
-                            reverseStatus: undefined,
-                          })
-                        }
+                        onChange={(e) => updateTrack(track.id, { artist: e.target.value })}
                         placeholder="Artista"
                         className="sm:col-span-5 w-full rounded-lg bg-black/35 border border-white/10 px-2.5 py-1.5 text-xs sm:text-sm text-white/85 focus:outline-none focus:border-fuchsia-400"
                       />
@@ -3391,24 +3251,34 @@ export function PlaylistEditor({
                   data-no-drag="true"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {/* Per-Track Play Style Toggle */}
+                    {/* Per-Track Playback Rate Toggle */}
                     <button
                       type="button"
-                      onClick={() => updateTrack(track.id, { playStyle: cyclePlayStyle(track.playStyle) })}
+                      onClick={() => updateTrack(track.id, { playbackRate: cyclePlaybackRate(track.playbackRate) })}
                       className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold cursor-pointer transition shrink-0 ${
-                        style === 'reverse'
+                        rate < 1
                           ? 'border-violet-400/70 bg-violet-500/25 text-violet-100'
-                          : style === 'instrumental'
+                          : rate > 1
                           ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
                           : 'border-white/12 bg-white/5 text-white/65 hover:text-white hover:border-white/25'
                       }`}
-                      title="Clicca per cambiare stile del brano: Normale → Strumentale → Reverse"
+                      title="Velocità YouTube: 0.5x → 0.75x → 1x → 1.25x → 1.5x → 2x"
                     >
-                      {style === 'reverse'
-                        ? '⏪ Reverse'
-                        : style === 'instrumental'
-                        ? '🎹 Strum.'
-                        : '🎵 Norm.'}
+                      {rate < 1 ? '🐢' : rate > 1 ? '🚀' : '🎵'} {rate}x
+                    </button>
+
+                    {/* Per-Track Clip Duration Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => updateTrack(track.id, { durationSeconds: cycleClipDuration(track.durationSeconds) })}
+                      className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[10px] font-bold cursor-pointer transition shrink-0 ${
+                        track.durationSeconds
+                          ? 'border-cyan-400/65 bg-cyan-500/20 text-cyan-200'
+                          : 'border-white/12 bg-white/5 text-white/55 hover:text-white hover:border-white/25'
+                      }`}
+                      title="Durata clip: Intera → 5s → 10s → 15s → 30s"
+                    >
+                      ⏱️ {track.durationSeconds ? `${track.durationSeconds}s` : 'Intera'}
                     </button>
 
                     {/* Per-Track Points Multiplier Toggle */}
@@ -3426,38 +3296,9 @@ export function PlaylistEditor({
                     >
                       {mult === 3 ? '🔥 x3' : mult === 2 ? '⚡ x2' : '1x'}
                     </button>
-
-                    {/* Extraction Status Pills */}
-                    {track.instrumentalStatus === 'searching' && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 border border-amber-400/35 text-amber-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
-                        <Loader2 className="w-2.5 h-2.5 animate-spin" /> 🎹
-                      </span>
-                    )}
-                    {track.reverseStatus === 'searching' && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/20 border border-violet-400/35 text-violet-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
-                        <Loader2 className="w-2.5 h-2.5 animate-spin" /> ⏪
-                      </span>
-                    )}
-                    {(track.instrumentalStatus === 'dsp' || track.instrumentalStatus === 'ready') &&
-                      style === 'instrumental' && (
-                        <span
-                          className="inline-flex items-center rounded-md bg-pink-500/15 border border-pink-400/30 text-pink-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
-                          title="Base strumentale pronta"
-                        >
-                          ✓ Pronta
-                        </span>
-                      )}
-                    {track.reverseStatus === 'pcm' && style === 'reverse' && (
-                      <span
-                        className="inline-flex items-center rounded-md bg-violet-500/15 border border-violet-400/30 text-violet-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
-                        title="Traccia reverse pronta"
-                      >
-                        ✓ Pronta
-                      </span>
-                    )}
                   </div>
 
-                  {/* Start Time + Auto-Cue + Spectrum + Preview/Test */}
+                  {/* Start Time + Auto-Cue + Timeline/Preview + Test */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <label
                       className="inline-flex items-center gap-1 text-[11px] text-white/60"
@@ -3481,7 +3322,7 @@ export function PlaylistEditor({
                       disabled={autoCueBusyId === track.id}
                       onClick={() => void handleAutoStartSingle(track, 'chorus')}
                       className="inline-flex items-center gap-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 px-2 py-1 text-[10px] font-extrabold text-amber-200 cursor-pointer transition"
-                      title="Auto-Inizio intelligente (ritornello/picco)"
+                      title="Auto-Inizio intelligente"
                     >
                       {autoCueBusyId === track.id ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -3493,58 +3334,34 @@ export function PlaylistEditor({
 
                     <button
                       type="button"
-                      onClick={() => {
-                        previewAudioRef.current?.pause();
-                        setPreviewId(null);
-                        setExpandedSpectrumId((cur) => (cur === track.id ? null : track.id));
-                      }}
+                      onClick={() => setExpandedSpectrumId((cur) => (cur === track.id ? null : track.id))}
                       className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold cursor-pointer transition ${
                         expandedSpectrumId === track.id
                           ? 'border-fuchsia-400 bg-fuchsia-500/30 text-fuchsia-100'
                           : 'border-white/15 bg-white/8 text-white/75 hover:bg-white/15 hover:text-white'
                       }`}
-                      title="Apri spettro audio per scegliere visivamente il punto di inizio"
+                      title="Apri timeline e anteprima YouTube visibile"
                     >
-                      <AudioLines className="w-3 h-3" /> Spettro
+                      <AudioLines className="w-3 h-3" /> Timeline / Video
                     </button>
 
-                    {track.source === 'local' && track.localUrl && (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => toggleLocalPreview(track)}
-                          className="p-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 cursor-pointer"
-                          title={previewId === track.id ? 'Ferma anteprima' : 'Ascolta anteprima locale'}
-                        >
-                          {previewId === track.id ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                        </button>
-                        {previewId === track.id && (
-                          <button
-                            type="button"
-                            onClick={() => captureCurrentPreviewTime(track.id)}
-                            className="px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 text-[10px] font-bold text-amber-200 cursor-pointer"
-                          >
-                            Qui
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {track.source === 'youtube' && (
-                      <button
-                        type="button"
-                        onClick={() => handleVerifySingle(track.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 px-2 py-1 text-[11px] cursor-pointer"
-                        title={track.embedError || 'Verifica disponibilità brano'}
-                      >
-                        {track.embedStatus === 'testing' && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />}
-                        {track.embedStatus === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
-                        {track.embedStatus === 'error' && <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />}
-                        {(!track.embedStatus || track.embedStatus === 'untested') && (
-                          <span className="text-white/55">Test</span>
-                        )}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleVerifySingle(track.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 px-2 py-1 text-[11px] cursor-pointer"
+                      title={track.embedError || 'Verifica disponibilità link YouTube'}
+                    >
+                      {isTestingThis && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />}
+                      {!isTestingThis && track.embedStatus === 'ok' && (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
+                      {!isTestingThis && track.embedStatus === 'error' && (
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                      )}
+                      {!isTestingThis && (!track.embedStatus || track.embedStatus === 'untested') && (
+                        <span className="text-white/55">Test</span>
+                      )}
+                    </button>
                   </div>
                 </div>
 
@@ -3553,6 +3370,11 @@ export function PlaylistEditor({
                     <TrackWaveformCue
                       track={track}
                       onChangeStartTime={(sec) => updateTrack(track.id, { startTime: sec })}
+                      onEmbedError={(_code, msg, blocked) => {
+                        if (blocked) {
+                          updateTrack(track.id, { embedStatus: 'error', embedError: msg });
+                        }
+                      }}
                     />
                   </div>
                 )}
@@ -3560,13 +3382,6 @@ export function PlaylistEditor({
                 {track.embedStatus === 'error' && track.embedError && (
                   <div className="mt-1.5 text-[11px] text-rose-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {track.embedError}
-                  </div>
-                )}
-
-                {missingLocal && (
-                  <div className="mt-1.5 text-[11px] text-amber-300 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> File locale "{track.fileName}" da ricollegare:
-                    caricalo di nuovo dalla scheda MP3 Locali.
                   </div>
                 )}
               </div>

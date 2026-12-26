@@ -123,7 +123,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
         <div className="text-center space-y-1">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-widest text-fuchsia-200">
-            <ShieldCheck className="w-3.5 h-3.5 text-amber-300" /> Account SONGUESS
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-300" /> Account SONGSHOT
           </div>
           <h2 className="font-display text-2xl font-extrabold text-white">
             {mode === 'login' ? 'Accedi al tuo Account' : 'Crea il tuo Account'}

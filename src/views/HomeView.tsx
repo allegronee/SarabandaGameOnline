@@ -51,8 +51,8 @@ import { LegalFooter } from '../components/LegalFooter';
 import { useI18n } from '../i18n/I18nContext';
 import {
   PhoneMockup,
-  SonguessPhoneScreen,
-  type SonguessPhoneScreenId,
+  SongshotPhoneScreen,
+  type SongshotPhoneScreenId,
 } from '../components/PhoneMockup';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { ProfileModal } from '../components/ProfileModal';
@@ -80,16 +80,16 @@ function formatTimeAgo(ts: number): string {
 const HERO_PHONE_PAIRS: Array<{
   id: string;
   label: string;
-  left: SonguessPhoneScreenId;
+  left: SongshotPhoneScreenId;
   leftLabel: string;
-  right: SonguessPhoneScreenId;
+  right: SongshotPhoneScreenId;
   rightLabel: string;
 }> = [
   {
     id: 'play',
     label: '🔴 Buzzer & View',
     left: 'view',
-    leftLabel: 'Modalità View + Audio',
+    leftLabel: 'Modalità View (Live)',
     right: 'buzzer',
     rightLabel: 'Buzzer Live 3D',
   },
@@ -99,7 +99,7 @@ const HERO_PHONE_PAIRS: Array<{
     left: 'playlist',
     leftLabel: 'Scaletta Mobile',
     right: 'director',
-    rightLabel: 'Regia Conduttore',
+    rightLabel: 'Regia Audio YouTube',
   },
   {
     id: 'modes',
@@ -111,7 +111,7 @@ const HERO_PHONE_PAIRS: Array<{
   },
 ];
 
-const MOBILE_SCREEN_TABS: Array<{ id: SonguessPhoneScreenId; label: string }> = [
+const MOBILE_SCREEN_TABS: Array<{ id: SongshotPhoneScreenId; label: string }> = [
   { id: 'buzzer', label: '🔴 Buzzer' },
   { id: 'view', label: '📺 View' },
   { id: 'director', label: '🎤 Regia' },
@@ -139,9 +139,9 @@ export function HomeView({
   const [previewTab, setPreviewTab] = useState<PreviewTabId>('stage');
   const [showcaseLocked, setShowcaseLocked] = useState(false);
   const [showcaseCycleKey, setShowcaseCycleKey] = useState(0);
-  const [demoStyle, setDemoStyle] = useState<'normal' | 'instrumental' | 'reverse'>('reverse');
+  const [demoSpeed, setDemoSpeed] = useState<'1x' | '0.5x' | '1.5x'>('1.5x');
   const [heroPairIndex, setHeroPairIndex] = useState(0);
-  const [heroMobileScreen, setHeroMobileScreen] = useState<SonguessPhoneScreenId>('buzzer');
+  const [heroMobileScreen, setHeroMobileScreen] = useState<SongshotPhoneScreenId>('buzzer');
   const [playerPreviewMode, setPlayerPreviewMode] = useState<'buzzer' | 'view' | 'quiz'>('view');
   const [directorPreviewScreen, setDirectorPreviewScreen] = useState<'director' | 'playlist'>('director');
   const [demoTimelinePct, setDemoTimelinePct] = useState(42);
@@ -220,7 +220,7 @@ export function HomeView({
             </div>
             <div className="leading-tight">
               <div className="font-display text-lg sm:text-xl font-black tracking-wide bg-gradient-to-r from-amber-300 via-fuchsia-300 to-cyan-300 bg-clip-text text-transparent">
-                SONGUESS
+                SONGSHOT
               </div>
               <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/50 hidden sm:block">
                 {t('common.tagline')}
@@ -380,7 +380,7 @@ export function HomeView({
             <h1 className="font-display text-4xl sm:text-5xl xl:text-[3.4rem] font-black leading-[1.08] tracking-tight text-white">
               {t('home.heroTitlePrefix')}{' '}
               <span className="bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-                SONGUESS
+                SONGSHOT
               </span>
               {t('home.heroTitleSuffix')}
             </h1>
@@ -452,9 +452,9 @@ export function HomeView({
               {/* Left Full Smartphone (Tilted Left) */}
               <div className="relative z-10 -mr-10 lg:-mr-12 translate-y-3 hover:z-30 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
                 <PhoneMockup tilt="left">
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen={activeHeroPair.left}
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
@@ -468,9 +468,9 @@ export function HomeView({
               {/* Right Full Smartphone (Tilted Right, Foreground) */}
               <div className="relative z-20 -ml-2 -translate-y-2 hover:z-30 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
                 <PhoneMockup tilt="right" active>
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen={activeHeroPair.right}
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
@@ -512,17 +512,17 @@ export function HomeView({
               <div className="inline-flex items-center gap-1 rounded-xl bg-black/45 border border-white/10 p-1">
                 {(
                   [
-                    { id: 'normal', label: '🎵 Normale', active: 'bg-white/20 text-white' },
-                    { id: 'instrumental', label: '🎹 Strumentale', active: 'bg-pink-500 text-white' },
-                    { id: 'reverse', label: '⏪ Reverse', active: 'bg-violet-500 text-white' },
+                    { id: '1x', label: '🎵 1x Normale', active: 'bg-white/20 text-white' },
+                    { id: '0.5x', label: '🐢 0.5x Slow', active: 'bg-violet-500 text-white' },
+                    { id: '1.5x', label: '🚀 1.5x Turbo', active: 'bg-pink-500 text-white' },
                   ] as const
                 ).map((s) => (
                   <button
                     key={s.id}
                     type="button"
-                    onClick={() => setDemoStyle(s.id)}
+                    onClick={() => setDemoSpeed(s.id)}
                     className={`rounded-lg py-1 px-2.5 text-[10px] font-extrabold cursor-pointer transition ${
-                      demoStyle === s.id ? s.active : 'text-white/60 hover:text-white'
+                      demoSpeed === s.id ? s.active : 'text-white/60 hover:text-white'
                     }`}
                   >
                     {s.label}
@@ -550,9 +550,9 @@ export function HomeView({
                 ))}
               </div>
               <PhoneMockup active>
-                <SonguessPhoneScreen
+                <SongshotPhoneScreen
                   screen={heroMobileScreen}
-                  demoStyle={demoStyle}
+                  demoSpeed={demoSpeed}
                   demoBuzzMs={demoBuzzMs}
                   demoQuizPick={demoQuizPick}
                   demoTimelinePct={demoTimelinePct}
@@ -652,9 +652,9 @@ export function HomeView({
                   </span>
                 </div>
                 <PhoneMockup active>
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen="finale7x30"
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
@@ -708,9 +708,9 @@ export function HomeView({
                     <div className="w-9 h-9 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center text-violet-200">
                       <Volume2 className="w-4 h-4" />
                     </div>
-                    <h3 className="font-display text-base font-extrabold text-white">Effetti & Volume</h3>
+                    <h3 className="font-display text-base font-extrabold text-white">Audio Regia YouTube</h3>
                     <p className="text-xs text-white/70 leading-relaxed">
-                      Brani al contrario, basi senza voce e volume sempre equilibrato.
+                      Audio sempre da una sola sorgente in Regia, velocità 0.5x–2x e Reveal video sincronizzato.
                     </p>
                   </div>
                   <div className="rounded-2xl border border-amber-400/40 bg-amber-950/25 p-3.5 space-y-1.5">
@@ -736,7 +736,7 @@ export function HomeView({
                     {(
                       [
                         { id: 'buzzer', label: '🔴 Buzzer' },
-                        { id: 'view', label: '📺 View + Audio' },
+                        { id: 'view', label: '📺 View Live' },
                         { id: 'quiz', label: '🤖 Quiz Auto' },
                       ] as const
                     ).map((m) => (
@@ -760,9 +760,9 @@ export function HomeView({
                 </div>
 
                 <PhoneMockup active>
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen={playerPreviewMode}
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
@@ -797,7 +797,7 @@ export function HomeView({
                     icon: Tv,
                     color: 'text-amber-300',
                     title: 'Modalità View',
-                    desc: 'Segui il palco, ascolta la musica e prenotati direttamente dal tuo schermo.',
+                    desc: 'Segui il palco live, timer e classifica dal tuo schermo mentre la musica suona in studio.',
                   },
                   {
                     icon: Timer,
@@ -855,9 +855,9 @@ export function HomeView({
                 </div>
 
                 <PhoneMockup active>
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen={directorPreviewScreen}
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
@@ -910,9 +910,9 @@ export function HomeView({
                   </span>
                 </div>
                 <PhoneMockup active>
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen="quiz"
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}
@@ -969,9 +969,9 @@ export function HomeView({
                   </span>
                 </div>
                 <PhoneMockup active>
-                  <SonguessPhoneScreen
+                  <SongshotPhoneScreen
                     screen="playlist"
-                    demoStyle={demoStyle}
+                    demoSpeed={demoSpeed}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
                     demoTimelinePct={demoTimelinePct}

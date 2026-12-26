@@ -437,7 +437,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
 
           <div className="text-center pt-2">
             <div className="font-display text-2xl font-extrabold tracking-wider bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-              BUZZER SONGUESS
+              BUZZER SONGSHOT
             </div>
             <p className="text-xs text-white/65 mt-1">Usa lo smartphone per prenotarti in diretta</p>
           </div>
@@ -638,7 +638,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
                   <div className="flex items-center gap-1.5 font-bold text-xs">
                     <Tv className="w-3.5 h-3.5 text-cyan-300" /> Modalità View
                   </div>
-                  <div className="text-[10px] text-white/55 mt-0.5">Schermo TV + Buzzer</div>
+                  <div className="text-[10px] text-white/55 mt-0.5">Stato palco + Buzzer (no audio)</div>
                 </button>
               </div>
             </div>

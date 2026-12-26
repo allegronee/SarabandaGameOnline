@@ -5,7 +5,7 @@
  * - Export/Import JSON bundle to share custom databases & presets between devices
  */
 
-import type { Track, TrackPlayStyle } from '../types/game';
+import type { PlaybackRate, Track } from '../types/game';
 import { areSameSong, createSongSignature } from '../audio/youtube';
 import { isValidYouTubeId, sanitizeDisplayText } from './cryptoSecurity';
 
@@ -29,14 +29,14 @@ export interface CustomCategoryPreset {
   keywords: string;
   authorName: string;
   createdAt: number;
-  playStyle?: TrackPlayStyle;
-  /** Optional explicit curated track list; when empty, samples dynamically by keywords/tags */
+  playbackRate?: PlaybackRate;
   tracks: Array<{
     title: string;
     artist: string;
     youtubeId: string;
     startTime: number;
-    playStyle?: TrackPlayStyle;
+    durationSeconds?: number;
+    playbackRate?: PlaybackRate;
     pointsMultiplier?: 1 | 2 | 3;
   }>;
 }
@@ -258,17 +258,18 @@ export function createCustomPreset(input: {
   description?: string;
   keywords?: string;
   authorName?: string;
-  playStyle?: TrackPlayStyle;
+  playbackRate?: PlaybackRate;
   tracks?: Track[];
 }): CustomCategoryPreset {
   const ytTracks = (input.tracks || [])
-    .filter((t) => t.source === 'youtube' && t.youtubeId)
+    .filter((t) => Boolean(t.youtubeId))
     .map((t) => ({
       title: t.title,
       artist: t.artist,
-      youtubeId: t.youtubeId!,
+      youtubeId: t.youtubeId,
       startTime: Math.max(0, Math.round(t.startTime || 0)),
-      playStyle: t.playStyle,
+      durationSeconds: t.durationSeconds,
+      playbackRate: t.playbackRate,
       pointsMultiplier: t.pointsMultiplier,
     }));
 
@@ -284,7 +285,7 @@ export function createCustomPreset(input: {
     keywords: input.keywords?.trim() || input.name.trim(),
     authorName: input.authorName?.trim() || 'Giocatore',
     createdAt: Date.now(),
-    playStyle: input.playStyle,
+    playbackRate: input.playbackRate,
     tracks: ytTracks,
   };
 
@@ -513,7 +514,8 @@ export interface CommunityPlaylistTrack {
   artist: string;
   youtubeId: string;
   startTime: number;
-  playStyle?: TrackPlayStyle;
+  durationSeconds?: number;
+  playbackRate?: PlaybackRate;
   pointsMultiplier?: 1 | 2 | 3;
 }
 
@@ -540,7 +542,7 @@ const COMMUNITY_PLAYS_KEY = 'sarabanda_community_plays_v1';
 
 function pickDbTrack(
   dbId: string,
-  overrides?: Partial<Pick<CommunityPlaylistTrack, 'startTime' | 'playStyle' | 'pointsMultiplier'>>
+  overrides?: Partial<Pick<CommunityPlaylistTrack, 'startTime' | 'durationSeconds' | 'playbackRate' | 'pointsMultiplier'>>
 ): CommunityPlaylistTrack {
   const found = BUILT_IN_SONG_DB.find((s) => s.id === dbId);
   if (!found) {
@@ -568,7 +570,7 @@ export const COMMUNITY_CATEGORY_LABELS: Array<{ id: 'all' | 'mine' | CommunityCa
   { id: 'rock', label: 'Rock & Leggende', emoji: '🎸' },
   { id: 'party', label: 'Party & Dance', emoji: '🎉' },
   { id: 'anime_cinema', label: 'Anime, TV & Disney', emoji: '📺' },
-  { id: 'sfida_mix', label: 'Mix / Reverse / Strum.', emoji: '🎛️' },
+  { id: 'sfida_mix', label: 'Mix / Slow / Turbo', emoji: '🎛️' },
   { id: 'mine', label: 'Pubblicate da me', emoji: '⭐' },
 ];
 
@@ -600,25 +602,25 @@ export const BUILT_IN_COMMUNITY_PLAYLISTS: CommunityPlaylist[] = [
   },
   {
     id: 'comm_super_mix',
-    name: 'Super Mix SONGUESS (x2 + Reverse + Strum.)',
+    name: 'Super Mix SONGSHOT (x2 + Slow + Turbo)',
     emoji: '🎛️',
-    description: 'Mix pronto da giocare: brani classici, bonus ⚡ x2, 🎹 Strumentali, ⏪ Reverse e gran finale 🔥 x3!',
+    description: 'Mix pronto da giocare: brani classici, bonus ⚡ x2, 🐢 Slow 0.5x, 🚀 Turbo 1.5x e gran finale 🔥 x3!',
     author: '@MixMaster_IT',
     category: 'sfida_mix',
     difficulty: 'Mix Speciale',
-    tags: ['mix', 'reverse', 'strumentale', 'x2', 'x3'],
+    tags: ['mix', 'slow', 'turbo', 'x2', 'x3'],
     likes: 418,
     plays: 1590,
     accentClass: 'from-amber-950/60 via-fuchsia-950/50 to-violet-950/55 border-amber-400/50',
     tracks: [
-      pickDbTrack('db_80_1', { playStyle: 'normal', pointsMultiplier: 1 }),
-      pickDbTrack('db_it_5', { playStyle: 'normal', pointsMultiplier: 2 }),
-      pickDbTrack('db_rk_1', { playStyle: 'instrumental', pointsMultiplier: 1 }),
-      pickDbTrack('db_dn_1', { playStyle: 'normal', pointsMultiplier: 1 }),
-      pickDbTrack('db_80_2', { playStyle: 'reverse', pointsMultiplier: 2 }),
-      pickDbTrack('db_pop_2', { playStyle: 'instrumental', pointsMultiplier: 2 }),
-      pickDbTrack('db_it_1', { playStyle: 'reverse', pointsMultiplier: 2 }),
-      pickDbTrack('db_rk_2', { playStyle: 'normal', pointsMultiplier: 3 }),
+      pickDbTrack('db_80_1', { playbackRate: 1, pointsMultiplier: 1 }),
+      pickDbTrack('db_it_5', { playbackRate: 1, pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_1', { playbackRate: 0.5, pointsMultiplier: 2 }),
+      pickDbTrack('db_dn_1', { playbackRate: 1, pointsMultiplier: 1 }),
+      pickDbTrack('db_80_2', { playbackRate: 1.5, pointsMultiplier: 2 }),
+      pickDbTrack('db_pop_2', { playbackRate: 0.75, pointsMultiplier: 2 }),
+      pickDbTrack('db_it_1', { playbackRate: 1, durationSeconds: 10, pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_2', { playbackRate: 1, pointsMultiplier: 3 }),
     ],
   },
   {
@@ -746,48 +748,48 @@ export const BUILT_IN_COMMUNITY_PLAYLISTS: CommunityPlaylist[] = [
   },
   {
     id: 'comm_reverse_challenge',
-    name: 'Sfida Reverse Impossibile',
-    emoji: '⏪',
-    description: '8 grandi hit riprodotte al contrario: solo i veri esperti riescono a riconoscerle!',
-    author: '@ReverseKing',
+    name: 'Sfida Slow Motion 0.5x',
+    emoji: '🐢',
+    description: '8 grandi hit rallentate a metà velocità (0.5x): solo i veri esperti riescono a riconoscerle!',
+    author: '@SlowMaster',
     category: 'sfida_mix',
     difficulty: 'Difficile',
-    tags: ['reverse', 'sfida', 'difficile'],
+    tags: ['slow', 'sfida', 'difficile'],
     likes: 215,
     plays: 690,
     accentClass: 'from-violet-950/65 via-indigo-950/50 to-fuchsia-950/50 border-violet-400/50',
     tracks: [
-      pickDbTrack('db_80_1', { playStyle: 'reverse', pointsMultiplier: 1 }),
-      pickDbTrack('db_it_4', { playStyle: 'reverse', pointsMultiplier: 1 }),
-      pickDbTrack('db_rk_2', { playStyle: 'reverse', pointsMultiplier: 2 }),
-      pickDbTrack('db_80_6', { playStyle: 'reverse', pointsMultiplier: 1 }),
-      pickDbTrack('db_dn_1', { playStyle: 'reverse', pointsMultiplier: 2 }),
-      pickDbTrack('db_it_6', { playStyle: 'reverse', pointsMultiplier: 1 }),
-      pickDbTrack('db_pop_1', { playStyle: 'reverse', pointsMultiplier: 2 }),
-      pickDbTrack('db_rk_1', { playStyle: 'reverse', pointsMultiplier: 3 }),
+      pickDbTrack('db_80_1', { playbackRate: 0.5, pointsMultiplier: 1 }),
+      pickDbTrack('db_it_4', { playbackRate: 0.5, pointsMultiplier: 1 }),
+      pickDbTrack('db_rk_2', { playbackRate: 0.5, pointsMultiplier: 2 }),
+      pickDbTrack('db_80_6', { playbackRate: 0.75, pointsMultiplier: 1 }),
+      pickDbTrack('db_dn_1', { playbackRate: 0.5, pointsMultiplier: 2 }),
+      pickDbTrack('db_it_6', { playbackRate: 0.75, pointsMultiplier: 1 }),
+      pickDbTrack('db_pop_1', { playbackRate: 0.5, pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_1', { playbackRate: 0.5, pointsMultiplier: 3 }),
     ],
   },
   {
     id: 'comm_instrumental_pro',
-    name: 'Orecchio Assoluto (Solo Strumentale)',
-    emoji: '🎹',
-    description: 'Solo strumenti senza voce: riconosci la canzone da chitarre, bassi e synth!',
-    author: '@MaestroAudio',
+    name: 'Sfida Turbo 1.5x / 2x',
+    emoji: '🚀',
+    description: 'Ritmo folle accelerato a 1.5x e 2x: riconosci il pezzo prima dello stop automatico!',
+    author: '@TurboBeat',
     category: 'sfida_mix',
     difficulty: 'Difficile',
-    tags: ['strumentale', 'senza voce', 'sfida'],
+    tags: ['turbo', 'veloce', 'sfida'],
     likes: 179,
     plays: 540,
     accentClass: 'from-pink-950/65 via-fuchsia-950/45 to-indigo-950/50 border-pink-400/50',
     tracks: [
-      pickDbTrack('db_80_2', { playStyle: 'instrumental', pointsMultiplier: 1 }),
-      pickDbTrack('db_rk_10', { playStyle: 'instrumental', pointsMultiplier: 1 }),
-      pickDbTrack('db_it_1', { playStyle: 'instrumental', pointsMultiplier: 1 }),
-      pickDbTrack('db_pop_3', { playStyle: 'instrumental', pointsMultiplier: 2 }),
-      pickDbTrack('db_dn_4', { playStyle: 'instrumental', pointsMultiplier: 1 }),
-      pickDbTrack('db_it_2', { playStyle: 'instrumental', pointsMultiplier: 2 }),
-      pickDbTrack('db_rk_5', { playStyle: 'instrumental', pointsMultiplier: 2 }),
-      pickDbTrack('db_80_8', { playStyle: 'instrumental', pointsMultiplier: 2 }),
+      pickDbTrack('db_80_2', { playbackRate: 1.5, pointsMultiplier: 1 }),
+      pickDbTrack('db_rk_10', { playbackRate: 1.5, pointsMultiplier: 1 }),
+      pickDbTrack('db_it_1', { playbackRate: 1.5, pointsMultiplier: 1 }),
+      pickDbTrack('db_pop_3', { playbackRate: 2, pointsMultiplier: 2 }),
+      pickDbTrack('db_dn_4', { playbackRate: 1.5, pointsMultiplier: 1 }),
+      pickDbTrack('db_it_2', { playbackRate: 1.5, pointsMultiplier: 2 }),
+      pickDbTrack('db_rk_5', { playbackRate: 2, pointsMultiplier: 2 }),
+      pickDbTrack('db_80_8', { playbackRate: 2, pointsMultiplier: 2 }),
     ],
   },
   {
@@ -899,21 +901,25 @@ export function publishCommunityPlaylist(input: {
   tracks: Track[];
 }): CommunityPlaylist | null {
   const ytTracks: CommunityPlaylistTrack[] = input.tracks
-    .filter((t) => t.source === 'youtube' && isValidYouTubeId(t.youtubeId))
+    .filter((t) => isValidYouTubeId(t.youtubeId))
     .slice(0, 60)
     .map((t) => ({
       title: sanitizeDisplayText(t.title, 120, 'Brano'),
       artist: sanitizeDisplayText(t.artist, 80, 'Artista'),
-      youtubeId: t.youtubeId!,
+      youtubeId: t.youtubeId,
       startTime: Math.max(0, Math.min(3600, Math.round(t.startTime || 0))),
-      playStyle: t.playStyle,
+      durationSeconds: t.durationSeconds,
+      playbackRate: t.playbackRate,
       pointsMultiplier: t.pointsMultiplier,
     }));
 
   if (ytTracks.length === 0) return null;
 
   const hasSpecial = ytTracks.some(
-    (t) => (t.playStyle && t.playStyle !== 'normal') || (t.pointsMultiplier ?? 1) > 1
+    (t) =>
+      (t.playbackRate && t.playbackRate !== 1) ||
+      Boolean(t.durationSeconds) ||
+      (t.pointsMultiplier ?? 1) > 1
   );
 
   const safeAuthor = sanitizeDisplayText(input.author, 24, 'Giocatore').replace(/^@+/, '');

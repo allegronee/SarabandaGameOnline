@@ -1,40 +1,32 @@
-export type TrackSource = 'youtube' | 'local';
+export type EmbedStatus = 'untested' | 'ok' | 'error';
 
-export type EmbedStatus = 'untested' | 'testing' | 'ok' | 'error';
+export const SUPPORTED_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+export type PlaybackRate = (typeof SUPPORTED_PLAYBACK_RATES)[number];
 
-export type TrackPlayStyle = 'normal' | 'instrumental' | 'reverse';
-
+/**
+ * Lightweight track metadata ONLY (100% YouTube IFrame API compliant — zero audio files or streams stored).
+ */
 export interface Track {
   id: string;
   title: string;
   artist: string;
-  source: TrackSource;
-  /** For YouTube tracks */
-  youtubeId?: string;
+  /** Official 11-character YouTube video ID */
+  youtubeId: string;
   youtubeUrl?: string;
-  /** For local audio tracks (ObjectURL, valid for current browser session) */
-  localUrl?: string;
-  fileName?: string;
-  /** Start offset in seconds */
+  /** Start offset in seconds (startSeconds) */
   startTime: number;
-  /** Optional known duration in seconds (used for smart auto start-time) */
-  durationSec?: number;
-  /** Optional embed verification state for YouTube */
-  embedStatus?: EmbedStatus;
-  embedError?: string;
-  /** Per-track playback style (used in Custom Mix mode or as explicit per-track override) */
-  playStyle?: TrackPlayStyle;
+  /** Optional round clip duration limit in seconds (auto-stops on Regia after PLAYING + durationSeconds) */
+  durationSeconds?: number;
+  /** Optional total YouTube video length in seconds (for timeline UI) */
+  videoDurationSec?: number;
+  /** Native YouTube IFrame API playback rate during guessing (always reset to 1 on REVEAL) */
+  playbackRate?: PlaybackRate;
   /** Per-track points multiplier (1 = normal, 2 = Punti x2, 3 = Punti x3) */
   pointsMultiplier?: 1 | 2 | 3;
-  /** Auto-extracted instrumental/karaoke YouTube ID for Modalità Strumentale */
-  instrumentalYoutubeId?: string;
-  /** Auto-extraction status for Modalità Strumentale */
-  instrumentalStatus?: 'idle' | 'searching' | 'ready' | 'dsp' | 'unavailable';
-  /** Auto-extracted reversed YouTube ID for Modalità Reverse */
-  reverseYoutubeId?: string;
-  /** Auto-extraction status for Modalità Reverse */
-  reverseStatus?: 'idle' | 'searching' | 'ready' | 'pcm' | 'step';
-  /** Optional custom year or hint */
+  /** Optional embed verification status (populated via onError 101/150 or oEmbed check) */
+  embedStatus?: EmbedStatus;
+  embedError?: string;
+  /** Optional year or hint */
   year?: string;
 }
 
@@ -43,8 +35,8 @@ export type RoundType = 'classic' | '7x30';
 export type GameModeId =
   | 'classic'
   | 'custom'
-  | 'instrumental'
-  | 'reverse'
+  | 'slow'
+  | 'turbo'
   | 'speed'
   | 'hardcore'
   | 'blitz'
@@ -71,14 +63,14 @@ export interface RoomRules {
 
 export type GamePhase =
   | 'lobby'
-  | 'ready'       // Track loaded, waiting for Play
-  | 'playing'     // Audio playing, buzzers open
-  | 'buzzed'      // A player buzzed, waiting for answer (or auto-mode choice)
-  | 'wrong_pause' // A player answered wrong; cartoon popup shown, waiting to resume
-  | 'all_wrong'   // All players answered wrong; cartoon popup shown, ready for next track
-  | 'revealed'    // Answer revealed (show title/artist/YouTube video)
+  | 'ready'       // Track loaded, waiting for Regia Play click
+  | 'playing'     // Audio playing on Regia, buzzers open (ZERO YouTube iframe on TV/Players!)
+  | 'buzzed'      // A player buzzed (Regia player paused), waiting for answer
+  | 'wrong_pause' // A player answered wrong; waiting to resume
+  | 'all_wrong'   // All players answered wrong; ready for reveal or next track
+  | 'revealed'    // Answer revealed (TV mounts visible official YouTube player synced to Regia!)
   | '7x30_ready'  // Finalist selected, 7 tracks queued, waiting to start 30s
-  | '7x30_active' // 30s timer running
+  | '7x30_active' // 30s timer running (audio exclusively from Regia)
   | '7x30_won'    // All 7 guessed within 30s!
   | '7x30_lost';  // Time expired before all 7 were guessed
 
@@ -100,6 +92,8 @@ export interface QuizChoice {
 
 export interface Slot7x30 {
   trackId: string;
+  youtubeId: string;
+  startTime: number;
   title: string;
   artist: string;
   status: 'pending' | 'active' | 'guessed' | 'passed';
@@ -110,41 +104,40 @@ export interface BuzzTimingEntry {
   playerName: string;
   playerAvatar: string;
   playerColor: string;
-  /** Milliseconds elapsed from actual audio start (or resume) to buzz */
+  /** Milliseconds elapsed from round start/resume to buzz */
   reactionMs: number;
-  /** Milliseconds behind the first player who buzzed (0 for the winner) */
+  /** Milliseconds behind the first player who buzzed (0 for winner) */
   deltaFromFirstMs: number;
   pingMs?: number;
   accepted: boolean;
 }
 
-/** Spoiler-free audio sync state so Modalità View players can hear the song on their own device */
-export interface PlaybackSyncState {
-  trackId: string;
-  source: TrackSource;
-  /** YouTube ID only (NEVER title/artist!) for hidden synchronized audio playback */
-  youtubeId?: string;
-  startTime: number;
-  /** Known track duration in seconds (if available from player/metadata) */
-  durationSec?: number;
-  /** Playback position in seconds when this update was emitted */
-  positionSec: number;
+/**
+ * Reveal video synchronization payload sent from Regia -> TV ONLY when phase === 'revealed'.
+ * TV mounts the official visible YouTube player muted (default) or with audio (if audioOnTv=true).
+ */
+export interface RevealSyncState {
+  videoId: string;
+  currentTime: number;
+  /** Epoch ms when currentTime was sampled (used for latency compensation) */
+  sentAt: number;
+  /** False = Regia continues uninterrupted audio & TV is muted; True = Regia pauses & TV plays audio */
+  audioOnTv: boolean;
   isPlaying: boolean;
-  /** Increments on explicit track load, restart, or live seek */
   seq: number;
 }
 
 export interface ActiveRoundModifiers {
-  playStyle: TrackPlayStyle;
+  playbackRate: PlaybackRate;
+  durationSeconds?: number;
   pointsMultiplier: 1 | 2 | 3;
 }
 
-/** Public state broadcasted to smartphones (NO SPOILERS while playing!) */
+/** Public state broadcasted to TV & Player smartphones (NO YouTube IDs & NO spoilers before Reveal!) */
 export interface PublicGameState {
   roomCode: string;
   controlMode: ControlMode;
   rules: RoomRules;
-  /** Effective playback style & multiplier for the current track (no spoilers!) */
   activeRound?: ActiveRoundModifiers;
   roundType: RoundType;
   phase: GamePhase;
@@ -152,10 +145,13 @@ export interface PublicGameState {
   playerStreaks: Record<string, number>;
   trackIndex: number;
   totalTracks: number;
+  /** Reported live by Regia (sole audio source during guessing) */
   isAudioPlaying: boolean;
   isAudioBuffering: boolean;
-  /** Synchronized audio state for Modalità View (zero spoilers) */
-  playbackSync?: PlaybackSyncState | null;
+  /** Whether a Regia device is currently connected to play audio */
+  directorConnected: boolean;
+  /** Current playback progress in seconds reported by Regia (for UI bar/timer only) */
+  roundElapsedSec?: number;
   buzzedPlayerId: string | null;
   buzzedReactionMs: number | null;
   lockedPlayerIds: string[];
@@ -170,14 +166,15 @@ export interface PublicGameState {
     reactionMs?: number;
     message?: string;
   } | null;
-  /** Only populated in phase === 'revealed' or 'all_wrong' */
+  /** Populated ONLY in phase === 'revealed' or 'all_wrong' */
   revealedTrack: {
     title: string;
     artist: string;
-    source: TrackSource;
-    youtubeId?: string;
+    youtubeId: string;
   } | null;
-  /** Auto mode multiple-choice options sent when buzzed or active in 7x30 */
+  /** Populated ONLY in phase === 'revealed' to mount the visible YouTube player on TV */
+  revealSync?: RevealSyncState | null;
+  /** Auto mode multiple-choice options */
   quizChoices: QuizChoice[] | null;
   /** 7x30 public progress (titles hidden until guessed or finished) */
   state7x30: {
@@ -201,36 +198,38 @@ export interface DirectorSecretState {
     id: string;
     title: string;
     artist: string;
-    source: TrackSource;
     startTime: number;
-    youtubeId?: string;
-    durationSec?: number;
-    playStyle?: TrackPlayStyle;
+    youtubeId: string;
+    durationSeconds?: number;
+    videoDurationSec?: number;
+    playbackRate?: PlaybackRate;
     pointsMultiplier?: 1 | 2 | 3;
-    instrumentalStatus?: Track['instrumentalStatus'];
-    reverseStatus?: Track['reverseStatus'];
+    embedStatus?: EmbedStatus;
+    embedError?: string;
   } | null;
   upcomingTracks: Array<{
     index: number;
     id: string;
     title: string;
     artist: string;
-    source: TrackSource;
     startTime: number;
-    youtubeId?: string;
-    durationSec?: number;
-    playStyle?: TrackPlayStyle;
+    youtubeId: string;
+    durationSeconds?: number;
+    videoDurationSec?: number;
+    playbackRate?: PlaybackRate;
     pointsMultiplier?: 1 | 2 | 3;
+    embedStatus?: EmbedStatus;
+    embedError?: string;
   }>;
   slots7x30Secret: Slot7x30[] | null;
   isAudioPlaying: boolean;
   isAudioBuffering: boolean;
   showVideoOnReveal: boolean;
-  showTitlesOnHost: boolean;
-  volume: number;
+  /** Toggle: when true, Regia pauses at Reveal and transfers audio playback to the TV */
+  passAudioToTvOnReveal: boolean;
   sfxMuted: boolean;
-  /** Reaction time in ms of the currently buzzed player */
+  /** Incremented when TV/Host requests Regia to restart or seek */
+  directorCommandSeq: number;
   buzzedReactionMs: number | null;
-  /** Ordered buzz timings for the current turn (photo-finish in ms) */
   buzzTimings: BuzzTimingEntry[];
 }

@@ -1,6 +1,12 @@
-import type { GameModeId, RoomRules, ScoringModeId, Track, TrackPlayStyle } from '../types/game';
+import type {
+  GameModeId,
+  PlaybackRate,
+  RoomRules,
+  ScoringModeId,
+  Track,
+} from '../types/game';
 
-export type GameModeCategory = 'standard' | 'audio' | 'challenge' | 'custom';
+export type GameModeCategory = 'standard' | 'speed' | 'challenge' | 'custom';
 
 export interface GameModeOption {
   id: GameModeId;
@@ -9,10 +15,10 @@ export interface GameModeOption {
   emoji: string;
   shortDesc: string;
   suggestedScoringModes: ScoringModeId[];
-  /** Optional round time limit in seconds */
+  /** Optional round clip duration limit in seconds (auto-stops Regia YouTube player) */
   timeLimitSec?: number;
-  isInstrumental?: boolean;
-  isReverse?: boolean;
+  /** Default native YouTube IFrame API playbackRate during guessing (reset to 1 at Reveal) */
+  defaultPlaybackRate?: PlaybackRate;
 }
 
 export interface ScoringModeOption {
@@ -38,34 +44,35 @@ export const GAME_MODE_OPTIONS: GameModeOption[] = [
     category: 'standard',
     label: 'Classica',
     emoji: '🎵',
-    shortDesc: 'Regole TV standard: 1 tentativo a giocatore per brano',
+    shortDesc: 'Regole classiche: 1 tentativo a giocatore per brano a velocità normale',
     suggestedScoringModes: ['standard'],
+    defaultPlaybackRate: 1,
   },
   {
     id: 'custom',
     category: 'custom',
     label: 'Personalizzata (Mix)',
     emoji: '🎛️',
-    shortDesc: 'Decidi brano per brano: Normale, Punti x2/x3, Strumentale o Reverse!',
+    shortDesc: 'Imposta per ogni brano velocità (0.5x–2x), durata clip e bonus x2/x3',
     suggestedScoringModes: ['speed_bonus'],
   },
   {
-    id: 'instrumental',
-    category: 'audio',
-    label: 'Strumentale',
-    emoji: '🎹',
-    shortDesc: 'Solo base musicale senza voce — video originale alla rivelazione',
+    id: 'slow',
+    category: 'speed',
+    label: 'Slow Motion (0.5x)',
+    emoji: '🐢',
+    shortDesc: 'Brani rallentati a 0.5x durante il turno — velocità normale 1x alla rivelazione',
     suggestedScoringModes: ['first_try'],
-    isInstrumental: true,
+    defaultPlaybackRate: 0.5,
   },
   {
-    id: 'reverse',
-    category: 'audio',
-    label: 'Reverse',
-    emoji: '⏪',
-    shortDesc: 'Canzoni riprodotte al contrario: chi riesce a riconoscerle?',
-    suggestedScoringModes: ['first_try'],
-    isReverse: true,
+    id: 'turbo',
+    category: 'speed',
+    label: 'Turbo (1.5x)',
+    emoji: '🚀',
+    shortDesc: 'Brani accelerati a 1.5x durante il turno — velocità normale 1x alla rivelazione',
+    suggestedScoringModes: ['speed_bonus'],
+    defaultPlaybackRate: 1.5,
   },
   {
     id: 'speed',
@@ -74,6 +81,7 @@ export const GAME_MODE_OPTIONS: GameModeOption[] = [
     emoji: '⚡',
     shortDesc: 'Sfida sui riflessi: più sei rapido al buzzer, più punti guadagni',
     suggestedScoringModes: ['speed_bonus'],
+    defaultPlaybackRate: 1,
   },
   {
     id: 'hardcore',
@@ -82,24 +90,27 @@ export const GAME_MODE_OPTIONS: GameModeOption[] = [
     emoji: '💀',
     shortDesc: 'Alta tensione: chi sbaglia perde metà punti base',
     suggestedScoringModes: ['penalty'],
+    defaultPlaybackRate: 1,
   },
   {
     id: 'blitz',
     category: 'challenge',
     label: 'Blitz 15s',
     emoji: '⏱️',
-    shortDesc: 'Solo 15 secondi per riconoscere ogni canzone prima del KO',
+    shortDesc: 'Clip automatica di 15 secondi per riconoscere la canzone prima dello stop',
     suggestedScoringModes: ['speed_bonus'],
     timeLimitSec: 15,
+    defaultPlaybackRate: 1,
   },
   {
     id: 'flash',
     category: 'challenge',
     label: 'Flash 5s',
     emoji: '💥',
-    shortDesc: 'Sfida estrema: solo 5 secondi di musica per indovinare!',
+    shortDesc: 'Sfida estrema: solo 5 secondi di musica prima dello stop automatico!',
     suggestedScoringModes: ['speed_bonus', 'first_try'],
     timeLimitSec: 5,
+    defaultPlaybackRate: 1,
   },
   {
     id: 'one_shot',
@@ -108,15 +119,17 @@ export const GAME_MODE_OPTIONS: GameModeOption[] = [
     emoji: '🎯',
     shortDesc: 'Al primo errore il round finisce subito: nessuna seconda chance!',
     suggestedScoringModes: ['penalty', 'first_try'],
+    defaultPlaybackRate: 1,
   },
   {
     id: 'chorus_rush',
     category: 'challenge',
     label: 'Solo Ritornello',
     emoji: '🔥',
-    shortDesc: 'Ritmo serrato da 12s partendo dal cuore/ritornello del brano',
+    shortDesc: 'Ritmo serrato da 12s partendo dal cuore del brano',
     suggestedScoringModes: ['speed_bonus', 'streak'],
     timeLimitSec: 12,
+    defaultPlaybackRate: 1,
   },
 ];
 
@@ -139,101 +152,122 @@ export const SCORING_MODE_OPTIONS: ScoringModeOption[] = [
     id: 'speed_bonus',
     label: 'Bonus Velocità',
     emoji: '⚡',
-    shortDesc: 'Extra fino a +100% se ti prenoti in <2s / <4s / <7s',
+    shortDesc: 'Fino al +100% di punti extra se prenoti nei primi secondi',
     badgeText: 'fino a +100%',
   },
   {
     id: 'streak',
     label: 'Serie (Streak)',
-    emoji: '📈',
-    shortDesc: '+50% extra per ogni risposta esatta consecutiva',
+    emoji: '🎯',
+    shortDesc: 'Risposte esatte consecutive moltiplicano il punteggio (+50% / serie)',
     badgeText: '+50% / serie',
   },
   {
     id: 'comeback',
     label: 'Rimonta',
     emoji: '🚀',
-    shortDesc: '+50% extra se chi indovina non è 1° in classifica',
-    badgeText: '+50% underdog',
+    shortDesc: 'Chi è staccato dal leader guadagna fino a +50% per ribaltare la partita',
+    badgeText: '+50% rimonta',
   },
   {
     id: 'first_try',
     label: 'Primo Colpo',
     emoji: '💎',
-    shortDesc: '+35% bonus se indovini al primo tentativo del round',
+    shortDesc: '+35% extra se indovini al primo tentativo prima di qualsiasi errore',
     badgeText: '+35% 1° tiro',
   },
 ];
 
 export const QUICK_RULE_PRESETS: QuickRulePreset[] = [
   {
-    id: 'tv_classic',
-    label: 'Serata TV',
-    emoji: '🎵',
+    id: 'party',
+    label: 'Serata Amici',
+    emoji: '🎉',
     gameMode: 'classic',
-    scoringModes: ['standard'],
+    scoringModes: ['speed_bonus', 'streak'],
     basePoints: 100,
   },
   {
-    id: 'custom_party',
+    id: 'custom_mix',
     label: 'Mix Personalizzato',
     emoji: '🎛️',
     gameMode: 'custom',
-    scoringModes: ['speed_bonus', 'comeback'],
+    scoringModes: ['speed_bonus', 'first_try'],
     basePoints: 100,
   },
   {
-    id: 'pro_challenge',
-    label: 'Sfida Pro',
-    emoji: '⚡',
-    gameMode: 'speed',
-    scoringModes: ['speed_bonus', 'penalty', 'streak'],
-    basePoints: 100,
-  },
-  {
-    id: 'instrumental_night',
-    label: 'Solo Strumentali',
-    emoji: '🎹',
-    gameMode: 'instrumental',
-    scoringModes: ['first_try', 'comeback'],
-    basePoints: 100,
-  },
-  {
-    id: 'reverse_madness',
-    label: 'Reverse Challenge',
-    emoji: '⏪',
-    gameMode: 'reverse',
+    id: 'slow_challenge',
+    label: 'Sfida Slow 0.5x',
+    emoji: '🐢',
+    gameMode: 'slow',
     scoringModes: ['first_try', 'streak'],
-    basePoints: 200,
+    basePoints: 150,
+  },
+  {
+    id: 'turbo_challenge',
+    label: 'Sfida Turbo 1.5x',
+    emoji: '🚀',
+    gameMode: 'turbo',
+    scoringModes: ['speed_bonus', 'first_try'],
+    basePoints: 150,
+  },
+  {
+    id: 'flash_pro',
+    label: 'Flash 5s Pro',
+    emoji: '💥',
+    gameMode: 'flash',
+    scoringModes: ['speed_bonus', 'penalty', 'first_try'],
+    basePoints: 150,
+  },
+  {
+    id: 'comeback_chaos',
+    label: 'Rimonta Folle',
+    emoji: '🔥',
+    gameMode: 'blitz',
+    scoringModes: ['streak', 'comeback', 'penalty'],
+    basePoints: 100,
   },
 ];
 
-export function normalizeScoringModes(modes?: ScoringModeId[] | null, fallback?: ScoringModeId): ScoringModeId[] {
-  const validIds = new Set<string>(SCORING_MODE_OPTIONS.map((o) => o.id));
-  const raw = Array.isArray(modes) && modes.length > 0 ? modes : fallback ? [fallback] : ['standard'];
-  const unique = Array.from(new Set(raw.filter((m): m is ScoringModeId => validIds.has(m))));
-  if (unique.length === 0) return ['standard'];
-  if (unique.length > 1 && unique.includes('standard')) {
-    return unique.filter((m) => m !== 'standard');
+export function normalizeScoringModes(modes?: ScoringModeId[], fallbackPrimary?: ScoringModeId): ScoringModeId[] {
+  const validIds = new Set<ScoringModeId>(SCORING_MODE_OPTIONS.map((o) => o.id));
+  const raw = Array.isArray(modes) ? modes.filter((m): m is ScoringModeId => validIds.has(m)) : [];
+  const unique = Array.from(new Set(raw));
+  if (unique.length === 0) {
+    return [fallbackPrimary && validIds.has(fallbackPrimary) ? fallbackPrimary : 'standard'];
   }
-  return unique;
-}
-
-export function toggleScoringModeInList(current: ScoringModeId[], target: ScoringModeId): ScoringModeId[] {
-  const normalized = normalizeScoringModes(current);
-  if (target === 'standard') {
-    return ['standard'];
-  }
-  const withoutStandard = normalized.filter((m) => m !== 'standard');
-  if (withoutStandard.includes(target)) {
-    const next = withoutStandard.filter((m) => m !== target);
-    return next.length > 0 ? next : ['standard'];
-  }
-  return [...withoutStandard, target];
+  const nonStandard = unique.filter((m) => m !== 'standard');
+  return nonStandard.length > 0 ? nonStandard : ['standard'];
 }
 
 export function getActiveScoringModes(rules: Pick<RoomRules, 'scoringMode' | 'scoringModes'>): ScoringModeId[] {
   return normalizeScoringModes(rules.scoringModes, rules.scoringMode);
+}
+
+export function toggleScoringModeInList(current: ScoringModeId[], id: ScoringModeId): ScoringModeId[] {
+  if (id === 'standard') return ['standard'];
+  const withoutStandard = current.filter((m) => m !== 'standard');
+  if (withoutStandard.includes(id)) {
+    const next = withoutStandard.filter((m) => m !== id);
+    return next.length > 0 ? next : ['standard'];
+  }
+  return [...withoutStandard, id];
+}
+
+export function getModeTimeLimitSec(mode: GameModeId): number | null {
+  return GAME_MODE_OPTIONS.find((m) => m.id === mode)?.timeLimitSec ?? null;
+}
+
+export function getDefaultRoomRules(gameMode: GameModeId = 'classic'): RoomRules {
+  const meta = getGameModeMeta(gameMode);
+  const scoringModes = normalizeScoringModes(meta.suggestedScoringModes);
+  return {
+    gameMode,
+    scoringMode: scoringModes[0],
+    scoringModes,
+    basePoints: 100,
+    blitzSeconds: meta.timeLimitSec ?? 15,
+  };
 }
 
 export function getGameModeMeta(id: GameModeId): GameModeOption {
@@ -246,167 +280,156 @@ export function getScoringModeMeta(id: ScoringModeId): ScoringModeOption {
 
 export function formatScoringComboLabel(rules: Pick<RoomRules, 'scoringMode' | 'scoringModes'>): string {
   const active = getActiveScoringModes(rules);
-  return active
-    .map((id) => {
-      const meta = getScoringModeMeta(id);
-      return `${meta.emoji} ${meta.label}`;
-    })
-    .join(' + ');
-}
-
-export function getModeTimeLimitSec(gameMode: GameModeId): number | null {
-  const meta = getGameModeMeta(gameMode);
-  return typeof meta.timeLimitSec === 'number' && meta.timeLimitSec > 0 ? meta.timeLimitSec : null;
+  if (active.length === 1) return getScoringModeMeta(active[0]).label;
+  return active.map((id) => getScoringModeMeta(id).label).join(' + ');
 }
 
 /**
- * Resolves the effective play style and points multiplier for a given track without any rule conflicts.
- * - Room modes 'instrumental' / 'reverse' apply globally (unless track explicitly overrides in 'custom').
- * - In 'custom' (or any normal mode where user set per-track overrides), track.playStyle & track.pointsMultiplier apply cleanly.
+ * Resolves effective playbackRate, clip durationSeconds, and pointsMultiplier for a track.
+ * Always uses native YouTube IFrame API parameters (`0.5 | 0.75 | 1 | 1.25 | 1.5 | 2`).
  */
-export function resolveEffectiveTrackRound(
-  gameMode: GameModeId,
-  track: Pick<Track, 'playStyle' | 'pointsMultiplier'> | null | undefined
-): { playStyle: TrackPlayStyle; pointsMultiplier: 1 | 2 | 3 } {
-  const mult: 1 | 2 | 3 =
-    track?.pointsMultiplier === 3 ? 3 : track?.pointsMultiplier === 2 ? 2 : 1;
+export function resolveTrackRoundModifiers(
+  track: Pick<Track, 'playbackRate' | 'durationSeconds' | 'pointsMultiplier'> | null | undefined,
+  rules: Pick<RoomRules, 'gameMode'>
+): { playbackRate: PlaybackRate; durationSeconds?: number; pointsMultiplier: 1 | 2 | 3 } {
+  const modeMeta = getGameModeMeta(rules.gameMode);
+  const multiplier: 1 | 2 | 3 = track?.pointsMultiplier === 3 ? 3 : track?.pointsMultiplier === 2 ? 2 : 1;
 
-  if (gameMode === 'instrumental') {
-    return { playStyle: 'instrumental', pointsMultiplier: mult };
+  let playbackRate: PlaybackRate = 1;
+  if (rules.gameMode === 'slow') {
+    playbackRate = track?.playbackRate && track.playbackRate < 1 ? track.playbackRate : 0.5;
+  } else if (rules.gameMode === 'turbo') {
+    playbackRate = track?.playbackRate && track.playbackRate > 1 ? track.playbackRate : 1.5;
+  } else if (track?.playbackRate) {
+    playbackRate = track.playbackRate;
+  } else if (modeMeta.defaultPlaybackRate) {
+    playbackRate = modeMeta.defaultPlaybackRate;
   }
-  if (gameMode === 'reverse') {
-    return { playStyle: 'reverse', pointsMultiplier: mult };
-  }
-  const style: TrackPlayStyle =
-    track?.playStyle === 'instrumental' || track?.playStyle === 'reverse'
-      ? track.playStyle
-      : 'normal';
-  return { playStyle: style, pointsMultiplier: mult };
+
+  const durationSeconds =
+    track?.durationSeconds && track.durationSeconds > 0
+      ? track.durationSeconds
+      : modeMeta.timeLimitSec;
+
+  return { playbackRate, durationSeconds, pointsMultiplier: multiplier };
 }
 
-/** Assigns a fun Custom Mix across a playlist (Normal, Punti x2, Instrumental, Reverse, Finale x2) */
-export function buildRandomCustomMix<T extends { playStyle?: TrackPlayStyle; pointsMultiplier?: 1 | 2 | 3 }>(
-  tracks: T[]
-): T[] {
-  if (tracks.length === 0) return tracks;
-  const pattern: Array<{ playStyle: TrackPlayStyle; pointsMultiplier: 1 | 2 | 3 }> = [
-    { playStyle: 'normal', pointsMultiplier: 1 },
-    { playStyle: 'normal', pointsMultiplier: 2 },
-    { playStyle: 'instrumental', pointsMultiplier: 1 },
-    { playStyle: 'normal', pointsMultiplier: 1 },
-    { playStyle: 'reverse', pointsMultiplier: 2 },
-    { playStyle: 'normal', pointsMultiplier: 2 },
-    { playStyle: 'reverse', pointsMultiplier: 1 },
-    { playStyle: 'instrumental', pointsMultiplier: 2 },
-  ];
-
-  // Shuffle pattern lightly for freshness while keeping track #1 approachable (Normal) and last track x2
-  const shuffled = [...pattern].sort(() => Math.random() - 0.5);
-
+/** Assigns a fun Custom Mix across a playlist using ONLY native YouTube speed, clip duration & x2/x3 multipliers */
+export function buildRandomCustomMix(tracks: Track[]): Track[] {
   return tracks.map((t, idx) => {
-    if (idx === 0) {
-      return { ...t, playStyle: 'normal' as TrackPlayStyle, pointsMultiplier: 1 as const };
+    const mod = idx % 6;
+    if (idx === tracks.length - 1 && tracks.length >= 4) {
+      return { ...t, playbackRate: 1, pointsMultiplier: 3 as const, durationSeconds: undefined };
     }
-    if (idx === tracks.length - 1 && tracks.length >= 3) {
-      return {
-        ...t,
-        playStyle: (Math.random() < 0.35 ? 'reverse' : 'normal') as TrackPlayStyle,
-        pointsMultiplier: 2 as const,
-      };
+    if (mod === 1) {
+      return { ...t, playbackRate: 1, pointsMultiplier: 2 as const };
     }
-    const slot = shuffled[(idx - 1) % shuffled.length];
-    return {
-      ...t,
-      playStyle: slot.playStyle,
-      pointsMultiplier: slot.pointsMultiplier,
-    };
+    if (mod === 2) {
+      return { ...t, playbackRate: 0.5, pointsMultiplier: 2 as const };
+    }
+    if (mod === 4) {
+      return { ...t, playbackRate: 1.5, pointsMultiplier: 2 as const };
+    }
+    if (mod === 5) {
+      return { ...t, playbackRate: 1, durationSeconds: 10, pointsMultiplier: 2 as const };
+    }
+    return { ...t, playbackRate: 1, pointsMultiplier: 1 as const, durationSeconds: undefined };
   });
 }
 
-export interface ScoringContext {
-  isUnderdog?: boolean;
-  isFirstTryOfRound?: boolean;
-  pointsMultiplier?: 1 | 2 | 3;
-}
-
-export function calculateCorrectPoints(
-  rules: RoomRules,
-  reactionMs: number | null,
-  previousStreak: number,
-  context: ScoringContext = {}
-): { total: number; bonusLabel?: string } {
-  const base = Math.max(25, rules.basePoints || 100);
-  const activeModes = new Set(getActiveScoringModes(rules));
-  let extra = 0;
-  const tags: string[] = [];
-
-  if (activeModes.has('speed_bonus')) {
-    if (reactionMs !== null && Number.isFinite(reactionMs)) {
-      if (reactionMs < 2000) {
-        extra += base;
-        tags.push('Lampo +100%');
-      } else if (reactionMs < 4000) {
-        extra += Math.round(base * 0.5);
-        tags.push('Veloce +50%');
-      } else if (reactionMs < 7000) {
-        extra += Math.round(base * 0.25);
-        tags.push('Rapido +25%');
-      }
-    }
-  }
-
-  if (activeModes.has('streak') && previousStreak > 0) {
-    const mult = Math.min(5, previousStreak);
-    extra += mult * Math.round(base * 0.5);
-    tags.push(`Serie x${previousStreak + 1}!`);
-  }
-
-  if (activeModes.has('comeback') && context.isUnderdog) {
-    extra += Math.round(base * 0.5);
-    tags.push('Rimonta +50%');
-  }
-
-  if (activeModes.has('first_try') && context.isFirstTryOfRound) {
-    extra += Math.round(base * 0.35);
-    tags.push('Primo Colpo +35%');
-  }
-
-  const trackMult = context.pointsMultiplier === 3 ? 3 : context.pointsMultiplier === 2 ? 2 : 1;
-  if (trackMult > 1) {
-    tags.unshift(`Punti x${trackMult}!`);
-  }
-
-  return {
-    total: (base + extra) * trackMult,
-    bonusLabel: tags.length > 0 ? tags.join(' • ') : undefined,
-  };
-}
-
-export function calculateWrongPenalty(rules: RoomRules, pointsMultiplier: 1 | 2 | 3 = 1): number {
-  const activeModes = new Set(getActiveScoringModes(rules));
-  if (activeModes.has('penalty')) {
-    const basePenalty = Math.round(Math.max(25, rules.basePoints || 100) * 0.5);
-    return basePenalty * (pointsMultiplier > 1 ? pointsMultiplier : 1);
-  }
-  return 0;
-}
-
-/** Preview string for the redesigned Lobby scoring panel */
 export function describeScoringSimulation(rules: RoomRules): {
   minCorrect: number;
   maxCorrect: number;
   wrongPenalty: number;
 } {
-  const base = Math.max(25, rules.basePoints || 100);
-  const active = new Set(getActiveScoringModes(rules));
-  let maxExtra = 0;
-  if (active.has('speed_bonus')) maxExtra += base;
-  if (active.has('streak')) maxExtra += Math.round(base * 0.5);
-  if (active.has('comeback')) maxExtra += Math.round(base * 0.5);
-  if (active.has('first_try')) maxExtra += Math.round(base * 0.35);
+  const active = getActiveScoringModes(rules);
+  const base = Math.max(10, rules.basePoints || 100);
+  let maxPts = base;
+  if (active.includes('speed_bonus') || rules.gameMode === 'speed') maxPts += base;
+  if (active.includes('streak')) maxPts = Math.round(maxPts * 2);
+  if (active.includes('first_try')) maxPts += Math.round(base * 0.35);
+  if (active.includes('comeback')) maxPts += Math.round(base * 0.5);
+
+  const hasPenalty = active.includes('penalty') || rules.gameMode === 'hardcore';
   return {
     minCorrect: base,
-    maxCorrect: base + maxExtra,
-    wrongPenalty: calculateWrongPenalty(rules),
+    maxCorrect: maxPts,
+    wrongPenalty: hasPenalty ? Math.round(base * 0.5) : 0,
   };
+}
+
+export function computeCorrectPoints(params: {
+  rules: RoomRules;
+  reactionMs: number | null;
+  streakBefore: number;
+  playerScoreBefore: number;
+  leaderScoreBefore: number;
+  wrongAttemptsThisRound: number;
+  pointsMultiplier?: 1 | 2 | 3;
+}): { total: number; breakdown: string } {
+  const {
+    rules,
+    reactionMs,
+    streakBefore,
+    playerScoreBefore,
+    leaderScoreBefore,
+    wrongAttemptsThisRound,
+    pointsMultiplier = 1,
+  } = params;
+  const active = getActiveScoringModes(rules);
+  const base = Math.max(10, rules.basePoints || 100);
+  const parts: string[] = [];
+  let total = base;
+
+  if (active.includes('speed_bonus') || rules.gameMode === 'speed') {
+    const sec = reactionMs !== null ? Math.max(0, reactionMs / 1000) : 8;
+    const speedRatio = Math.max(0, Math.min(1, 1 - sec / 14));
+    const bonus = Math.round(base * speedRatio);
+    if (bonus > 0) {
+      total += bonus;
+      parts.push(`⚡+${bonus}`);
+    }
+  }
+
+  if (active.includes('first_try') && wrongAttemptsThisRound === 0) {
+    const bonus = Math.round(base * 0.35);
+    total += bonus;
+    parts.push(`💎+${bonus}`);
+  }
+
+  if (active.includes('comeback') && leaderScoreBefore > playerScoreBefore) {
+    const gap = leaderScoreBefore - playerScoreBefore;
+    const ratio = Math.min(1, gap / Math.max(base * 2, 200));
+    const bonus = Math.round(base * 0.5 * ratio);
+    if (bonus >= 10) {
+      total += bonus;
+      parts.push(`🚀+${bonus}`);
+    }
+  }
+
+  if (active.includes('streak') && streakBefore > 0) {
+    const nextStreak = streakBefore + 1;
+    const mult = Math.min(3, 1 + (nextStreak - 1) * 0.5);
+    total = Math.round(total * mult);
+    parts.push(`🎯x${mult.toFixed(1).replace('.0', '')}`);
+  }
+
+  if (pointsMultiplier > 1) {
+    total = Math.round(total * pointsMultiplier);
+    parts.push(`${pointsMultiplier === 3 ? '🔥' : '⚡'}x${pointsMultiplier}`);
+  }
+
+  return {
+    total,
+    breakdown: parts.length > 0 ? `${parts.join(' ')} = +${total} pt` : `+${total} pt`,
+  };
+}
+
+export function computeWrongPenalty(rules: RoomRules): number {
+  const active = getActiveScoringModes(rules);
+  const base = Math.max(10, rules.basePoints || 100);
+  if (active.includes('penalty') || rules.gameMode === 'hardcore') {
+    return Math.round(base * 0.5);
+  }
+  return 0;
 }

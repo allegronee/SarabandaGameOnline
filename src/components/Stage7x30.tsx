@@ -1,6 +1,5 @@
 import { CheckCircle2, Flame, Loader2, Maximize2, Minimize2, Play, RotateCcw, SkipForward, Trophy, XCircle } from 'lucide-react';
 import type { ControlMode, GamePhase, Slot7x30 } from '../types/game';
-import type { AudioEngine } from '../audio/AudioEngine';
 import { Equalizer } from './Equalizer';
 
 interface Stage7x30Props {
@@ -12,8 +11,6 @@ interface Stage7x30Props {
   isAudioPlaying: boolean;
   slots: Slot7x30[];
   currentSlotIndex: number;
-  engine: AudioEngine;
-  showSecretTitles: boolean;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onStart: () => void;
@@ -31,8 +28,6 @@ export function Stage7x30({
   isAudioPlaying,
   slots,
   currentSlotIndex,
-  engine,
-  showSecretTitles,
   isFullscreen = false,
   onToggleFullscreen,
   onStart,
@@ -124,7 +119,7 @@ export function Stage7x30({
           const isCurrent = phase === '7x30_active' && idx === currentSlotIndex;
           const isGuessed = slot.status === 'guessed';
           const isPassed = slot.status === 'passed';
-          const revealInfo = isGuessed || phase === '7x30_won' || phase === '7x30_lost' || showSecretTitles;
+          const revealInfo = isGuessed || phase === '7x30_won' || phase === '7x30_lost';
 
           return (
             <div
@@ -176,7 +171,7 @@ export function Stage7x30({
         <div className="rounded-2xl border border-emerald-400/60 bg-gradient-to-r from-emerald-600/30 via-amber-500/25 to-emerald-600/30 p-6 text-center">
           <Trophy className="w-12 h-12 text-amber-300 mx-auto mb-2" />
           <div className="font-display text-3xl sm:text-4xl font-extrabold text-amber-300 neon-gold">
-            CAMPIONE DI SONGUESS! 7 SU 7!
+            CAMPIONE DI SONGSHOT! 7 SU 7!
           </div>
           <p className="text-white/85 mt-1">
             {finalistName} ha completato il 7x30 con ancora <span className="font-bold">{seconds.toFixed(1)}s</span> sul cronometro! (+500 punti)
@@ -196,7 +191,7 @@ export function Stage7x30({
             isFullscreen ? 'h-[clamp(130px,22vh,240px)]' : 'h-[clamp(92px,15vh,150px)]'
           }`}
         >
-          <Equalizer engine={engine} isPlaying={isAudioPlaying} isBuffering={isBuffering} />
+          <Equalizer isPlaying={isAudioPlaying} isBuffering={isBuffering} />
         </div>
       )}
 

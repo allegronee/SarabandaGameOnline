@@ -39,19 +39,19 @@ const LEGAL_DOCS: LegalDoc[] = [
     sections: [
       {
         heading: '1. Oggetto del servizio',
-        body: 'SONGUESS è un’applicazione web dedicata al gioco musicale multiplayer dal vivo tramite browser. L’utilizzo della piattaforma implica l’accettazione integrale dei presenti Termini di Servizio.',
+        body: 'SONGSHOT è un’applicazione web dedicata al quiz musicale multiplayer dal vivo tramite browser. L’utilizzo della piattaforma implica l’accettazione integrale dei presenti Termini di Servizio.',
       },
       {
         heading: '2. Account e responsabilità dell’utente',
         body: 'Ogni account richiede uno username e un indirizzo email univoci. L’utente è responsabile della riservatezza delle proprie credenziali, dei contenuti caricati (avatar, nomi in stanza, playlist pubblicate) e del rispetto delle norme di civile convivenza durante le partite.',
       },
       {
-        heading: '3. Contenuti musicali e uso lecito',
-        body: 'SONGUESS non ospita né distribuisce file audio protetti da diritto d’autore. La riproduzione avviene esclusivamente tramite il player ufficiale incorporato di YouTube oppure tramite file audio locali selezionati dall’utente sul proprio dispositivo per uso privato e ricreativo.',
+        heading: '3. Riproduzione conforme e assenza di file audio',
+        body: 'SONGSHOT non scarica, non estrae, non elabora, non ospita né ridistribuisce mai file o flussi audio protetti da diritto d’autore (nessun utilizzo di yt-dlp, FFmpeg, estrazione MP3 o manipolazione audio). I contenuti musicali vengono riprodotti esclusivamente tramite il player ufficiale incorporato YouTube IFrame Player API, sempre visibile e scoperto (dimensione minima 200×200 px), dalla singola sorgente della Schermata Regia e, al momento della rivelazione, sul player ufficiale visibile della TV.',
       },
       {
         heading: '4. Disponibilità del servizio',
-        body: 'Il servizio è fornito “così com’è” senza garanzie di continuità ininterrotta. L’amministratore può aggiornare, sospendere o modificare funzionalità per esigenze tecniche, di sicurezza o manutenzione.',
+        body: 'Il servizio è fornito “così com’è” senza garanzie di continuità ininterrotta. L’amministratore può aggiornare, sospendere o modificare funzionalità per esigenze tecniche, di conformità legale o sicurezza.',
       },
     ],
   },
@@ -64,11 +64,11 @@ const LEGAL_DOCS: LegalDoc[] = [
     sections: [
       {
         heading: '1. Principi generali (Reg. UE 2016/679)',
-        body: 'SONGUESS tutela la privacy degli utenti secondo i principi di minimizzazione, trasparenza e sicurezza del Regolamento Generale sulla Protezione dei Dati (GDPR). Non vendiamo né cediamo dati personali a terzi per scopi commerciali o pubblicitari.',
+        body: 'SONGSHOT tutela la privacy degli utenti secondo i principi di minimizzazione, trasparenza e sicurezza del Regolamento Generale sulla Protezione dei Dati (GDPR). Non vendiamo né cediamo dati personali a terzi per scopi commerciali o pubblicitari.',
       },
       {
-        heading: '2. Dati trattati',
-        body: 'Per la creazione dell’account vengono raccolti esclusivamente username, indirizzo email, nome visualizzato, avatar scelto, password (conservata esclusivamente in forma cifrata non reversibile) e statistiche di gioco/scalette salvate.',
+        heading: '2. Dati trattati e metadati leggeri',
+        body: 'Per la creazione dell’account vengono raccolti esclusivamente username, indirizzo email, nome visualizzato, avatar scelto, password (conservata esclusivamente in forma cifrata non reversibile PBKDF2) e statistiche di gioco. Le scalette salvano esclusivamente metadati leggeri (ID video YouTube, secondo d’inizio, durata clip, velocità di riproduzione, titolo/artista): nessun file multimediale viene mai salvato o servito.',
       },
       {
         heading: '3. Conservazione e controllo dei dati',
@@ -89,11 +89,11 @@ const LEGAL_DOCS: LegalDoc[] = [
     sections: [
       {
         heading: '1. Tecnologie di archiviazione utilizzate',
-        body: 'SONGUESS utilizza esclusivamente strumenti tecnici essenziali di memoria del browser (localStorage e sessionStorage) necessari al corretto funzionamento del sito: gestione dell’accesso, riconnessione automatica alle stanze interrotte, salvataggio delle scalette e preferenze audio.',
+        body: 'SONGSHOT utilizza esclusivamente strumenti tecnici essenziali di memoria del browser (localStorage e sessionStorage) necessari al corretto funzionamento del sito: gestione dell’accesso, riconnessione automatica alle stanze interrotte, salvataggio dei metadati delle scalette e preferenze di lingua e interfaccia.',
       },
       {
         heading: '2. Nessuna profilazione pubblicitaria',
-        body: 'La piattaforma non installa cookie di profilazione pubblicitaria propri né tracker comportamentali di terze parti. Eventuali cookie tecnici di terze parti possono essere impostati esclusivamente dal player incorporato di YouTube al momento della riproduzione video, in conformità alle policy di Google.',
+        body: 'La piattaforma non installa cookie di profilazione pubblicitaria propri né tracker comportamentali di terze parti. Eventuali cookie tecnici di terze parti possono essere impostati esclusivamente dal player ufficiale incorporato di YouTube al momento della riproduzione video sulla Regia o al Reveal sulla TV, in conformità alle policy di Google.',
       },
       {
         heading: '3. Gestione delle preferenze',
@@ -103,22 +103,22 @@ const LEGAL_DOCS: LegalDoc[] = [
   },
   {
     id: 'api',
-    title: 'API Policy & Servizi di Terze Parti',
+    title: 'YouTube IFrame API Policy & Servizi di Terze Parti',
     shortLabel: 'API Policy',
     updatedAt: 'Dicembre 2026',
     icon: Globe,
     sections: [
       {
-        heading: '1. Integrazione YouTube',
-        body: 'La riproduzione dei videoclip e la ricerca dei brani utilizzano i servizi e il player ufficiale incorporato di YouTube. Utilizzando SONGUESS, l’utente accetta di rispettare i Termini di Servizio di YouTube (https://www.youtube.com/t/terms) e le Norme sulla Privacy di Google (https://policies.google.com/privacy).',
+        heading: '1. Conformità integrale YouTube IFrame Player API',
+        body: 'SONGSHOT utilizza esclusivamente la YouTube IFrame Player API ufficiale per la riproduzione video. Il player ufficiale è montato sempre visibile, privo di filtri CSS oscuranti, privo di overlay coprenti e con dimensioni minime garantite di almeno 200×200 px. La schermata di gioco (TV) non monta alcun iframe YouTube durante la fase di indovinello e gli smartphone dei giocatori non montano mai alcun player né riproducono audio.',
       },
       {
-        heading: '2. Chiavi API personali',
-        body: 'Se l’utente inserisce una propria chiave API per la ricerca avanzata, questa rimane salvata esclusivamente sul dispositivo dell’utente e viene utilizzata unicamente per effettuare le richieste di ricerca avviate dall’utente stesso.',
+        heading: '2. Accettazione dei Termini YouTube & Google',
+        body: 'Utilizzando SONGSHOT, l’utente accetta integralmente i Termini di Servizio di YouTube (https://www.youtube.com/t/terms) e le Norme sulla Privacy di Google (https://policies.google.com/privacy). I video per cui il titolare dei diritti disabilita l’incorporamento (codici errore 101 e 150) vengono segnalati automaticamente e non vengono mai aggirati.',
       },
       {
-        heading: '3. Connessione in tempo reale tra dispositivi',
-        body: 'La sincronizzazione istantanea tra schermo principale, smartphone dei giocatori e regia mobile utilizza canali cifrati di segnalazione e scambio messaggi dedicati esclusivamente allo stato della partita attiva.',
+        heading: '3. Chiavi API personali e sincronizzazione dispositivi',
+        body: 'L’eventuale chiave YouTube Data API v3 inserita dall’utente rimane salvata esclusivamente sul browser locale. La sincronizzazione in tempo reale tra TV, Regia e smartphone dei giocatori trasmette esclusivamente eventi di gioco leggeri (stato round, buzzer, punteggi e sincronizzazione del Reveal).',
       },
     ],
   },
@@ -131,11 +131,11 @@ const LEGAL_DOCS: LegalDoc[] = [
     sections: [
       {
         heading: '1. Protezione delle credenziali',
-        body: 'Le password degli account e dell’area amministrativa non vengono mai salvate né trasmesse in chiaro: vengono protette tramite derivazione crittografica robusta con sale casuale univoco per ogni profilo.',
+        body: 'Le password degli account e dell’area amministrativa non vengono mai salvate né trasmesse in chiaro: vengono protette tramite derivazione crittografica PBKDF2-SHA256 con sale casuale univoco per ogni profilo.',
       },
       {
         heading: '2. Difesa da accessi non autorizzati',
-        body: 'Sono attivi controlli automatici contro tentativi ripetuti di accesso errato con blocco temporaneo progressivo, verifica di unicità per username ed email, scadenza automatica delle sessioni amministrative e validazione rigorosa di tutti i dati inseriti dagli utenti.',
+        body: 'Sono attivi controlli automatici contro tentativi ripetuti di accesso errato con blocco temporaneo progressivo, verifica di unicità per username ed email, PIN dedicato per la Regia, scadenza automatica delle sessioni amministrative e validazione rigorosa di tutti i dati inseriti dagli utenti.',
       },
       {
         heading: '3. Trasmissione cifrata e integrità',
@@ -151,16 +151,16 @@ const LEGAL_DOCS: LegalDoc[] = [
     icon: Copyright,
     sections: [
       {
-        heading: '1. Proprietà intellettuale di SONGUESS',
-        body: 'Il nome “SONGUESS”, l’interfaccia grafica, il design, i testi originali e il codice sorgente dell’applicazione sono protetti dalle vigenti normative sul diritto d’autore. © 2026 SONGUESS — Tutti i diritti riservati.',
+        heading: '1. Proprietà intellettuale di SONGSHOT',
+        body: 'Il nome “SONGSHOT”, l’interfaccia grafica, il design, i testi originali e il codice sorgente dell’applicazione sono protetti dalle vigenti normative sul diritto d’autore. © 2026 SONGSHOT — Tutti i diritti riservati.',
       },
       {
         heading: '2. Dichiarazione di indipendenza',
-        body: 'SONGUESS è un progetto indipendente e non è affiliato, sponsorizzato, autorizzato né collegato a terze parti, emittenti, produzioni o altre piattaforme di intrattenimento.',
+        body: 'SONGSHOT è un progetto indipendente e non è affiliato, sponsorizzato, autorizzato né collegato a terze parti, emittenti, produzioni televisive o altre piattaforme di intrattenimento.',
       },
       {
-        heading: '3. Diritti sui brani musicali',
-        body: 'Tutti i titoli, i testi, le registrazioni audio, i videoclip, le copertine e i nomi degli artisti riprodotti tramite link o servizi esterni appartengono ai rispettivi autori, interpreti, editori ed etichette discografiche.',
+        heading: '3. Rispetto dei diritti musicali e assenza di hosting audio',
+        body: 'Tutti i titoli, i testi, le registrazioni audio, i videoclip, le copertine e i nomi degli artisti appartengono ai rispettivi autori, interpreti, editori ed etichette discografiche. SONGSHOT non memorizza né trasmette alcun file audio: ogni riproduzione avviene direttamente tramite il player ufficiale incorporato di YouTube nel rispetto dei diritti dei creatori.',
       },
       {
         heading: '4. Segnalazioni e rimozioni',
@@ -188,7 +188,7 @@ export function LegalFooter() {
                     <Music2 className="w-4 h-4 text-white" />
                   </div>
                   <span className="font-display text-lg font-black tracking-wide bg-gradient-to-r from-amber-300 via-fuchsia-300 to-cyan-300 bg-clip-text text-transparent">
-                    SONGUESS
+                    SONGSHOT
                   </span>
                 </div>
                 <LanguageSelector direction="up" compact />
@@ -306,7 +306,6 @@ export function LegalFooter() {
               <h2 className="font-display text-xl sm:text-2xl font-black text-white">{activeDoc.title}</h2>
             </div>
 
-            {/* Quick Policy Switcher Pills inside Modal */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 shrink-0">
               {LEGAL_DOCS.map((doc) => (
                 <button
@@ -334,7 +333,7 @@ export function LegalFooter() {
             </div>
 
             <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-white/50">
-              <span>© {new Date().getFullYear()} SONGUESS</span>
+              <span>© {new Date().getFullYear()} SONGSHOT</span>
               <button
                 type="button"
                 onClick={() => setOpenDocId(null)}

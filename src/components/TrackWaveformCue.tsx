@@ -1,29 +1,38 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Check, FastForward, Loader2, Minus, Play, Plus, Rewind, Square } from 'lucide-react';
-import type { PlaybackSyncState, TrackSource } from '../types/game';
-import { analyzeLocalAudioTrack } from '../audio/autoCue';
-import { describeYouTubeError, loadYouTubeIframeAPI, type YTPlayer } from '../audio/youtube';
+import {
+  AudioLines,
+  Check,
+  FastForward,
+  Minus,
+  Plus,
+  Rewind,
+  Video,
+  VideoOff,
+} from 'lucide-react';
+import { YouTubeOfficialPlayer, type YouTubeOfficialPlayerHandle } from './YouTubeOfficialPlayer';
 
 export interface WaveformCueTrack {
   id: string;
   title: string;
-  source: TrackSource;
   startTime: number;
-  youtubeId?: string;
-  localUrl?: string;
-  durationSec?: number;
+  youtubeId: string;
+  videoDurationSec?: number;
 }
 
 interface TrackWaveformCueProps {
   track: WaveformCueTrack;
   onChangeStartTime: (seconds: number) => void;
   compact?: boolean;
-  /** When provided (Regia Live), scrubbing immediately seeks the live TV/Host audio track */
-  liveSync?: PlaybackSyncState | null;
+  /** Live Regia timeline props — controls the single visible Regia YouTubeOfficialPlayer */
+  livePositionSec?: number;
+  liveDurationSec?: number;
+  liveIsPlaying?: boolean;
   onSeekLive?: (seconds: number) => void;
+  /** Optional callback when visible preview player reports embed error (101/150) */
+  onEmbedError?: (code: number, message: string, blocked: boolean) => void;
 }
 
-const BAR_COUNT = 84;
+const BAR_COUNT = 72;
 
 function formatSec(sec: number): string {
   const safe = Math.max(0, Math.floor(sec || 0));
@@ -32,8 +41,8 @@ function formatSec(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-/** Deterministic musical spectrum envelope for YouTube tracks (real PCM isn't exposed cross-origin) */
-function buildSyntheticSpectrum(seedStr: string): number[] {
+/** Deterministic visual timeline bars (pure UI graphic, zero audio extraction) */
+function buildVisualTimelineBars(seedStr: string): number[] {
   let seed = 2166136261;
   for (let i = 0; i < seedStr.length; i++) {
     seed ^= seedStr.charCodeAt(i);
@@ -57,7 +66,7 @@ function buildSyntheticSpectrum(seedStr: string): number[] {
     else envelope = Math.max(0.15, (1 - pos) * 5.2);
 
     const jitter = (nextRand() - 0.5) * 0.28;
-    bars.push(Math.min(1, Math.max(0.1, Number((envelope + jitter).toFixed(3)))));
+    bars.push(Math.min(1, Math.max(0.12, Number((envelope + jitter).toFixed(3)))));
   }
   return bars;
 }
@@ -66,50 +75,39 @@ export function TrackWaveformCue({
   track,
   onChangeStartTime,
   compact = false,
-  liveSync = null,
+  livePositionSec,
+  liveDurationSec,
+  liveIsPlaying = false,
   onSeekLive,
+  onEmbedError,
 }: TrackWaveformCueProps) {
   const isLiveMode = Boolean(onSeekLive);
-  const [peaks, setPeaks] = useState<number[]>(() => buildSyntheticSpectrum(track.youtubeId || track.id));
-  const [isRealSpectrum, setIsRealSpectrum] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [durationSec, setDurationSec] = useState<number>(() => {
-    if (liveSync?.durationSec && liveSync.durationSec > 10) return liveSync.durationSec;
-    return track.durationSec && track.durationSec > 10 ? track.durationSec : 210;
-  });
-  // Optimistic local start time so dragging stays 60fps even over remote WebRTC
-  const [displayStartTime, setDisplayStartTime] = useState<number>(() => Math.max(0, Math.round(track.startTime || 0)));
-  // Optimistic live playhead position (in live timeline mode)
-  const [livePosSec, setLivePosSec] = useState<number>(() =>
-    liveSync ? Math.max(0, liveSync.positionSec) : Math.max(0, track.startTime || 0)
-  );
-  const livePosRef = useRef(livePosSec);
-  livePosRef.current = livePosSec;
-  const liveAnchorPosRef = useRef<number>(liveSync?.positionSec ?? track.startTime ?? 0);
-  const liveAnchorAtRef = useRef<number>(Date.now());
-  const lastLiveEmitAtRef = useRef(0);
+  const bars = useMemo(() => buildVisualTimelineBars(track.youtubeId || track.id), [track.youtubeId, track.id]);
 
-  // Preview playback state
-  const [isPreviewing, setIsPreviewing] = useState(false);
-  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
-  const [playheadSec, setPlayheadSec] = useState<number | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [durationSec, setDurationSec] = useState<number>(() => {
+    if (liveDurationSec && liveDurationSec > 10) return Math.round(liveDurationSec);
+    return track.videoDurationSec && track.videoDurationSec > 10 ? Math.round(track.videoDurationSec) : 210;
+  });
+
+  const [displayStartTime, setDisplayStartTime] = useState<number>(() => Math.max(0, Math.round(track.startTime || 0)));
+  const [livePosSec, setLivePosSec] = useState<number>(() =>
+    typeof livePositionSec === 'number' ? Math.max(0, livePositionSec) : Math.max(0, track.startTime || 0)
+  );
+
+  // Visible official YouTube preview player state (Playlist Editor only — strictly visible >= 200x200px!)
+  const [showVisiblePreview, setShowVisiblePreview] = useState(false);
+  const [previewPlayheadSec, setPreviewPlayheadSec] = useState<number | null>(null);
+  const previewPlayerRef = useRef<YouTubeOfficialPlayerHandle | null>(null);
 
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const lastEmitAtRef = useRef(0);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const ytPlayerRef = useRef<YTPlayer | null>(null);
-  const ytHostRef = useRef<HTMLDivElement | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
   const startTimeRef = useRef(displayStartTime);
   startTimeRef.current = displayStartTime;
+  const livePosRef = useRef(livePosSec);
+  livePosRef.current = livePosSec;
 
-  const canPlayPreview =
-    (track.source === 'local' && Boolean(track.localUrl)) ||
-    (track.source === 'youtube' && Boolean(track.youtubeId));
-
-  // Sync external startTime prop whenever user isn't actively dragging
+  // Sync external startTime when not dragging
   useEffect(() => {
     if (!draggingRef.current) {
       const next = Math.max(0, Math.round(track.startTime || 0));
@@ -118,138 +116,42 @@ export function TrackWaveformCue({
     }
   }, [track.startTime, track.id]);
 
-  // Sync live playback anchor & duration from Host playbackSync
+  // Reset visible preview on track switch
+  useEffect(() => {
+    setShowVisiblePreview(false);
+    setPreviewPlayheadSec(null);
+    setDurationSec(
+      liveDurationSec && liveDurationSec > 10
+        ? Math.round(liveDurationSec)
+        : track.videoDurationSec && track.videoDurationSec > 10
+        ? Math.round(track.videoDurationSec)
+        : 210
+    );
+  }, [track.id, track.videoDurationSec, liveDurationSec]);
+
+  // Sync live playhead & duration from Regia YouTubeOfficialPlayer
   useEffect(() => {
     if (!isLiveMode) return;
-    if (liveSync?.durationSec && liveSync.durationSec > 10) {
-      setDurationSec(Math.round(liveSync.durationSec));
+    if (liveDurationSec && liveDurationSec > 10) {
+      setDurationSec(Math.round(liveDurationSec));
     }
-    if (!draggingRef.current) {
-      const base = liveSync ? Math.max(0, liveSync.positionSec) : Math.max(0, track.startTime || 0);
-      liveAnchorPosRef.current = base;
-      liveAnchorAtRef.current = Date.now();
-      setLivePosSec(base);
-      livePosRef.current = base;
+    if (!draggingRef.current && typeof livePositionSec === 'number') {
+      setLivePosSec(Math.max(0, livePositionSec));
+      livePosRef.current = Math.max(0, livePositionSec);
     }
-  }, [isLiveMode, liveSync?.trackId, liveSync?.seq, liveSync?.positionSec, liveSync?.isPlaying, liveSync?.durationSec, track.id, track.startTime]);
-
-  // Smoothly advance live playhead on Regia while Host audio is playing
-  useEffect(() => {
-    if (!isLiveMode || !liveSync?.isPlaying) return;
-    const timer = window.setInterval(() => {
-      if (draggingRef.current) return;
-      const elapsed = Math.max(0, (Date.now() - liveAnchorAtRef.current) / 1000);
-      const next = Math.min(Math.max(10, durationSec), liveAnchorPosRef.current + elapsed);
-      setLivePosSec(next);
-      livePosRef.current = next;
-    }, 150);
-    return () => window.clearInterval(timer);
-  }, [isLiveMode, liveSync?.isPlaying, durationSec]);
-
-  // Stop & destroy any active preview cleanly
-  const stopPreview = () => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    if (audioRef.current) {
-      try {
-        audioRef.current.pause();
-        audioRef.current.src = '';
-      } catch {
-        // ignore
-      }
-      audioRef.current = null;
-    }
-    if (ytPlayerRef.current) {
-      try {
-        ytPlayerRef.current.stopVideo();
-        ytPlayerRef.current.destroy();
-      } catch {
-        // ignore
-      }
-      ytPlayerRef.current = null;
-    }
-    if (ytHostRef.current) {
-      ytHostRef.current.remove();
-      ytHostRef.current = null;
-    }
-    setIsPreviewing(false);
-    setIsLoadingPreview(false);
-    setPlayheadSec(null);
-  };
-
-  // Load real Web Audio spectrum for local tracks, or deterministic spectrum for YouTube
-  useEffect(() => {
-    stopPreview();
-    setPreviewError(null);
-    setDurationSec(track.durationSec && track.durationSec > 10 ? track.durationSec : 210);
-
-    if (track.source === 'local' && track.localUrl) {
-      let cancelled = false;
-      setAnalyzing(true);
-      analyzeLocalAudioTrack(track.localUrl).then((res) => {
-        if (cancelled) return;
-        setAnalyzing(false);
-        if (res && res.peaks.length > 0) {
-          const nextBars: number[] = [];
-          for (let i = 0; i < BAR_COUNT; i++) {
-            const idx = Math.min(res.peaks.length - 1, Math.floor((i / BAR_COUNT) * res.peaks.length));
-            nextBars.push(res.peaks[idx]);
-          }
-          setPeaks(nextBars);
-          setIsRealSpectrum(true);
-          if (res.durationSec > 0) setDurationSec(res.durationSec);
-        } else {
-          setPeaks(buildSyntheticSpectrum(track.id));
-          setIsRealSpectrum(false);
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setPeaks(buildSyntheticSpectrum(track.youtubeId || track.id));
-    setIsRealSpectrum(false);
-    setAnalyzing(false);
-  }, [track.id, track.source, track.localUrl, track.youtubeId, track.durationSec]);
-
-  // Cleanup preview on unmount
-  useEffect(() => {
-    return () => {
-      stopPreview();
-    };
-  }, []);
+  }, [isLiveMode, livePositionSec, liveDurationSec]);
 
   const safeDuration = Math.max(10, durationSec);
   const maxSelectableSec = Math.max(1, safeDuration - 2);
-
-  const seekLivePreview = (sec: number) => {
-    if (audioRef.current) {
-      try {
-        audioRef.current.currentTime = sec;
-        setPlayheadSec(sec);
-      } catch {
-        // ignore
-      }
-    }
-    if (ytPlayerRef.current) {
-      try {
-        ytPlayerRef.current.seekTo(sec, true);
-        setPlayheadSec(sec);
-      } catch {
-        // ignore
-      }
-    }
-  };
 
   const commitStartTime = (sec: number, immediate: boolean) => {
     const clamped = Math.max(0, Math.min(maxSelectableSec, Math.round(sec)));
     setDisplayStartTime(clamped);
     startTimeRef.current = clamped;
-    seekLivePreview(clamped);
-
+    if (showVisiblePreview) {
+      previewPlayerRef.current?.seekTo(clamped);
+      setPreviewPlayheadSec(clamped);
+    }
     const now = Date.now();
     if (immediate || now - lastEmitAtRef.current >= 70) {
       lastEmitAtRef.current = now;
@@ -261,128 +163,16 @@ export function TrackWaveformCue({
     const clamped = Math.max(0, Math.min(maxSelectableSec, Math.round(sec)));
     setLivePosSec(clamped);
     livePosRef.current = clamped;
-    liveAnchorPosRef.current = clamped;
-    liveAnchorAtRef.current = Date.now();
-
     const now = Date.now();
-    if (immediate || now - lastLiveEmitAtRef.current >= 110) {
-      lastLiveEmitAtRef.current = now;
+    if (immediate || now - lastEmitAtRef.current >= 90) {
+      lastEmitAtRef.current = now;
       onSeekLive?.(clamped);
     }
   };
 
   const commitScrub = (sec: number, immediate: boolean) => {
-    if (isLiveMode) {
-      commitLiveSeek(sec, immediate);
-    } else {
-      commitStartTime(sec, immediate);
-    }
-  };
-
-  const startPreview = async () => {
-    if (!canPlayPreview) return;
-    stopPreview();
-    setPreviewError(null);
-    const startSec = Math.max(0, Math.min(maxSelectableSec, startTimeRef.current || 0));
-
-    if (track.source === 'local' && track.localUrl) {
-      const audio = new Audio(track.localUrl);
-      audioRef.current = audio;
-      audio.volume = 0.85;
-      audio.onloadedmetadata = () => {
-        if (Number.isFinite(audio.duration) && audio.duration > 0) {
-          setDurationSec(Math.round(audio.duration));
-        }
-      };
-      audio.currentTime = startSec;
-      audio.onended = () => stopPreview();
-      setIsPreviewing(true);
-      setPlayheadSec(startSec);
-      audio.play().catch(() => {
-        setPreviewError('Impossibile avviare anteprima audio.');
-        stopPreview();
-      });
-      pollTimerRef.current = window.setInterval(() => {
-        if (audioRef.current) {
-          setPlayheadSec(audioRef.current.currentTime);
-        }
-      }, 90);
-      return;
-    }
-
-    if (track.source === 'youtube' && track.youtubeId) {
-      setIsLoadingPreview(true);
-      try {
-        const YT = await loadYouTubeIframeAPI();
-        const wrapper = document.createElement('div');
-        wrapper.style.position = 'fixed';
-        wrapper.style.left = '-9999px';
-        wrapper.style.top = '-9999px';
-        wrapper.style.width = '200px';
-        wrapper.style.height = '120px';
-        wrapper.style.opacity = '0.01';
-        wrapper.style.pointerEvents = 'none';
-        const inner = document.createElement('div');
-        wrapper.appendChild(inner);
-        document.body.appendChild(wrapper);
-        ytHostRef.current = wrapper;
-
-        const player = new YT.Player(inner, {
-          width: 200,
-          height: 120,
-          videoId: track.youtubeId,
-          playerVars: {
-            autoplay: 1,
-            controls: 0,
-            start: Math.floor(startSec),
-            playsinline: 1,
-            origin: window.location.origin,
-          },
-          events: {
-            onReady: (e) => {
-              e.target.setVolume(85);
-              e.target.unMute();
-              e.target.seekTo(startTimeRef.current, true);
-              e.target.playVideo();
-              const d = e.target.getDuration?.();
-              if (typeof d === 'number' && Number.isFinite(d) && d > 10) {
-                setDurationSec(Math.round(d));
-              }
-              setIsLoadingPreview(false);
-              setIsPreviewing(true);
-              setPlayheadSec(startTimeRef.current);
-
-              pollTimerRef.current = window.setInterval(() => {
-                if (!ytPlayerRef.current) return;
-                try {
-                  const cur = ytPlayerRef.current.getCurrentTime();
-                  if (Number.isFinite(cur)) setPlayheadSec(cur);
-                  const dur = ytPlayerRef.current.getDuration?.();
-                  if (typeof dur === 'number' && Number.isFinite(dur) && dur > 10) {
-                    setDurationSec(Math.round(dur));
-                  }
-                } catch {
-                  // ignore
-                }
-              }, 150);
-            },
-            onStateChange: (e) => {
-              if (e.data === YT.PlayerState.ENDED) {
-                stopPreview();
-              }
-            },
-            onError: (e) => {
-              setPreviewError(describeYouTubeError(e.data));
-              stopPreview();
-            },
-          },
-        });
-        ytPlayerRef.current = player;
-      } catch (err) {
-        setPreviewError(err instanceof Error ? err.message : 'Errore anteprima YouTube');
-        stopPreview();
-      }
-    }
+    if (isLiveMode) commitLiveSeek(sec, immediate);
+    else commitStartTime(sec, immediate);
   };
 
   const secFromClientX = (clientX: number): number | null => {
@@ -395,7 +185,7 @@ export function TrackWaveformCue({
   };
 
   const startPct = Math.min(100, Math.max(0, (displayStartTime / safeDuration) * 100));
-  const activePlayheadSec = isPreviewing && playheadSec !== null ? playheadSec : isLiveMode ? livePosSec : playheadSec;
+  const activePlayheadSec = isLiveMode ? livePosSec : previewPlayheadSec;
   const playheadPct =
     activePlayheadSec !== null ? Math.min(100, Math.max(0, (activePlayheadSec / safeDuration) * 100)) : null;
 
@@ -420,26 +210,12 @@ export function TrackWaveformCue({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 font-bold text-fuchsia-200">
           <AudioLines className="w-3.5 h-3.5 text-fuchsia-400" />
-          <span>{isLiveMode ? 'Timeline Audio Live' : 'Spettro Audio & Punto d’Inizio'}</span>
-          {isLiveMode && liveSync?.isPlaying && (
+          <span>{isLiveMode ? 'Timeline Player Regia' : 'Punto d’Inizio & Anteprima YouTube'}</span>
+          {isLiveMode && liveIsPlaying && (
             <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] uppercase font-extrabold text-emerald-300">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" /> In onda
             </span>
           )}
-          {!isLiveMode &&
-            (analyzing ? (
-              <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
-                <Loader2 className="w-3 h-3 animate-spin" /> Analisi...
-              </span>
-            ) : isRealSpectrum ? (
-              <span className="rounded bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] uppercase text-emerald-300">
-                Reale
-              </span>
-            ) : (
-              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-white/55">
-                Timeline YT
-              </span>
-            ))}
         </div>
 
         <div className="font-mono text-xs font-extrabold tabular-nums">
@@ -457,7 +233,7 @@ export function TrackWaveformCue({
         </div>
       </div>
 
-      {/* Interactive Waveform / Spectrum Scrubber */}
+      {/* Interactive Timeline Scrubber */}
       <div
         ref={waveformRef}
         draggable={false}
@@ -497,31 +273,26 @@ export function TrackWaveformCue({
         }}
         onPointerCancel={() => {
           draggingRef.current = false;
-          if (isLiveMode) {
-            onSeekLive?.(Math.round(livePosRef.current));
-          } else {
-            onChangeStartTime(startTimeRef.current);
-          }
+          if (isLiveMode) onSeekLive?.(Math.round(livePosRef.current));
+          else onChangeStartTime(startTimeRef.current);
         }}
         className={`relative w-full rounded-xl bg-[#07041a] border border-white/10 px-1.5 py-2 cursor-ew-resize touch-none overflow-hidden ${
-          compact ? 'h-16' : 'h-20'
+          compact ? 'h-14' : 'h-16'
         }`}
         title={
           isLiveMode
-            ? 'Tocca o trascina per portare avanti o indietro la traccia in tempo reale'
-            : "Clicca o trascina sullo spettro per impostare il punto d'inizio"
+            ? 'Tocca o trascina per portare avanti o indietro il player della Regia'
+            : "Clicca o trascina per impostare il punto d'inizio"
         }
       >
-        {/* Dimmed skipped-intro overlay region */}
         <div
           className="pointer-events-none absolute inset-y-0 left-0 bg-black/45 border-r border-amber-400/80 z-10"
           style={{ width: `${startPct}%` }}
         />
 
-        {/* Spectrum Bars */}
         <div className="pointer-events-none relative z-0 flex items-center justify-between gap-[1.5px] w-full h-full">
-          {peaks.map((amp, idx) => {
-            const barPct = ((idx + 0.5) / peaks.length) * 100;
+          {bars.map((amp, idx) => {
+            const barPct = ((idx + 0.5) / bars.length) * 100;
             const isBeforeStart = !isLiveMode && barPct < startPct;
             const isPlayed = isLiveMode
               ? playheadPct !== null && barPct <= playheadPct
@@ -542,7 +313,7 @@ export function TrackWaveformCue({
           })}
         </div>
 
-        {/* Amber Start Marker Handle */}
+        {/* Amber Start Marker */}
         <div
           className="pointer-events-none absolute top-0 bottom-0 z-20 flex flex-col items-center -translate-x-1/2"
           style={{ left: `${startPct}%` }}
@@ -555,7 +326,7 @@ export function TrackWaveformCue({
           <div className="w-0.5 flex-1 bg-amber-400/80 shadow-[0_0_6px_rgba(251,191,36,0.7)]" />
         </div>
 
-        {/* Live / Preview Playhead */}
+        {/* Playhead */}
         {playheadPct !== null && (
           <div
             className="pointer-events-none absolute top-0 bottom-0 z-30 flex flex-col items-center -translate-x-1/2"
@@ -571,7 +342,7 @@ export function TrackWaveformCue({
         )}
       </div>
 
-      {/* Precision Range Scrubber synced with waveform */}
+      {/* Precision Range Scrubber */}
       <input
         type="range"
         min={0}
@@ -582,14 +353,13 @@ export function TrackWaveformCue({
         className={`w-full h-2 cursor-pointer ${isLiveMode ? 'accent-cyan-400' : 'accent-amber-400'}`}
       />
 
-      {/* Time axis labels */}
       <div className="flex items-center justify-between text-[9px] font-mono text-white/40 px-0.5 -mt-1.5">
         {tickMarks.map((t) => (
           <span key={t.ratio}>{t.label}</span>
         ))}
       </div>
 
-      {/* Live Jump Controls OR Cue Preview Controls */}
+      {/* Live Seek Controls OR Official Visible Preview Player */}
       {isLiveMode ? (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-1">
@@ -597,7 +367,6 @@ export function TrackWaveformCue({
               type="button"
               onClick={() => commitLiveSeek(livePosSec - 10, true)}
               className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2.5 py-1.5 text-xs font-extrabold text-white cursor-pointer transition"
-              title="Indietro di 10 secondi"
             >
               <Rewind className="w-3.5 h-3.5 text-cyan-300" /> -10s
             </button>
@@ -605,7 +374,6 @@ export function TrackWaveformCue({
               type="button"
               onClick={() => commitLiveSeek(livePosSec - 5, true)}
               className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2 py-1.5 text-xs font-bold text-white/90 cursor-pointer transition"
-              title="Indietro di 5 secondi"
             >
               -5s
             </button>
@@ -613,7 +381,6 @@ export function TrackWaveformCue({
               type="button"
               onClick={() => commitLiveSeek(livePosSec + 5, true)}
               className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2 py-1.5 text-xs font-bold text-white/90 cursor-pointer transition"
-              title="Avanti di 5 secondi"
             >
               +5s
             </button>
@@ -621,7 +388,6 @@ export function TrackWaveformCue({
               type="button"
               onClick={() => commitLiveSeek(livePosSec + 10, true)}
               className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-cyan-500/25 border border-white/10 px-2.5 py-1.5 text-xs font-extrabold text-white cursor-pointer transition"
-              title="Avanti di 10 secondi"
             >
               +10s <FastForward className="w-3.5 h-3.5 text-cyan-300" />
             </button>
@@ -629,7 +395,6 @@ export function TrackWaveformCue({
               type="button"
               onClick={() => commitLiveSeek(0, true)}
               className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1.5 text-[11px] font-bold text-white/65 hover:text-white cursor-pointer transition"
-              title="Torna a 0:00"
             >
               0:00
             </button>
@@ -639,90 +404,92 @@ export function TrackWaveformCue({
             type="button"
             onClick={() => commitStartTime(Math.round(livePosSec), true)}
             className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 px-2.5 py-1.5 text-[11px] font-extrabold text-amber-200 cursor-pointer transition"
-            title="Salva la posizione attuale come punto di partenza predefinito del brano"
+            title="Salva la posizione attuale come punto di partenza del brano"
           >
             <Check className="w-3 h-3" /> Salva inizio ({formatSec(livePosSec)})
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canPlayPreview ? (
-              <button
-                type="button"
-                disabled={isLoadingPreview}
-                onClick={() => (isPreviewing ? stopPreview() : void startPreview())}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
-                  isPreviewing
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-100'
-                }`}
-              >
-                {isLoadingPreview ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : isPreviewing ? (
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                ) : (
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                )}
-                {isLoadingPreview
-                  ? 'Caricamento...'
-                  : isPreviewing
-                  ? `Stop (${formatSec(playheadSec ?? displayStartTime)})`
-                  : `Preview da ${formatSec(displayStartTime)}`}
-              </button>
-            ) : (
-              <span className="text-[10px] text-white/45">
-                Preview audio su PC (file MP3 locale)
-              </span>
-            )}
+        <div className="space-y-2.5 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {track.youtubeId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVisiblePreview((v) => !v);
+                    setPreviewPlayheadSec(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                    showVisiblePreview
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-100'
+                  }`}
+                >
+                  {showVisiblePreview ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                  {showVisiblePreview ? 'Chiudi Player Anteprima' : `Anteprima Video da ${formatSec(displayStartTime)}`}
+                </button>
+              )}
 
-            {isPreviewing && playheadSec !== null && (
+              {showVisiblePreview && previewPlayheadSec !== null && (
+                <button
+                  type="button"
+                  onClick={() => commitStartTime(Math.floor(previewPlayheadSec), true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 cursor-pointer transition"
+                >
+                  <Check className="w-3 h-3" /> Imposta qui ({formatSec(previewPlayheadSec)})
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => commitStartTime(Math.floor(playheadSec), true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 cursor-pointer transition"
-                title="Salva il secondo attuale come punto di partenza"
+                onClick={() => commitStartTime(displayStartTime - 5, true)}
+                className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
               >
-                <Check className="w-3 h-3" /> Imposta qui ({formatSec(playheadSec)})
+                <Minus className="w-3 h-3" /> 5s
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => commitStartTime(displayStartTime + 5, true)}
+                className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" /> 5s
+              </button>
+              {displayStartTime > 0 && (
+                <button
+                  type="button"
+                  onClick={() => commitStartTime(0, true)}
+                  className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/60 hover:text-white cursor-pointer"
+                >
+                  0s
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Fine-tune -5s / +5s / 0s */}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => commitStartTime(displayStartTime - 5, true)}
-              className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
-              title="Indietro di 5 secondi"
-            >
-              <Minus className="w-3 h-3" /> 5s
-            </button>
-            <button
-              type="button"
-              onClick={() => commitStartTime(displayStartTime + 5, true)}
-              className="inline-flex items-center gap-0.5 rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/80 cursor-pointer"
-              title="Avanti di 5 secondi"
-            >
-              <Plus className="w-3 h-3" /> 5s
-            </button>
-            {displayStartTime > 0 && (
-              <button
-                type="button"
-                onClick={() => commitStartTime(0, true)}
-                className="rounded-lg bg-white/8 hover:bg-white/15 px-2 py-1 text-[11px] font-bold text-white/60 hover:text-white cursor-pointer"
-                title="Torna a 0:00"
-              >
-                0s
-              </button>
-            )}
-          </div>
+          {/* 100% Visible Uncovered Official YouTube Player for Editor Preview (min 200x200px, zero overlays!) */}
+          {showVisiblePreview && track.youtubeId && (
+            <div className="max-w-md">
+              <YouTubeOfficialPlayer
+                ref={previewPlayerRef}
+                videoId={track.youtubeId}
+                startSeconds={displayStartTime}
+                playbackRate={1}
+                autoPlay
+                controls
+                onStatusChange={(st) => {
+                  setPreviewPlayheadSec(st.currentTime);
+                  if (st.duration > 10) setDurationSec(Math.round(st.duration));
+                }}
+                onEmbedError={(code, msg, blocked) => {
+                  onEmbedError?.(code, msg, blocked);
+                }}
+              />
+            </div>
+          )}
         </div>
-      )}
-
-      {previewError && (
-        <div className="text-[11px] text-rose-300 font-semibold">{previewError}</div>
       )}
     </div>
   );

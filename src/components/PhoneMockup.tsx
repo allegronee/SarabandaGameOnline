@@ -24,7 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 
-export type SonguessPhoneScreenId =
+export type SongshotPhoneScreenId =
   | 'buzzer'
   | 'view'
   | 'director'
@@ -153,9 +153,9 @@ export function PhoneMockup({
   );
 }
 
-interface SonguessPhoneScreenProps {
-  screen: SonguessPhoneScreenId;
-  demoStyle: 'normal' | 'instrumental' | 'reverse';
+interface SongshotPhoneScreenProps {
+  screen: SongshotPhoneScreenId;
+  demoSpeed: '1x' | '0.5x' | '1.5x';
   demoBuzzMs: number | null;
   demoQuizPick: string | null;
   demoTimelinePct: number;
@@ -189,20 +189,20 @@ function SmoothEqBars({ count, gradientClass, heightClass }: { count: number; gr
   );
 }
 
-export function SonguessPhoneScreen({
+export function SongshotPhoneScreen({
   screen,
-  demoStyle,
+  demoSpeed,
   demoBuzzMs,
   demoQuizPick,
   demoTimelinePct,
   onBuzz,
   onQuizPick,
   onTimelineChange,
-}: SonguessPhoneScreenProps) {
+}: SongshotPhoneScreenProps) {
   const eqGrad =
-    demoStyle === 'reverse'
+    demoSpeed === '0.5x'
       ? 'from-violet-500 to-cyan-300'
-      : demoStyle === 'instrumental'
+      : demoSpeed === '1.5x'
       ? 'from-pink-500 to-amber-300'
       : 'from-fuchsia-500 to-amber-300';
 
@@ -231,7 +231,7 @@ export function SonguessPhoneScreen({
         {/* Status Message */}
         <div className="space-y-1 pt-1 shrink-0">
           <div className="inline-flex items-center gap-1 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 px-2 py-0.5 text-[8px] font-black uppercase text-fuchsia-200">
-            Brano 4 / 12 • {demoStyle === 'reverse' ? '⏪ Reverse' : demoStyle === 'instrumental' ? '🎹 Strum.' : '⚡ x2'}
+            Brano 4 / 12 • {demoSpeed === '0.5x' ? '🐢 0.5x Slow' : demoSpeed === '1.5x' ? '🚀 1.5x Turbo' : '⚡ x2'}
           </div>
           <div className="font-display text-base font-black text-emerald-300 leading-tight">
             {demoBuzzMs ? 'TOCCA A TE!' : 'ASCOLTA E PRENOTATI!'}
@@ -310,10 +310,10 @@ export function SonguessPhoneScreen({
           </span>
         </div>
 
-        {/* Audio Sync Pill */}
-        <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 flex items-center justify-between text-[9px] font-extrabold text-emerald-200 shrink-0">
+        {/* Live Stage Sync Pill (zero player audio on phones!) */}
+        <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1.5 flex items-center justify-between text-[9px] font-extrabold text-cyan-200 shrink-0">
           <span className="inline-flex items-center gap-1">
-            <Volume2 className="w-3 h-3" /> Audio Sincronizzato
+            <Volume2 className="w-3 h-3" /> Audio dalla Regia
           </span>
           <span className="rounded bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[8px] font-black">LIVE</span>
         </div>
@@ -334,10 +334,10 @@ export function SonguessPhoneScreen({
           <div className="text-center text-[9px] font-bold text-white/75 truncate">
             {demoBuzzMs
               ? `⚡ Prenotato in ${demoBuzzMs} ms!`
-              : demoStyle === 'reverse'
-              ? '⏪ Reverse in onda...'
-              : demoStyle === 'instrumental'
-              ? '🎹 Solo strumentale...'
+              : demoSpeed === '0.5x'
+              ? '🐢 Slow Motion 0.5x in onda...'
+              : demoSpeed === '1.5x'
+              ? '🚀 Turbo 1.5x in onda...'
               : '🔴 Buzzer aperti sul palco!'}
           </div>
         </div>
@@ -396,7 +396,7 @@ export function SonguessPhoneScreen({
             <span className="rounded bg-amber-400 text-slate-950 px-1">x2</span>
           </div>
           <div className="font-display text-sm font-black text-white leading-tight truncate">Bohemian Rhapsody</div>
-          <div className="text-[10px] font-bold text-amber-200 truncate">Queen • ⏪ Reverse</div>
+          <div className="text-[10px] font-bold text-amber-200 truncate">Queen • ▶️ YouTube 1.5x</div>
         </div>
 
         {/* Live Interactive Timeline */}
@@ -498,9 +498,9 @@ export function SonguessPhoneScreen({
         {/* Mobile Track Cards (3 crisp non-clipped cards!) */}
         <div className="space-y-1.5 flex-1 min-h-0 flex flex-col justify-center">
           {[
-            { n: 1, title: 'Bohemian Rhapsody', artist: 'Queen', style: '⏪ Rev', mult: '⚡ x2', cue: '42s', active: true },
-            { n: 2, title: 'Blinding Lights', artist: 'The Weeknd', style: '🎹 Strum.', mult: '1x', cue: '18s', active: false },
-            { n: 3, title: 'Albachiara', artist: 'Vasco Rossi', style: '🎵 Norm.', mult: '🔥 x3', cue: '26s', active: false },
+            { n: 1, title: 'Bohemian Rhapsody', artist: 'Queen', style: '🐢 0.5x', mult: '⚡ x2', cue: '42s', active: true },
+            { n: 2, title: 'Blinding Lights', artist: 'The Weeknd', style: '🚀 1.5x', mult: '⏱️ 10s', cue: '18s', active: false },
+            { n: 3, title: 'Albachiara', artist: 'Vasco Rossi', style: '🎵 1x', mult: '🔥 x3', cue: '26s', active: false },
           ].map((tr) => (
             <div
               key={tr.n}

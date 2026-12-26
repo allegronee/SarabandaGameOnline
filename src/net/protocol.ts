@@ -2,19 +2,29 @@ import type {
   ControlMode,
   DirectorSecretState,
   GameModeId,
+  PlaybackRate,
   Player,
   PublicGameState,
   ScoringModeId,
-  TrackPlayStyle,
 } from '../types/game';
 
 export type DirectorAction =
   | { type: 'start_game' }
   | { type: 'back_to_lobby' }
-  | { type: 'play' }
-  | { type: 'pause' }
+  | { type: 'play'; currentTime?: number }
+  | { type: 'pause'; currentTime?: number }
   | { type: 'restart' }
   | { type: 'seek_audio'; seconds: number }
+  | {
+      type: 'director_playback_status';
+      isPlaying: boolean;
+      isBuffering: boolean;
+      currentTime: number;
+      videoDuration?: number;
+      trackId?: string;
+      embedError?: string | null;
+    }
+  | { type: 'clip_duration_reached' }
   | { type: 'next_track' }
   | { type: 'prev_track' }
   | { type: 'select_track'; index: number }
@@ -25,10 +35,11 @@ export type DirectorAction =
         title: string;
         artist: string;
         youtubeId: string;
-        youtubeUrl: string;
+        youtubeUrl?: string;
         startTime?: number;
-        durationSec?: number;
-        playStyle?: TrackPlayStyle;
+        durationSeconds?: number;
+        videoDurationSec?: number;
+        playbackRate?: PlaybackRate;
         pointsMultiplier?: 1 | 2 | 3;
       }>;
       replace?: boolean;
@@ -41,14 +52,23 @@ export type DirectorAction =
       title?: string;
       artist?: string;
       startTime?: number;
-      playStyle?: TrackPlayStyle;
+      durationSeconds?: number | null;
+      playbackRate?: PlaybackRate;
       pointsMultiplier?: 1 | 2 | 3;
+      embedStatus?: 'untested' | 'ok' | 'error';
+      embedError?: string;
     }
   | { type: 'apply_custom_mix' }
   | { type: 'shuffle_tracks' }
   | { type: 'clear_tracks' }
-  | { type: 'reveal'; forceVideo?: boolean }
-  | { type: 'judge_correct' }
+  | {
+      type: 'reveal';
+      forceVideo?: boolean;
+      currentTime?: number;
+      sentAt?: number;
+      audioOnTv?: boolean;
+    }
+  | { type: 'judge_correct'; currentTime?: number; sentAt?: number }
   | { type: 'judge_wrong' }
   | { type: 'resume_after_wrong' }
   | { type: 'unlock_buzzers' }
@@ -61,8 +81,7 @@ export type DirectorAction =
       basePoints?: number;
     }
   | { type: 'toggle_video_reveal' }
-  | { type: 'toggle_titles_on_host' }
-  | { type: 'set_volume'; volume: number }
+  | { type: 'toggle_pass_audio_to_tv' }
   | { type: 'toggle_sfx_mute' }
   | { type: 'adjust_score'; playerId: string; delta: number }
   | { type: 'kick_player'; playerId: string }
@@ -95,7 +114,6 @@ export type HostMessage =
 
 export const PEER_ICE_CONFIG: RTCConfiguration = {
   iceServers: [
-    // Clean, fast public STUN servers (4G/5G symmetric NATs automatically fall back to WSS cloud relay)
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
