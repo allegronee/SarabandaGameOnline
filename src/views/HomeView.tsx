@@ -5,7 +5,9 @@ import {
   CheckCircle2,
   Crown,
   Database,
+  Eye,
   Flame,
+  ListMusic,
   LogIn,
   Maximize2,
   Mic,
@@ -14,6 +16,7 @@ import {
   QrCode,
   RotateCcw,
   Shield,
+  SkipForward,
   Sliders,
   Smartphone,
   Sparkles,
@@ -21,6 +24,7 @@ import {
   Tv,
   Users,
   Volume2,
+  Wifi,
   X,
   XCircle,
   Zap,
@@ -86,6 +90,11 @@ export function HomeView({
   // Interactive Showcase State
   const [previewTab, setPreviewTab] = useState<PreviewTabId>('stage');
   const [demoStyle, setDemoStyle] = useState<'normal' | 'instrumental' | 'reverse'>('reverse');
+  const [heroPhoneView, setHeroPhoneView] = useState<'buzzer' | 'view' | 'quiz'>('buzzer');
+  const [playerPreviewMode, setPlayerPreviewMode] = useState<'buzzer' | 'view' | 'quiz'>('view');
+  const [directorPreviewTab, setDirectorPreviewTab] = useState<'live' | 'playlist'>('live');
+  const [demoTimelinePct, setDemoTimelinePct] = useState(42);
+  const [demoQuizPick, setDemoQuizPick] = useState<string | null>(null);
   const [demoBuzzMs, setDemoBuzzMs] = useState<number | null>(null);
   const [eqTick, setEqTick] = useState(0);
 
@@ -128,6 +137,18 @@ export function HomeView({
     setDemoBuzzMs(ms);
     window.setTimeout(() => setDemoBuzzMs(null), 2600);
   };
+
+  const triggerDemoQuizPick = (id: string) => {
+    setDemoQuizPick(id);
+    window.setTimeout(() => setDemoQuizPick(null), 2200);
+  };
+
+  const demoQuizOptions = [
+    { id: 'A', label: 'Bohemian Rhapsody', artist: 'Queen', correct: true, color: 'bg-rose-600/90 border-rose-300/60 text-white' },
+    { id: 'B', label: 'Blinding Lights', artist: 'The Weeknd', correct: false, color: 'bg-blue-600/90 border-blue-300/60 text-white' },
+    { id: 'C', label: 'Albachiara', artist: 'Vasco Rossi', correct: false, color: 'bg-amber-500/90 border-amber-200/70 text-slate-950' },
+    { id: 'D', label: 'Take On Me', artist: 'a-ha', correct: false, color: 'bg-emerald-500/90 border-emerald-200/70 text-slate-950' },
+  ] as const;
 
   return (
     <div className="min-h-dvh flex flex-col relative overflow-x-clip">
@@ -295,13 +316,13 @@ export function HomeView({
         )}
 
         {/* HERO SECTION + QUICK PIN JOIN */}
-        <section className="animate-fade-up grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
-          <div className="lg:col-span-7 space-y-5">
+        <section className="animate-fade-up grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-center">
+          <div className="lg:col-span-6 space-y-5">
             <div className="inline-flex items-center gap-2 rounded-full border border-fuchsia-400/45 bg-fuchsia-500/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-[0.18em] text-fuchsia-200">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" /> Quiz Musicale Live • Zero App da Installare
             </div>
 
-            <h1 className="font-display text-4xl sm:text-5xl xl:text-6xl font-black leading-[1.08] tracking-tight text-white">
+            <h1 className="font-display text-4xl sm:text-5xl xl:text-[3.4rem] font-black leading-[1.08] tracking-tight text-white">
               Il palco di{' '}
               <span className="bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
                 SONGUESS
@@ -365,12 +386,12 @@ export function HomeView({
             </div>
           </div>
 
-          {/* Right Hero: Live Animated TV + Buzzer Preview Card */}
-          <div className="lg:col-span-5">
+          {/* Right Hero: Live Synchronized TV/PC + Smartphone Multi-Screen Preview */}
+          <div className="lg:col-span-6">
             <div className="stage-card rounded-3xl p-4 sm:p-5 border-2 border-fuchsia-400/40 shadow-2xl space-y-3.5 relative overflow-hidden">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/25 border border-fuchsia-400/45 px-2.5 py-0.5 font-extrabold text-fuchsia-100">
-                  <Tv className="w-3 h-3" /> Anteprima Live Studio
+                  <Tv className="w-3 h-3" /> TV / PC + <Smartphone className="w-3 h-3 text-cyan-300" /> Smartphone Live
                 </span>
                 <div className="flex items-center gap-1">
                   <span className="rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[10px] font-black">
@@ -404,74 +425,210 @@ export function HomeView({
                 ))}
               </div>
 
-              {/* Miniature Animated Equalizer Stage */}
-              <div className="rounded-2xl bg-gradient-to-b from-[#0b0726] to-[#170c3d] border border-white/10 p-4 space-y-3">
-                <div className="flex items-center justify-between text-[10px] font-bold text-white/60">
-                  <span>BRANO 4 / 12 • ANTI-SPOILER TV</span>
-                  <span className="text-cyan-300 font-mono">00:18</span>
-                </div>
-
-                <div className="h-24 flex items-end justify-center gap-1.5 px-2">
-                  {DEMO_EQ_HEIGHTS.map((baseH, idx) => {
-                    const wave = Math.sin((eqTick + idx * 1.4) * 0.65) * 26;
-                    const h = Math.max(14, Math.min(96, baseH + wave));
-                    const barGrad =
-                      demoStyle === 'reverse'
-                        ? 'from-violet-500 to-cyan-300'
-                        : demoStyle === 'instrumental'
-                        ? 'from-pink-500 to-amber-300'
-                        : 'from-fuchsia-500 to-amber-300';
-                    return (
-                      <div
-                        key={idx}
-                        style={{ height: `${h}%` }}
-                        className={`flex-1 rounded-full bg-gradient-to-t ${barGrad} transition-all duration-200`}
-                      />
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="text-[11px] font-bold text-white/80 truncate">
-                    {demoStyle === 'reverse'
-                      ? '⏪ Riproduzione invertita in tempo reale...'
-                      : demoStyle === 'instrumental'
-                      ? '🎹 Voce rimossa in DSP — solo strumenti!'
-                      : '🎵 Chi riconosce il brano per primo?'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={triggerDemoBuzz}
-                    className="shrink-0 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 active:scale-95 px-3 py-1.5 text-[11px] font-black text-white shadow-lg shadow-rose-500/30 cursor-pointer transition"
-                  >
-                    🔴 PROVA BUZZER
-                  </button>
-                </div>
-
-                {demoBuzzMs !== null && (
-                  <div className="rounded-xl bg-emerald-500/20 border border-emerald-400/50 px-3 py-1.5 flex items-center justify-between text-xs font-extrabold text-emerald-100">
-                    <span>⚡ Ti sei prenotato!</span>
-                    <span className="font-display text-amber-300 tabular-nums">
-                      {demoBuzzMs.toLocaleString('it-IT')} ms
+              {/* Synchronized TV Screen + Smartphone Mockup Side-by-Side */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+                {/* TV / Desktop Screen Preview */}
+                <div className="sm:col-span-7 rounded-2xl bg-gradient-to-b from-[#0b0726] to-[#170c3d] border border-white/15 p-3.5 flex flex-col justify-between gap-3">
+                  <div className="flex items-center justify-between text-[10px] font-bold text-white/60">
+                    <span className="inline-flex items-center gap-1 text-fuchsia-200">
+                      <Tv className="w-3 h-3" /> SCHERMO TV • 4/12
                     </span>
+                    <span className="text-cyan-300 font-mono">00:18</span>
                   </div>
-                )}
-              </div>
 
-              {/* Live Mini Scoreboard Strip */}
-              <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
-                {[
-                  { name: 'Marco', pts: 650, emoji: '🦊', accent: 'border-amber-400/45 bg-amber-500/12' },
-                  { name: 'Giulia', pts: 520, emoji: '⚡', accent: 'border-cyan-400/35 bg-cyan-500/10' },
-                  { name: 'Luca', pts: 400, emoji: '🎸', accent: 'border-fuchsia-400/35 bg-fuchsia-500/10' },
-                ].map((p, i) => (
-                  <div key={p.name} className={`rounded-xl border px-2 py-1.5 ${p.accent}`}>
-                    <div className="font-bold text-white truncate">
-                      #{i + 1} {p.emoji} {p.name}
-                    </div>
-                    <div className="font-display font-black text-amber-300 tabular-nums">{p.pts} pt</div>
+                  {/* Animated Equalizer */}
+                  <div className="h-24 flex items-end justify-center gap-1 px-1">
+                    {DEMO_EQ_HEIGHTS.map((baseH, idx) => {
+                      const wave = Math.sin((eqTick + idx * 1.4) * 0.65) * 26;
+                      const h = Math.max(14, Math.min(96, baseH + wave));
+                      const barGrad =
+                        demoStyle === 'reverse'
+                          ? 'from-violet-500 to-cyan-300'
+                          : demoStyle === 'instrumental'
+                          ? 'from-pink-500 to-amber-300'
+                          : 'from-fuchsia-500 to-amber-300';
+                      return (
+                        <div
+                          key={idx}
+                          style={{ height: `${h}%` }}
+                          className={`flex-1 rounded-full bg-gradient-to-t ${barGrad} transition-all duration-200`}
+                        />
+                      );
+                    })}
                   </div>
-                ))}
+
+                  {demoBuzzMs !== null ? (
+                    <div className="rounded-xl bg-emerald-500/20 border border-emerald-400/55 px-2.5 py-2 flex items-center justify-between text-[11px] font-extrabold text-emerald-100 animate-pop-in">
+                      <span>⚡ 🦊 Marco prenotato!</span>
+                      <span className="font-display text-amber-300 tabular-nums">
+                        {demoBuzzMs.toLocaleString('it-IT')} ms
+                      </span>
+                    </div>
+                  ) : demoQuizPick ? (
+                    <div
+                      className={`rounded-xl border px-2.5 py-2 text-[11px] font-extrabold text-center animate-pop-in ${
+                        demoQuizPick === 'A'
+                          ? 'bg-emerald-500/20 border-emerald-400/55 text-emerald-100'
+                          : 'bg-rose-500/20 border-rose-400/55 text-rose-100'
+                      }`}
+                    >
+                      {demoQuizPick === 'A'
+                        ? '✅ ESATTO! +200 pt (x2) a Marco!'
+                        : '❌ Risposta errata — prova la A!'}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] font-bold text-white/75 truncate">
+                      {demoStyle === 'reverse'
+                        ? '⏪ Audio invertito in tempo reale...'
+                        : demoStyle === 'instrumental'
+                        ? '🎹 Voce rimossa — solo strumenti!'
+                        : '🎵 Anti-spoiler attivo — premi sullo smartphone!'}
+                    </div>
+                  )}
+
+                  {/* Mini Scoreboard Strip */}
+                  <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                    {[
+                      { name: 'Marco', pts: 650, emoji: '🦊', accent: 'border-amber-400/45 bg-amber-500/12' },
+                      { name: 'Giulia', pts: 520, emoji: '⚡', accent: 'border-cyan-400/35 bg-cyan-500/10' },
+                      { name: 'Luca', pts: 400, emoji: '🎸', accent: 'border-fuchsia-400/35 bg-fuchsia-500/10' },
+                    ].map((p, i) => (
+                      <div key={p.name} className={`rounded-lg border px-1.5 py-1 ${p.accent}`}>
+                        <div className="font-bold text-white truncate">
+                          #{i + 1} {p.emoji} {p.name}
+                        </div>
+                        <div className="font-display font-black text-amber-300 tabular-nums">{p.pts} pt</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Live Interactive Smartphone Mockup */}
+                <div className="sm:col-span-5 flex justify-center">
+                  <div className="w-full max-w-[230px] rounded-[1.8rem] border-[3px] border-white/25 bg-gradient-to-b from-[#130a36] via-[#0c0627] to-[#070319] p-2.5 shadow-2xl flex flex-col justify-between gap-2 relative">
+                    {/* Smartphone Top Dynamic Island + Status Bar */}
+                    <div className="flex items-center justify-between px-1.5 text-[9px] font-bold text-white/60">
+                      <span>9:41</span>
+                      <div className="w-14 h-3 rounded-full bg-black border border-white/15" />
+                      <span className="inline-flex items-center gap-0.5 text-cyan-300">
+                        <Wifi className="w-2.5 h-2.5" /> 5G
+                      </span>
+                    </div>
+
+                    {/* Player Header + Mode Switcher inside Phone */}
+                    <div className="flex items-center justify-between text-[9px] px-1">
+                      <span className="font-extrabold text-white truncate">🦊 Marco</span>
+                      <span className="rounded bg-amber-400/20 border border-amber-400/40 px-1.5 py-0.5 font-black text-amber-300">
+                        650 pt
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-white/8 p-0.5 text-[9px] font-extrabold">
+                      {(
+                        [
+                          { id: 'buzzer', label: 'Buzzer' },
+                          { id: 'view', label: 'View' },
+                          { id: 'quiz', label: 'Quiz' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setHeroPhoneView(m.id)}
+                          className={`rounded-md py-1 cursor-pointer transition ${
+                            heroPhoneView === m.id
+                              ? 'bg-cyan-400 text-slate-950 shadow'
+                              : 'text-white/65 hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Smartphone Screen Content */}
+                    {heroPhoneView === 'buzzer' && (
+                      <div className="flex-1 flex flex-col items-center justify-center py-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={triggerDemoBuzz}
+                          className="w-24 h-24 rounded-full bg-gradient-to-br from-rose-500 via-fuchsia-600 to-amber-500 border-[3px] border-white/45 shadow-[0_0_26px_rgba(244,63,94,0.6)] active:scale-90 flex flex-col items-center justify-center font-display text-sm font-black text-white cursor-pointer transition"
+                        >
+                          <Zap className="w-6 h-6 mb-0.5 fill-current" />
+                          BUZZ!
+                        </button>
+                        <div className="text-[9px] font-bold text-cyan-200 text-center">
+                          {demoBuzzMs ? `⚡ ${demoBuzzMs} ms!` : 'Tocca il buzzer live!'}
+                        </div>
+                      </div>
+                    )}
+
+                    {heroPhoneView === 'view' && (
+                      <div className="flex-1 flex flex-col justify-between gap-2 py-1">
+                        <div className="rounded-xl bg-black/50 border border-cyan-400/30 p-2 space-y-1.5">
+                          <div className="flex items-center justify-between text-[8px] font-extrabold">
+                            <span className="text-cyan-300 inline-flex items-center gap-0.5">
+                              <Eye className="w-2.5 h-2.5" /> PALCO SYNC
+                            </span>
+                            <span className="text-emerald-300">🔊 Audio ON</span>
+                          </div>
+                          <div className="h-10 flex items-end justify-center gap-0.5">
+                            {DEMO_EQ_HEIGHTS.slice(0, 12).map((baseH, idx) => {
+                              const wave = Math.sin((eqTick + idx * 1.4) * 0.65) * 24;
+                              const h = Math.max(16, Math.min(95, baseH + wave));
+                              const barGrad =
+                                demoStyle === 'reverse'
+                                  ? 'from-violet-500 to-cyan-300'
+                                  : demoStyle === 'instrumental'
+                                  ? 'from-pink-500 to-amber-300'
+                                  : 'from-fuchsia-500 to-amber-300';
+                              return (
+                                <div
+                                  key={idx}
+                                  style={{ height: `${h}%` }}
+                                  className={`flex-1 rounded-full bg-gradient-to-t ${barGrad} transition-all duration-200`}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={triggerDemoBuzz}
+                          className="w-full rounded-xl bg-gradient-to-r from-rose-500 via-fuchsia-600 to-amber-500 py-2 font-display text-xs font-black text-white shadow-lg active:scale-95 cursor-pointer transition flex items-center justify-center gap-1"
+                        >
+                          <Zap className="w-3.5 h-3.5 fill-current" /> BUZZ ORA!
+                        </button>
+                      </div>
+                    )}
+
+                    {heroPhoneView === 'quiz' && (
+                      <div className="flex-1 flex flex-col justify-center gap-1 py-0.5">
+                        <div className="text-[8px] font-bold uppercase tracking-wider text-cyan-200 text-center">
+                          Scegli dal telefono
+                        </div>
+                        <div className="grid grid-cols-1 gap-1">
+                          {demoQuizOptions.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => triggerDemoQuizPick(opt.id)}
+                              className={`rounded-lg border px-2 py-1 text-left text-[9px] font-black flex items-center gap-1.5 cursor-pointer active:scale-95 transition ${opt.color}`}
+                            >
+                              <span className="w-3.5 h-3.5 rounded bg-black/25 flex items-center justify-center text-[8px] shrink-0">
+                                {opt.id}
+                              </span>
+                              <span className="truncate">{opt.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Smartphone Home Gesture Bar */}
+                    <div className="w-16 h-1 rounded-full bg-white/25 mx-auto mt-0.5" />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -516,67 +673,248 @@ export function HomeView({
             </div>
           </div>
 
-          {/* PREVIEW TAB 1: PALCO TV & 7x30 */}
+          {/* PREVIEW TAB 1: PALCO TV & 7x30 (con confronto Smartphone sincronizzato) */}
           {previewTab === 'stage' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="rounded-2xl border border-fuchsia-400/35 bg-fuchsia-950/25 p-4 space-y-2.5">
-                <div className="w-10 h-10 rounded-xl bg-fuchsia-500/25 border border-fuchsia-400/40 flex items-center justify-center text-fuchsia-200">
-                  <Maximize2 className="w-5 h-5" />
+            <div className="space-y-4">
+              {/* Visual Split: TV Finale 7x30 + Smartphone Specchio Live */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center rounded-2xl border border-white/12 bg-black/30 p-4">
+                <div className="lg:col-span-8 rounded-2xl border border-amber-400/35 bg-gradient-to-br from-[#160b3d] to-[#0a0624] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-black text-amber-300 uppercase tracking-wider">
+                      <Flame className="w-4 h-4" /> Schermo TV • Sfida Finale 7x30
+                    </span>
+                    <span className="font-display text-xl font-black text-rose-300 tabular-nums">18.4s</span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                      <div
+                        key={n}
+                        className={`rounded-xl border py-2 text-center font-display text-xs font-black ${
+                          n <= 3
+                            ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
+                            : n === 4
+                            ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-lg shadow-amber-400/30'
+                            : 'border-white/12 bg-white/5 text-white/45'
+                        }`}
+                      >
+                        {n <= 3 ? '✓' : `#${n}`}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="text-[11px] text-white/70 flex flex-wrap items-center justify-between gap-2">
+                    <span>Finalista: <strong className="text-white">🦊 Marco</strong> • 3/7 indovinate</span>
+                    <span className="rounded-lg bg-white/10 px-2 py-0.5 font-bold text-amber-200">PASSO! ciclico</span>
+                  </div>
                 </div>
-                <h3 className="font-display text-lg font-extrabold text-white">Palco TV Schermo Intero</h3>
-                <p className="text-xs text-white/70 leading-relaxed">
-                  Pensato per Smart TV, proiettori e monitor 2K/4K: modalità <strong>Anti-Spoiler</strong> durante il
-                  gioco, video ufficiale YouTube al <strong>Reveal</strong> e scorciatoie da tastiera.
-                </p>
+
+                {/* Synced Smartphone View of the same Stage */}
+                <div className="lg:col-span-4 flex justify-center">
+                  <div className="w-56 rounded-[1.7rem] border-[3px] border-white/25 bg-[#0b0524] p-3 shadow-2xl space-y-2.5">
+                    <div className="flex items-center justify-between text-[8px] font-bold text-white/55 px-1">
+                      <span>9:41</span>
+                      <div className="w-12 h-2.5 rounded-full bg-black border border-white/15" />
+                      <span className="text-cyan-300">5G</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[9px] font-black">
+                      <span className="text-amber-300 inline-flex items-center gap-1">
+                        <Flame className="w-3 h-3" /> 7x30 Mobile
+                      </span>
+                      <span className="text-rose-300 font-mono">18.4s</span>
+                    </div>
+                    <div className="grid grid-cols-7 gap-1">
+                      {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                        <div
+                          key={n}
+                          className={`h-5 rounded-md flex items-center justify-center text-[9px] font-black ${
+                            n <= 3
+                              ? 'bg-emerald-500/30 text-emerald-200'
+                              : n === 4
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-white/8 text-white/40'
+                          }`}
+                        >
+                          {n <= 3 ? '✓' : n}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="rounded-xl bg-amber-500/20 border border-amber-400/50 py-1.5 text-center text-[10px] font-black text-amber-200">
+                      ⏭️ PASSO! (tasto rapido)
+                    </div>
+                    <div className="w-14 h-1 rounded-full bg-white/25 mx-auto" />
+                  </div>
+                </div>
               </div>
-              <div className="rounded-2xl border border-violet-400/35 bg-violet-950/25 p-4 space-y-2.5">
-                <div className="w-10 h-10 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center text-violet-200">
-                  <Volume2 className="w-5 h-5" />
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-2xl border border-fuchsia-400/35 bg-fuchsia-950/25 p-4 space-y-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-fuchsia-500/25 border border-fuchsia-400/40 flex items-center justify-center text-fuchsia-200">
+                    <Maximize2 className="w-5 h-5" />
+                  </div>
+                  <h3 className="font-display text-lg font-extrabold text-white">Palco TV Schermo Intero</h3>
+                  <p className="text-xs text-white/70 leading-relaxed">
+                    Pensato per Smart TV, proiettori e monitor 2K/4K: modalità <strong>Anti-Spoiler</strong> durante il
+                    gioco, video ufficiale YouTube al <strong>Reveal</strong> e scorciatoie da tastiera.
+                  </p>
                 </div>
-                <h3 className="font-display text-lg font-extrabold text-white">Motore Audio DSP + Auto-Volume</h3>
-                <p className="text-xs text-white/70 leading-relaxed">
-                  Il programma genera da solo <strong>Reverse PCM reale</strong> e{' '}
-                  <strong>Strumentale senza voce</strong> da qualsiasi traccia YouTube o MP3, con{' '}
-                  <strong>normalizzazione automatica del volume</strong> sempre attiva!
-                </p>
-              </div>
-              <div className="rounded-2xl border border-amber-400/40 bg-amber-950/25 p-4 space-y-2.5">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/25 border border-amber-400/45 flex items-center justify-center text-amber-200">
-                  <Flame className="w-5 h-5" />
+                <div className="rounded-2xl border border-violet-400/35 bg-violet-950/25 p-4 space-y-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center text-violet-200">
+                    <Volume2 className="w-5 h-5" />
+                  </div>
+                  <h3 className="font-display text-lg font-extrabold text-white">Motore Audio DSP + Auto-Volume</h3>
+                  <p className="text-xs text-white/70 leading-relaxed">
+                    Il programma genera da solo <strong>Reverse PCM reale</strong> e{' '}
+                    <strong>Strumentale senza voce</strong> da qualsiasi traccia YouTube o MP3, con{' '}
+                    <strong>normalizzazione automatica del volume</strong> sempre attiva!
+                  </p>
                 </div>
-                <h3 className="font-display text-lg font-extrabold text-white">Sfida Finale 7x30</h3>
-                <p className="text-xs text-white/70 leading-relaxed">
-                  7 canzoni in 30 secondi con tasto <strong>PASSO!</strong>, cronometro gigante e giuria istantanea
-                  dalla TV o dalla Regia Mobile!
-                </p>
+                <div className="rounded-2xl border border-amber-400/40 bg-amber-950/25 p-4 space-y-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/25 border border-amber-400/45 flex items-center justify-center text-amber-200">
+                    <Flame className="w-5 h-5" />
+                  </div>
+                  <h3 className="font-display text-lg font-extrabold text-white">Sfida Finale 7x30</h3>
+                  <p className="text-xs text-white/70 leading-relaxed">
+                    7 canzoni in 30 secondi con tasto <strong>PASSO!</strong>, cronometro gigante e giuria istantanea
+                    dalla TV o dalla Regia Mobile!
+                  </p>
+                </div>
               </div>
             </div>
           )}
 
-          {/* PREVIEW TAB 2: SMARTPHONE GIOCATORE */}
+          {/* PREVIEW TAB 2: SMARTPHONE GIOCATORE (Interattivo: Buzzer, View + Audio, Quiz) */}
           {previewTab === 'player' && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-              <div className="md:col-span-5 flex justify-center">
-                <div className="w-64 rounded-[2rem] border-4 border-white/20 bg-gradient-to-b from-[#130a36] to-[#08041c] p-4 shadow-2xl space-y-3 text-center">
-                  <div className="flex items-center justify-between text-[10px] text-white/65">
-                    <span className="font-bold text-cyan-300">STANZA K7M2</span>
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-bold text-amber-300">420 pt</span>
+              <div className="md:col-span-5 flex flex-col items-center gap-3">
+                <div className="w-72 rounded-[2.2rem] border-4 border-white/25 bg-gradient-to-b from-[#130a36] via-[#0c0627] to-[#08041c] p-3.5 shadow-2xl space-y-3 text-center">
+                  {/* Phone Status Bar */}
+                  <div className="flex items-center justify-between px-2 text-[10px] font-bold text-white/60">
+                    <span>9:41</span>
+                    <div className="w-16 h-3.5 rounded-full bg-black border border-white/15" />
+                    <span className="inline-flex items-center gap-1 text-cyan-300">
+                      <Wifi className="w-3 h-3" /> 5G
+                    </span>
                   </div>
-                  <div className="inline-flex rounded-lg bg-white/8 p-0.5 text-[10px] font-bold">
-                    <span className="px-2 py-0.5 rounded bg-cyan-500 text-slate-950">Buzzer</span>
-                    <span className="px-2 py-0.5 text-white/65">View + Audio</span>
+
+                  {/* Room & Score Header */}
+                  <div className="flex items-center justify-between text-[10px] text-white/70 px-1">
+                    <span className="font-extrabold text-cyan-300">STANZA K7M2</span>
+                    <span className="rounded-md bg-amber-400/20 border border-amber-400/40 px-2 py-0.5 font-black text-amber-300">
+                      🦊 420 pt
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={triggerDemoBuzz}
-                    className="w-36 h-36 mx-auto rounded-full bg-gradient-to-br from-rose-500 via-fuchsia-600 to-amber-500 border-4 border-white/40 shadow-[0_0_35px_rgba(244,63,94,0.55)] active:scale-95 flex flex-col items-center justify-center font-display text-xl font-black text-white cursor-pointer transition"
-                  >
-                    <Zap className="w-8 h-8 mb-1 fill-current" />
-                    BUZZ!
-                  </button>
-                  <div className="text-[11px] font-bold text-cyan-200">
-                    {demoBuzzMs ? `⚡ Reazione: ${demoBuzzMs} ms!` : 'Tocca per testare il buzzer!'}
+
+                  {/* Interactive Phone Mode Tabs */}
+                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/8 p-1 text-[10px] font-extrabold">
+                    {(
+                      [
+                        { id: 'buzzer', label: '🔴 Buzzer' },
+                        { id: 'view', label: '📺 View' },
+                        { id: 'quiz', label: '🤖 Quiz' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPlayerPreviewMode(m.id)}
+                        className={`rounded-lg py-1 cursor-pointer transition ${
+                          playerPreviewMode === m.id
+                            ? 'bg-cyan-400 text-slate-950 shadow'
+                            : 'text-white/65 hover:text-white'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
+
+                  {/* Phone Screen Body */}
+                  {playerPreviewMode === 'buzzer' && (
+                    <div className="py-3 space-y-3">
+                      <button
+                        type="button"
+                        onClick={triggerDemoBuzz}
+                        className="w-36 h-36 mx-auto rounded-full bg-gradient-to-br from-rose-500 via-fuchsia-600 to-amber-500 border-4 border-white/40 shadow-[0_0_35px_rgba(244,63,94,0.55)] active:scale-95 flex flex-col items-center justify-center font-display text-xl font-black text-white cursor-pointer transition"
+                      >
+                        <Zap className="w-8 h-8 mb-1 fill-current" />
+                        BUZZ!
+                      </button>
+                      <div className="text-[11px] font-bold text-cyan-200">
+                        {demoBuzzMs ? `⚡ Reazione: ${demoBuzzMs} ms!` : 'Tocca per testare il buzzer!'}
+                      </div>
+                    </div>
+                  )}
+
+                  {playerPreviewMode === 'view' && (
+                    <div className="space-y-2.5 text-left">
+                      <div className="rounded-2xl bg-black/55 border border-cyan-400/35 p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[10px] font-extrabold">
+                          <span className="text-cyan-300">BRANO 4 / 12 • LIVE</span>
+                          <span className="rounded bg-emerald-500/25 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] text-emerald-200">
+                            🔊 Audio Sync
+                          </span>
+                        </div>
+                        <div className="h-16 flex items-end justify-center gap-1 px-1">
+                          {DEMO_EQ_HEIGHTS.slice(0, 14).map((baseH, idx) => {
+                            const wave = Math.sin((eqTick + idx * 1.4) * 0.65) * 24;
+                            const h = Math.max(16, Math.min(96, baseH + wave));
+                            return (
+                              <div
+                                key={idx}
+                                style={{ height: `${h}%` }}
+                                className="flex-1 rounded-full bg-gradient-to-t from-fuchsia-500 to-cyan-300 transition-all duration-200"
+                              />
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center justify-between text-[9px] text-white/65">
+                          <span>#1 🦊 Marco 650</span>
+                          <span>#2 ⚡ Giulia 520</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={triggerDemoBuzz}
+                        className="w-full rounded-2xl bg-gradient-to-r from-rose-500 via-fuchsia-600 to-amber-500 border-b-4 border-rose-900 py-3 font-display text-sm font-black text-white shadow-lg active:translate-y-0.5 cursor-pointer transition flex items-center justify-center gap-1.5"
+                      >
+                        <Zap className="w-4 h-4 fill-current" />
+                        {demoBuzzMs ? `PRENOTATO (${demoBuzzMs} ms)` : 'PRENOTATI ORA!'}
+                      </button>
+                    </div>
+                  )}
+
+                  {playerPreviewMode === 'quiz' && (
+                    <div className="space-y-2 py-1">
+                      <div className="text-[10px] font-extrabold text-cyan-200 uppercase tracking-wider">
+                        🤖 Quiz Automatico — 4 scelte live
+                      </div>
+                      <div className="space-y-1.5">
+                        {demoQuizOptions.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => triggerDemoQuizPick(opt.id)}
+                            className={`w-full rounded-xl border border-b-2 px-2.5 py-2 text-left text-[11px] font-black flex items-center gap-2 cursor-pointer active:scale-95 transition ${opt.color}`}
+                          >
+                            <span className="w-5 h-5 rounded-md bg-black/25 flex items-center justify-center text-[10px] shrink-0">
+                              {opt.id}
+                            </span>
+                            <div className="min-w-0 leading-tight">
+                              <div className="truncate">{opt.label}</div>
+                              <div className="text-[9px] opacity-80 truncate">{opt.artist}</div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                      {demoQuizPick && (
+                        <div className="text-[10px] font-extrabold text-amber-200">
+                          {demoQuizPick === 'A' ? '✅ Risposta esatta! +200 pt' : '❌ Sbagliato! Riprova con la A'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Home Indicator */}
+                  <div className="w-20 h-1 rounded-full bg-white/25 mx-auto" />
                 </div>
               </div>
 
@@ -608,7 +946,7 @@ export function HomeView({
                   },
                 ].map(({ icon: Icon, color, title, desc }) => (
                   <div key={title} className="rounded-2xl border border-white/10 bg-black/30 p-3.5 space-y-1.5">
-                    <div className={`font-bold text-sm flex items-center gap-2 text-white`}>
+                    <div className="font-bold text-sm flex items-center gap-2 text-white">
                       <Icon className={`w-4 h-4 ${color}`} /> {title}
                     </div>
                     <p className="text-xs text-white/65 leading-relaxed">{desc}</p>
@@ -618,37 +956,121 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 3: REGIA MOBILE */}
+          {/* PREVIEW TAB 3: REGIA MOBILE (Smartphone Conduttore interattivo) */}
           {previewTab === 'director' && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
               <div className="md:col-span-5 flex justify-center">
-                <div className="w-72 rounded-3xl border-2 border-amber-400/50 bg-[#120933] p-4 shadow-2xl space-y-3">
-                  <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-amber-300">
-                    <span>🎤 REGIA SEGRETA</span>
-                    <span>PIN 4821</span>
+                <div className="w-72 rounded-[2.2rem] border-4 border-amber-400/45 bg-gradient-to-b from-[#170c3d] to-[#0a0522] p-3.5 shadow-2xl space-y-3">
+                  {/* Phone Status Bar */}
+                  <div className="flex items-center justify-between px-2 text-[10px] font-bold text-white/60">
+                    <span>9:41</span>
+                    <div className="w-16 h-3.5 rounded-full bg-black border border-white/15" />
+                    <span className="text-amber-300 font-extrabold">PIN 4821</span>
                   </div>
-                  <div className="rounded-xl border border-amber-400/40 bg-amber-500/15 p-3">
-                    <div className="text-[10px] font-bold text-amber-200 uppercase">Soluzione in onda</div>
-                    <div className="font-display text-lg font-extrabold text-white leading-tight">
-                      Bohemian Rhapsody
-                    </div>
-                    <div className="text-xs text-amber-200">Queen • ⏪ Reverse • ⚡ x2</div>
+
+                  {/* Regia Switcher */}
+                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/8 p-1 text-[10px] font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => setDirectorPreviewTab('live')}
+                      className={`rounded-lg py-1 cursor-pointer transition flex items-center justify-center gap-1 ${
+                        directorPreviewTab === 'live' ? 'bg-amber-400 text-slate-950' : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      <Mic className="w-3 h-3" /> Regia Live
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectorPreviewTab('playlist')}
+                      className={`rounded-lg py-1 cursor-pointer transition flex items-center justify-center gap-1 ${
+                        directorPreviewTab === 'playlist'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      <ListMusic className="w-3 h-3" /> Scaletta
+                    </button>
                   </div>
-                  <div className="rounded-xl bg-black/40 border border-white/10 p-2.5 flex items-center gap-2 text-[10px] text-cyan-200">
-                    <AudioLines className="w-4 h-4 text-fuchsia-400 shrink-0" />
-                    <div className="flex-1 h-2 rounded-full bg-white/15 overflow-hidden">
-                      <div className="w-2/5 h-full bg-gradient-to-r from-fuchsia-500 to-amber-400" />
+
+                  {directorPreviewTab === 'live' ? (
+                    <div className="space-y-2.5">
+                      <div className="rounded-xl border border-amber-400/40 bg-amber-500/15 p-3">
+                        <div className="text-[9px] font-bold text-amber-200 uppercase">Soluzione segreta in onda</div>
+                        <div className="font-display text-base font-extrabold text-white leading-tight mt-0.5">
+                          Bohemian Rhapsody
+                        </div>
+                        <div className="text-[11px] text-amber-200">Queen • ⏪ Reverse • ⚡ x2</div>
+                      </div>
+
+                      {/* Interactive Timeline Scrubber */}
+                      <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] text-cyan-200">
+                          <span className="inline-flex items-center gap-1 font-bold">
+                            <AudioLines className="w-3.5 h-3.5 text-fuchsia-400" /> Timeline live
+                          </span>
+                          <span className="font-mono font-bold">
+                            0:{String(Math.round((demoTimelinePct / 100) * 180)).padStart(2, '0')}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={demoTimelinePct}
+                          onChange={(e) => setDemoTimelinePct(Number(e.target.value))}
+                          aria-label="Sposta timeline anteprima"
+                          className="w-full accent-fuchsia-500 cursor-pointer h-1.5"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-xl bg-emerald-500 text-slate-950 py-2 font-black text-xs flex items-center justify-center gap-1">
+                          <CheckCircle2 className="w-4 h-4" /> ESATTO
+                        </div>
+                        <div className="rounded-xl bg-rose-600 text-white py-2 font-black text-xs flex items-center justify-center gap-1">
+                          <XCircle className="w-4 h-4" /> ERRORE
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[10px] font-extrabold">
+                        <div className="rounded-lg bg-white/10 text-white py-1.5 flex items-center justify-center gap-1">
+                          <Play className="w-3 h-3 fill-current" /> Play / Pausa
+                        </div>
+                        <div className="rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 py-1.5 flex items-center justify-center gap-1">
+                          <SkipForward className="w-3 h-3" /> Prossimo
+                        </div>
+                      </div>
                     </div>
-                    <span className="font-mono">0:42</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl bg-emerald-500 text-slate-950 py-2.5 font-black text-xs flex items-center justify-center gap-1">
-                      <CheckCircle2 className="w-4 h-4" /> ESATTO
+                  ) : (
+                    <div className="space-y-1.5 text-left">
+                      {[
+                        { n: 1, title: 'Bohemian Rhapsody', tag: '⏪ Rev • x2', active: true },
+                        { n: 2, title: 'Blinding Lights', tag: '🎹 Strum.', active: false },
+                        { n: 3, title: 'Albachiara', tag: '🎵 Normale', active: false },
+                        { n: 4, title: 'Take On Me', tag: '🔥 x3', active: false },
+                      ].map((tr) => (
+                        <div
+                          key={tr.n}
+                          className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 text-[10px] ${
+                            tr.active
+                              ? 'border-amber-400/50 bg-amber-500/15 text-white'
+                              : 'border-white/10 bg-white/5 text-white/75'
+                          }`}
+                        >
+                          <span className="font-bold truncate">
+                            #{tr.n} {tr.title}
+                          </span>
+                          <span className="shrink-0 rounded bg-black/35 px-1.5 py-0.5 text-[9px] font-extrabold text-cyan-200">
+                            {tr.tag}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 py-1.5 text-center text-[10px] font-extrabold text-fuchsia-200">
+                        + Aggiungi o riordina brani dal telefono
+                      </div>
                     </div>
-                    <div className="rounded-xl bg-rose-600 text-white py-2.5 font-black text-xs flex items-center justify-center gap-1">
-                      <XCircle className="w-4 h-4" /> ERRORE
-                    </div>
-                  </div>
+                  )}
+
+                  <div className="w-20 h-1 rounded-full bg-white/25 mx-auto" />
                 </div>
               </div>
 
