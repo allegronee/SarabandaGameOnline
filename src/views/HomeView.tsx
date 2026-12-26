@@ -422,9 +422,9 @@ export function HomeView({
           </div>
 
           {/* Right Hero: Full-Body Tilted Dual Smartphone Showcase */}
-          <div className="lg:col-span-6 flex flex-col items-center gap-4">
+          <div className="lg:col-span-6 flex flex-col items-center gap-5">
             {/* Desktop / Tablet: Dual Angled Full-Height Smartphones */}
-            <div className="hidden sm:flex items-center justify-center pt-4 pb-6 px-4 relative w-full min-h-[560px]">
+            <div className="hidden sm:flex items-center justify-center pt-6 pb-8 px-4 relative w-full">
               {/* Soft Studio Halo Behind Phones */}
               <div
                 aria-hidden="true"
@@ -432,12 +432,8 @@ export function HomeView({
               />
 
               {/* Left Full Smartphone (Tilted Left) */}
-              <div className="relative z-10 -mr-10 lg:-mr-12 translate-y-4 hover:z-30 transition-all duration-300">
-                <PhoneMockup
-                  tilt="left"
-                  size="md"
-                  label={activeHeroPair.leftLabel}
-                >
+              <div className="relative z-10 -mr-10 lg:-mr-12 translate-y-3 hover:z-30 transition-all duration-300">
+                <PhoneMockup tilt="left">
                   <SonguessPhoneScreen
                     screen={activeHeroPair.left}
                     eqTick={eqTick}
@@ -454,12 +450,7 @@ export function HomeView({
 
               {/* Right Full Smartphone (Tilted Right, Foreground) */}
               <div className="relative z-20 -ml-2 -translate-y-2 hover:z-30 transition-all duration-300">
-                <PhoneMockup
-                  tilt="right"
-                  size="md"
-                  active
-                  label={activeHeroPair.rightLabel}
-                >
+                <PhoneMockup tilt="right" active>
                   <SonguessPhoneScreen
                     screen={activeHeroPair.right}
                     eqTick={eqTick}
@@ -475,8 +466,17 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Desktop Pair Switcher + Audio Mode Switcher */}
-            <div className="hidden sm:flex flex-col items-center gap-2.5 w-full">
+            {/* Clean Non-Overlapping Captions + Desktop Pair Switcher + Audio Mode Switcher */}
+            <div className="hidden sm:flex flex-col items-center gap-2.5 w-full relative z-30">
+              <div className="flex items-center justify-center gap-2 text-[11px] font-extrabold text-white/75">
+                <span className="rounded-full border border-white/15 bg-white/6 px-3 py-1">
+                  ← {activeHeroPair.leftLabel}
+                </span>
+                <span className="rounded-full border border-cyan-400/35 bg-cyan-500/12 px-3 py-1 text-cyan-200">
+                  {activeHeroPair.rightLabel} →
+                </span>
+              </div>
+
               <div className="flex flex-wrap items-center justify-center gap-1.5">
                 {HERO_PHONE_PAIRS.map((pair, idx) => (
                   <button
@@ -533,7 +533,7 @@ export function HomeView({
                   </button>
                 ))}
               </div>
-              <PhoneMockup size="md" active>
+              <PhoneMockup active>
                 <SonguessPhoneScreen
                   screen={heroMobileScreen}
                   eqTick={eqTick}
@@ -589,11 +589,16 @@ export function HomeView({
             </div>
           </div>
 
-          {/* PREVIEW TAB 1: PALCO TV & 7x30 (con Smartphone integrale affiancato) */}
+          {/* PREVIEW TAB 1: PALCO TV & 7x30 (uniform phone slot) */}
           {previewTab === 'stage' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-              <div className="lg:col-span-5 flex justify-center py-2">
-                <PhoneMockup size="md" active label="Vista Smartphone • Finale 7x30">
+              <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
+                <div className="h-9 flex items-center justify-center">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-extrabold text-amber-200">
+                    <Flame className="w-3.5 h-3.5" /> Vista Smartphone • Finale 7x30
+                  </span>
+                </div>
+                <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen="finale7x30"
                     eqTick={eqTick}
@@ -667,34 +672,36 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 2: SMARTPHONE GIOCATORE (Full Phone Interattivo: Buzzer, View + Audio, Quiz) */}
+          {/* PREVIEW TAB 2: SMARTPHONE GIOCATORE (uniform phone slot) */}
           {previewTab === 'player' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
-                <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
-                  {(
-                    [
-                      { id: 'buzzer', label: '🔴 Buzzer' },
-                      { id: 'view', label: '📺 View + Audio' },
-                      { id: 'quiz', label: '🤖 Quiz Auto' },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setPlayerPreviewMode(m.id)}
-                      className={`rounded-lg px-3 py-1.5 cursor-pointer transition ${
-                        playerPreviewMode === m.id
-                          ? 'bg-cyan-400 text-slate-950 shadow'
-                          : 'text-white/70 hover:text-white'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
+                <div className="h-9 flex items-center justify-center">
+                  <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
+                    {(
+                      [
+                        { id: 'buzzer', label: '🔴 Buzzer' },
+                        { id: 'view', label: '📺 View + Audio' },
+                        { id: 'quiz', label: '🤖 Quiz Auto' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPlayerPreviewMode(m.id)}
+                        className={`rounded-lg px-3 py-1 cursor-pointer transition ${
+                          playerPreviewMode === m.id
+                            ? 'bg-cyan-400 text-slate-950 shadow'
+                            : 'text-white/70 hover:text-white'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <PhoneMockup size="md" active>
+                <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen={playerPreviewMode}
                     eqTick={eqTick}
@@ -747,36 +754,38 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 3: REGIA MOBILE (Full Smartphone Conduttore interattivo) */}
+          {/* PREVIEW TAB 3: REGIA MOBILE (uniform phone slot) */}
           {previewTab === 'director' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
-                <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
-                  <button
-                    type="button"
-                    onClick={() => setDirectorPreviewScreen('director')}
-                    className={`rounded-lg px-3 py-1.5 cursor-pointer transition ${
-                      directorPreviewScreen === 'director'
-                        ? 'bg-amber-400 text-slate-950 shadow'
-                        : 'text-white/70 hover:text-white'
-                    }`}
-                  >
-                    🎤 Regia Live
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDirectorPreviewScreen('playlist')}
-                    className={`rounded-lg px-3 py-1.5 cursor-pointer transition ${
-                      directorPreviewScreen === 'playlist'
-                        ? 'bg-amber-400 text-slate-950 shadow'
-                        : 'text-white/70 hover:text-white'
-                    }`}
-                  >
-                    🎵 Gestione Scaletta
-                  </button>
+                <div className="h-9 flex items-center justify-center">
+                  <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => setDirectorPreviewScreen('director')}
+                      className={`rounded-lg px-3 py-1 cursor-pointer transition ${
+                        directorPreviewScreen === 'director'
+                          ? 'bg-amber-400 text-slate-950 shadow'
+                          : 'text-white/70 hover:text-white'
+                      }`}
+                    >
+                      🎤 Regia Live
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectorPreviewScreen('playlist')}
+                      className={`rounded-lg px-3 py-1 cursor-pointer transition ${
+                        directorPreviewScreen === 'playlist'
+                          ? 'bg-amber-400 text-slate-950 shadow'
+                          : 'text-white/70 hover:text-white'
+                      }`}
+                    >
+                      🎵 Gestione Scaletta
+                    </button>
+                  </div>
                 </div>
 
-                <PhoneMockup size="md" active>
+                <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen={directorPreviewScreen}
                     eqTick={eqTick}
@@ -829,11 +838,16 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 4: 10 MODALITÀ & PUNTEGGI */}
+          {/* PREVIEW TAB 4: 10 MODALITÀ & PUNTEGGI (uniform phone slot) */}
           {previewTab === 'modes' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-              <div className="lg:col-span-4 flex justify-center py-2">
-                <PhoneMockup size="sm" active label="Quiz Auto & Modalità su Smartphone">
+              <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
+                <div className="h-9 flex items-center justify-center">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-1.5 text-xs font-extrabold text-cyan-200">
+                    🤖 Quiz Automatico & Modalità
+                  </span>
+                </div>
+                <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen="quiz"
                     eqTick={eqTick}
@@ -847,8 +861,8 @@ export function HomeView({
                   />
                 </PhoneMockup>
               </div>
-              <div className="lg:col-span-8 space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-2 xl:grid-cols-3 gap-2">
                   {GAME_MODE_OPTIONS.map((m) => (
                     <div
                       key={m.id}
@@ -881,11 +895,16 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 5: DATABASE BRANI, COMMUNITY & PLAYLIST */}
+          {/* PREVIEW TAB 5: DATABASE BRANI, COMMUNITY & PLAYLIST (uniform phone slot) */}
           {previewTab === 'library' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center animate-fade-up">
-              <div className="lg:col-span-4 flex justify-center py-2">
-                <PhoneMockup size="sm" active label="Scaletta Mobile">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
+                <div className="h-9 flex items-center justify-center">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/15 px-3.5 py-1.5 text-xs font-extrabold text-fuchsia-200">
+                    🎵 Gestione Scaletta da Smartphone
+                  </span>
+                </div>
+                <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen="playlist"
                     eqTick={eqTick}
@@ -899,7 +918,7 @@ export function HomeView({
                   />
                 </PhoneMockup>
               </div>
-              <div className="lg:col-span-8 space-y-4">
+              <div className="lg:col-span-7 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {communityPreview.map((pl) => (
                     <div
