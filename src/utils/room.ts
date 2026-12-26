@@ -1,15 +1,17 @@
+import { secureRandomInt } from './cryptoSecurity';
+
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function generateRoomCode(): string {
   let code = '';
   for (let i = 0; i < 4; i++) {
-    code += ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)];
+    code += ROOM_CHARS[secureRandomInt(ROOM_CHARS.length)];
   }
   return code;
 }
 
 export function generatePin(): string {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  return String(1000 + secureRandomInt(9000));
 }
 
 export function roomCodeToPeerId(roomCode: string): string {

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { KeyRound, Loader2, LogIn, ShieldCheck, Upload, UserPlus, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2, Lock, LogIn, ShieldCheck, Upload, UserPlus, X } from 'lucide-react';
 import { PLAYER_AVATARS } from '../utils/room';
+import { evaluatePasswordStrength } from '../utils/cryptoSecurity';
 import {
   importAccountBackup,
   listAccountSummaries,
@@ -24,10 +25,13 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
   const [username, setUsername] = useState(existingAccounts[0]?.username ?? '');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [avatar, setAvatar] = useState(PLAYER_AVATARS[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const pwStrength = evaluatePasswordStrength(password);
+  const minPwLen = mode === 'register' ? 6 : 4;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,7 +73,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
       onClick={onClose}
     >
       <div
-        className="stage-card rounded-3xl p-6 max-w-md w-full space-y-5 relative max-h-[92dvh] overflow-y-auto"
+        className="stage-card animate-fade-up rounded-3xl p-6 max-w-md w-full space-y-5 relative max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -188,21 +192,49 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-white/70 mb-1">
-              Password o PIN (min. 4 caratteri)
+              {mode === 'register' ? 'Password (min. 6 caratteri)' : 'Password o PIN'}
             </label>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 value={password}
-                onChange={(e) => setPassword(e.target.value.slice(0, 40))}
-                placeholder="••••"
+                onChange={(e) => setPassword(e.target.value.slice(0, 64))}
+                placeholder={mode === 'register' ? 'Almeno 6 caratteri' : '••••••'}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 required
-                minLength={4}
-                className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
+                minLength={minPwLen}
+                className="w-full rounded-xl bg-black/45 border border-white/15 pl-10 pr-10 py-2.5 text-sm font-semibold text-white placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/45 hover:text-white cursor-pointer"
+                title={showPassword ? 'Nascondi password' : 'Mostra password'}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
+            {mode === 'register' && password.length > 0 && (
+              <div className="mt-2 space-y-1">
+                <div className="grid grid-cols-3 gap-1">
+                  {[1, 2, 3].map((step) => (
+                    <div
+                      key={step}
+                      className={`h-1.5 rounded-full transition-all ${
+                        pwStrength.score >= step ? pwStrength.colorClass.split(' ')[0] : 'bg-white/10'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-white/50">Sicurezza password</span>
+                  <span className={`font-extrabold ${pwStrength.colorClass.split(' ')[1]}`}>
+                    {pwStrength.label}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {mode === 'register' && (
@@ -237,7 +269,7 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
           <button
             type="submit"
-            disabled={busy || !username.trim() || password.trim().length < 4}
+            disabled={busy || !username.trim() || password.trim().length < minPwLen}
             className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-fuchsia-600 via-pink-500 to-amber-500 hover:brightness-110 disabled:opacity-45 py-3.5 text-sm font-extrabold shadow-lg shadow-fuchsia-500/25 cursor-pointer transition"
           >
             {busy ? (
@@ -270,6 +302,9 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
           >
             <Upload className="w-3.5 h-3.5" /> Hai già un backup profilo (.json)? Importalo qui
           </button>
+          <div className="inline-flex items-center gap-1.5 text-[10px] text-white/40">
+            <Lock className="w-3 h-3 text-emerald-400/70" /> Crittografia PBKDF2-SHA256 • Protezione anti brute-force
+          </div>
         </div>
       </div>
     </div>

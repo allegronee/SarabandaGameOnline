@@ -23,7 +23,6 @@ import {
   Volume2,
   X,
   XCircle,
-  Youtube,
   Zap,
 } from 'lucide-react';
 import {
@@ -41,7 +40,11 @@ import {
 } from '../utils/accounts';
 import { GAME_MODE_OPTIONS, SCORING_MODE_OPTIONS } from '../utils/gameModes';
 import { CATEGORY_PRESETS } from '../utils/playlist';
-import { getAllDatabaseSongs, loadCustomPresets } from '../utils/songDatabase';
+import {
+  getAllCommunityPlaylists,
+  getAllDatabaseSongs,
+  loadCustomPresets,
+} from '../utils/songDatabase';
 import { AuthModal } from '../components/AuthModal';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { ProfileModal } from '../components/ProfileModal';
@@ -88,6 +91,7 @@ export function HomeView({
 
   const dbSongsCount = getAllDatabaseSongs().length;
   const customPresetsCount = loadCustomPresets().length;
+  const communityPreview = getAllCommunityPlaylists().slice(0, 3);
 
   useEffect(() => {
     return subscribeAccountChanges(() => setAccount(getActiveAccount()));
@@ -126,7 +130,13 @@ export function HomeView({
   };
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="min-h-dvh flex flex-col relative overflow-x-clip">
+      {/* Subtle Ambient Studio Spotlights */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className="animate-float-slow absolute -top-24 left-1/4 w-96 h-96 rounded-full bg-fuchsia-600/15 blur-[120px]" />
+        <div className="animate-float-slow absolute bottom-10 right-1/5 w-80 h-80 rounded-full bg-cyan-500/12 blur-[110px]" />
+      </div>
+
       {/* Sticky Studio Navbar */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#08051f]/85 backdrop-blur-md px-4 sm:px-6 lg:px-10 py-3">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
@@ -285,7 +295,7 @@ export function HomeView({
         )}
 
         {/* HERO SECTION + KAHOOT QUICK JOIN */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+        <section className="animate-fade-up grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
             <div className="inline-flex items-center gap-2 rounded-full border border-fuchsia-400/45 bg-fuchsia-500/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-[0.18em] text-fuchsia-200">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" /> Quiz Musicale Live • Zero App da Installare
@@ -715,51 +725,95 @@ export function HomeView({
             </div>
           )}
 
-          {/* PREVIEW TAB 5: DATABASE BRANI, PRESET & YOUTUBE */}
+          {/* PREVIEW TAB 5: DATABASE BRANI, COMMUNITY UWUFUFU & YOUTUBE */}
           {previewTab === 'library' && (
-            <div className="space-y-4">
+            <div className="space-y-4 animate-fade-up">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="rounded-2xl border border-emerald-400/35 bg-emerald-950/20 p-4 space-y-1.5">
-                  <div className="font-display text-2xl font-black text-emerald-300">{dbSongsCount} brani</div>
-                  <div className="text-xs font-bold text-white">Database Interno + Community</div>
-                  <p className="text-[11px] text-white/65">
-                    Pesca casuale istantanea senza ripetizioni + possibilità per giocatori e host di aggiungere nuovi
-                    brani e tag.
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-amber-400/35 bg-amber-950/20 p-4 space-y-1.5">
-                  <div className="font-display text-2xl font-black text-amber-300">
-                    {CATEGORY_PRESETS.length + customPresetsCount} preset
-                  </div>
-                  <div className="text-xs font-bold text-white">Categorie & Playlist Creabili</div>
-                  <p className="text-[11px] text-white/65">
-                    11 categorie pronte (Sanremo, Anni '80/'90, Rock, Anime, Disney, Dance...) + preset personalizzati
-                    creabili ed esportabili in JSON.
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-rose-400/35 bg-rose-950/20 p-4 space-y-1.5">
-                  <div className="font-display text-2xl font-black text-rose-300 flex items-center gap-1.5">
-                    <Youtube className="w-6 h-6" /> YT + MP3
-                  </div>
-                  <div className="text-xs font-bold text-white">Ricerca Anti-Duplicati & Spettro</div>
-                  <p className="text-[11px] text-white/65">
-                    Ricerca live su YouTube con controllo duplicati intelligente, importazione intere playlist, MP3
-                    locali e spettro audio visivo.
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {CATEGORY_PRESETS.map((p) => (
-                  <span
-                    key={p.id}
-                    className="rounded-full border border-white/12 bg-white/6 px-2.5 py-1 text-[11px] font-bold text-white/80"
+                {communityPreview.map((pl) => (
+                  <div
+                    key={pl.id}
+                    className="rounded-2xl border border-white/12 bg-[#140e30] overflow-hidden flex flex-col shadow-lg"
                   >
-                    {p.emoji} {p.name}
-                  </span>
+                    <div className="relative aspect-[16/9] grid grid-cols-2 bg-black overflow-hidden">
+                      {pl.tracks.slice(0, 2).map((tr, i) => (
+                        <img
+                          key={`home-prev-${pl.id}-${i}`}
+                          src={`https://i.ytimg.com/vi/${encodeURIComponent(tr.youtubeId)}/hqdefault.jpg`}
+                          alt={tr.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      ))}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#140e30] via-transparent to-black/35" />
+                      <span className="absolute top-2 right-2 rounded-md bg-pink-600 px-2 py-0.5 text-[10px] font-black text-white">
+                        {pl.tracks.length} ROUND
+                      </span>
+                      <span className="absolute bottom-2 left-2.5 text-[10px] font-bold text-cyan-200 bg-black/65 px-2 py-0.5 rounded">
+                        {pl.author}
+                      </span>
+                    </div>
+                    <div className="p-3 space-y-1">
+                      <div className="font-display text-sm font-black text-white truncate">
+                        {pl.emoji} {pl.name}
+                      </div>
+                      <p className="text-[11px] text-white/60 line-clamp-2">{pl.description}</p>
+                    </div>
+                  </div>
                 ))}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/75 pt-1">
+                <span>
+                  📚 <strong>{dbSongsCount} brani</strong> nel Database Interno •{' '}
+                  <strong>{CATEGORY_PRESETS.length + customPresetsCount} preset</strong> •{' '}
+                  <strong>Playlist Community stile UwUFUFU</strong> creabili dai giocatori!
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectMode('host')}
+                  className="inline-flex items-center gap-1 rounded-xl bg-pink-500 hover:bg-pink-400 text-white px-3.5 py-1.5 text-xs font-black cursor-pointer transition"
+                >
+                  Esplora Community <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           )}
+        </section>
+
+        {/* HOW TO PLAY IN 3 KAHOOT STEPS */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {[
+            {
+              step: '1',
+              title: 'Scegli Modalità & Playlist',
+              desc: 'Crea in 30s con i 3 step stile Kahoot: scegli tra 10 modalità, genera brani o prendi una playlist dalla Community.',
+              accent: 'from-fuchsia-600/20 to-indigo-950/50 border-fuchsia-400/35 text-fuchsia-300',
+            },
+            {
+              step: '2',
+              title: 'QR Code o Game PIN',
+              desc: 'I concorrenti inquadrano il QR dal telefono (Wi-Fi o 4G/5G), scelgono foto profilo e compaiono live nella Sala d’Attesa.',
+              accent: 'from-cyan-600/20 to-indigo-950/50 border-cyan-400/35 text-cyan-300',
+            },
+            {
+              step: '3',
+              title: 'Sfida & Finale 7x30!',
+              desc: 'Prenotazione al millisecondo, Reverse PCM, Strumentale DSP, volume sempre uniforme e gran finale 7x30!',
+              accent: 'from-amber-500/20 to-rose-950/50 border-amber-400/35 text-amber-300',
+            },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className={`rounded-2xl border bg-gradient-to-br p-4 flex items-start gap-3.5 ${item.accent}`}
+            >
+              <span className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 font-display text-lg font-black text-white flex items-center justify-center shrink-0">
+                {item.step}
+              </span>
+              <div className="min-w-0">
+                <div className="font-display text-sm sm:text-base font-black text-white">{item.title}</div>
+                <p className="text-xs text-white/70 mt-0.5 leading-relaxed">{item.desc}</p>
+              </div>
+            </div>
+          ))}
         </section>
 
         {/* 3 ROLE LAUNCH CARDS */}

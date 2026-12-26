@@ -7,6 +7,7 @@
 
 import type { Track, TrackPlayStyle } from '../types/game';
 import { areSameSong, createSongSignature } from '../audio/youtube';
+import { isValidYouTubeId, sanitizeDisplayText } from './cryptoSecurity';
 
 export interface DatabaseSong {
   id: string;
@@ -182,11 +183,11 @@ export function addSongToDatabase(input: {
   startTime?: number;
   addedBy?: string;
 }): { added: boolean; song?: DatabaseSong; reason?: string } {
-  const cleanTitle = input.title.trim();
-  const cleanArtist = input.artist.trim() || 'Artista';
+  const cleanTitle = sanitizeDisplayText(input.title, 120);
+  const cleanArtist = sanitizeDisplayText(input.artist, 80, 'Artista');
   const cleanYtId = input.youtubeId.trim();
-  if (!cleanTitle || !cleanYtId) {
-    return { added: false, reason: 'Titolo e ID YouTube obbligatori.' };
+  if (!cleanTitle || !isValidYouTubeId(cleanYtId)) {
+    return { added: false, reason: 'Titolo e ID YouTube validi (11 caratteri) obbligatori.' };
   }
 
   const all = getAllDatabaseSongs();
@@ -898,12 +899,13 @@ export function publishCommunityPlaylist(input: {
   tracks: Track[];
 }): CommunityPlaylist | null {
   const ytTracks: CommunityPlaylistTrack[] = input.tracks
-    .filter((t) => t.source === 'youtube' && t.youtubeId)
+    .filter((t) => t.source === 'youtube' && isValidYouTubeId(t.youtubeId))
+    .slice(0, 60)
     .map((t) => ({
-      title: t.title,
-      artist: t.artist,
+      title: sanitizeDisplayText(t.title, 120, 'Brano'),
+      artist: sanitizeDisplayText(t.artist, 80, 'Artista'),
       youtubeId: t.youtubeId!,
-      startTime: Math.max(0, Math.round(t.startTime || 0)),
+      startTime: Math.max(0, Math.min(3600, Math.round(t.startTime || 0))),
       playStyle: t.playStyle,
       pointsMultiplier: t.pointsMultiplier,
     }));
@@ -914,14 +916,18 @@ export function publishCommunityPlaylist(input: {
     (t) => (t.playStyle && t.playStyle !== 'normal') || (t.pointsMultiplier ?? 1) > 1
   );
 
+  const safeAuthor = sanitizeDisplayText(input.author, 24, 'Giocatore').replace(/^@+/, '');
+
   const created: CommunityPlaylist = {
     id: `comm_usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    name: input.name.trim().slice(0, 48) || 'La Mia Playlist Community',
-    emoji: input.emoji?.trim() || '🌟',
-    description:
-      input.description?.trim().slice(0, 140) ||
-      `Playlist di ${ytTracks.length} brani pubblicata dalla community.`,
-    author: input.author?.trim() ? (input.author.trim().startsWith('@') ? input.author.trim() : `@${input.author.trim()}`) : '@Giocatore',
+    name: sanitizeDisplayText(input.name, 48, 'La Mia Playlist Community'),
+    emoji: sanitizeDisplayText(input.emoji, 4, '🌟'),
+    description: sanitizeDisplayText(
+      input.description,
+      140,
+      `Playlist di ${ytTracks.length} brani pubblicata dalla community.`
+    ),
+    author: `@${safeAuthor || 'Giocatore'}`,
     category: input.category,
     difficulty: hasSpecial ? 'Mix Speciale' : input.difficulty,
     tags: [input.category, ...(hasSpecial ? ['mix'] : []), 'community'],

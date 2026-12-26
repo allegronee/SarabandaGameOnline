@@ -2,6 +2,11 @@ import Peer, { type DataConnection } from 'peerjs';
 import type { DirectorSecretState, Player, PublicGameState } from '../types/game';
 import { roomCodeToPeerId } from '../utils/room';
 import {
+  sanitizeAvatarInput,
+  sanitizeDisplayText,
+  timingSafeEqual,
+} from '../utils/cryptoSecurity';
+import {
   MqttWsRelay,
   relayTopicAdminRoom,
   relayTopicDirectorsBroadcast,
@@ -10,6 +15,10 @@ import {
   relayTopicToHost,
 } from './mqttRelay';
 import { PEER_ICE_CONFIG, type ClientMessage, type DirectorAction, type HostMessage } from './protocol';
+
+const MAX_ROOM_PLAYERS = 40;
+const MAX_PIN_ATTEMPTS = 5;
+const PIN_LOCK_MS = 60_000;
 
 export type HostPeerStatus = 'connecting' | 'open' | 'error' | 'disconnected';
 
@@ -54,6 +63,7 @@ export class HostPeerManager {
   private relayClientToPlayer = new Map<string, string>(); // clientId -> playerId
   private relayDirectorClients = new Set<string>(); // clientIds
   private relayClientLastSeen = new Map<string, number>(); // clientId -> timestamp
+  private directorPinFailures = new Map<string, { count: number; lockedUntil: number }>();
 
   // Relay broadcast throttle for high-frequency 7x30 timer ticks
   private lastRelayBroadcastAt = 0;
@@ -185,16 +195,56 @@ export class HostPeerManager {
     this.relay.publish(relayTopicToClient(this.roomCode, clientId), message);
   }
 
+  private checkDirectorPinAuth(clientKey: string, providedPin: unknown): { ok: boolean; reason?: string } {
+    const now = Date.now();
+    const rec = this.directorPinFailures.get(clientKey);
+    if (rec && rec.lockedUntil > now) {
+      const waitSec = Math.ceil((rec.lockedUntil - now) / 1000);
+      return {
+        ok: false,
+        reason: `Troppi PIN errati. Riprova tra ${waitSec} secondi.`,
+      };
+    }
+
+    const cleanPin = typeof providedPin === 'string' ? providedPin.trim() : '';
+    if (!cleanPin || !timingSafeEqual(cleanPin, this.directorPin)) {
+      const count = (rec?.count ?? 0) + 1;
+      const lockedUntil = count >= MAX_PIN_ATTEMPTS ? now + PIN_LOCK_MS : 0;
+      this.directorPinFailures.set(clientKey, { count, lockedUntil });
+      return {
+        ok: false,
+        reason:
+          lockedUntil > 0
+            ? 'Troppi PIN errati: accesso Regia bloccato per 60 secondi.'
+            : 'PIN Regia errato. Controlla il codice sullo schermo principale.',
+      };
+    }
+
+    this.directorPinFailures.delete(clientKey);
+    return { ok: true };
+  }
+
   private handleRelayMessage(cid: string, msg: ClientMessage) {
     this.relayClientLastSeen.set(cid, Date.now());
     if (!('type' in msg)) return;
 
     switch (msg.type) {
       case 'join_player': {
-        const cleanName = (msg.name || '').trim().slice(0, 18) || 'Giocatore';
-        const player = this.callbacks.onPlayerJoin(msg.playerId, cleanName, msg.avatar);
+        const cleanPid = sanitizeDisplayText(msg.playerId, 48, `p_${cid.slice(0, 12)}`);
+        const existingState = this.callbacks.getPublicState();
+        const isExisting = existingState.players.some((p) => p.id === cleanPid);
+        if (!isExisting && existingState.players.length >= MAX_ROOM_PLAYERS) {
+          this.sendRelayDirect(cid, {
+            type: 'auth_error',
+            reason: `La stanza ha raggiunto il limite massimo di ${MAX_ROOM_PLAYERS} giocatori.`,
+          });
+          return;
+        }
 
-        // Detach any old WebRTC conn for this player before replacing with Relay
+        const cleanName = sanitizeDisplayText(msg.name, 18, 'Giocatore');
+        const safeAvatar = msg.avatar ? sanitizeAvatarInput(msg.avatar, '🎤') : undefined;
+        const player = this.callbacks.onPlayerJoin(cleanPid, cleanName, safeAvatar);
+
         const prevWebRtc = this.playerConns.get(player.id);
         if (prevWebRtc) {
           this.playerConns.delete(player.id);
@@ -207,7 +257,6 @@ export class HostPeerManager {
           }
         }
 
-        // Replace any previous relay clientId for this player
         const prevCid = this.relayPlayerClients.get(player.id);
         if (prevCid && prevCid !== cid) {
           this.relayClientToPlayer.delete(prevCid);
@@ -226,10 +275,11 @@ export class HostPeerManager {
       }
 
       case 'join_director': {
-        if (msg.pin.trim() !== this.directorPin) {
+        const auth = this.checkDirectorPinAuth(`relay:${cid}`, msg.pin);
+        if (!auth.ok) {
           this.sendRelayDirect(cid, {
             type: 'auth_error',
-            reason: 'PIN Regia errato. Controlla il codice sullo schermo principale.',
+            reason: auth.reason || 'PIN Regia errato.',
           });
           return;
         }
@@ -244,7 +294,9 @@ export class HostPeerManager {
       }
 
       case 'buzz': {
-        const result = this.callbacks.onBuzz(msg.playerId);
+        const boundPid = this.relayClientToPlayer.get(cid);
+        if (!boundPid) return;
+        const result = this.callbacks.onBuzz(boundPid);
         this.sendRelayDirect(cid, {
           type: 'buzz_ack',
           accepted: result.accepted,
@@ -254,12 +306,16 @@ export class HostPeerManager {
       }
 
       case 'quiz_answer': {
-        this.callbacks.onQuizAnswer(msg.playerId, msg.choiceId);
+        const boundPid = this.relayClientToPlayer.get(cid);
+        if (!boundPid || typeof msg.choiceId !== 'string') return;
+        this.callbacks.onQuizAnswer(boundPid, msg.choiceId.slice(0, 64));
         break;
       }
 
       case 'quiz_7x30_pass': {
-        this.callbacks.onQuiz7x30Pass(msg.playerId);
+        const boundPid = this.relayClientToPlayer.get(cid);
+        if (!boundPid) return;
+        this.callbacks.onQuiz7x30Pass(boundPid);
         break;
       }
 
@@ -511,9 +567,20 @@ export class HostPeerManager {
 
       switch (msg.type) {
         case 'join_player': {
-          const cleanName = (msg.name || '').trim().slice(0, 18) || 'Giocatore';
-          const player = this.callbacks.onPlayerJoin(msg.playerId, cleanName, msg.avatar);
-          // Detach any old relay session for this player so they don't stay tracked twice
+          const cleanPid = sanitizeDisplayText(msg.playerId, 48, `p_${conn.connectionId.slice(0, 12)}`);
+          const existingState = this.callbacks.getPublicState();
+          const isExisting = existingState.players.some((p) => p.id === cleanPid);
+          if (!isExisting && existingState.players.length >= MAX_ROOM_PLAYERS) {
+            this.send(conn, {
+              type: 'auth_error',
+              reason: `La stanza ha raggiunto il limite massimo di ${MAX_ROOM_PLAYERS} giocatori.`,
+            });
+            return;
+          }
+
+          const cleanName = sanitizeDisplayText(msg.name, 18, 'Giocatore');
+          const safeAvatar = msg.avatar ? sanitizeAvatarInput(msg.avatar, '🎤') : undefined;
+          const player = this.callbacks.onPlayerJoin(cleanPid, cleanName, safeAvatar);
           const oldCid = this.relayPlayerClients.get(player.id);
           if (oldCid) {
             this.relayPlayerClients.delete(player.id);
@@ -521,7 +588,6 @@ export class HostPeerManager {
             this.relayClientLastSeen.delete(oldCid);
           }
 
-          // Register the new connection BEFORE closing the previous one so old close event won't mark offline!
           const prev = this.playerConns.get(player.id);
           this.playerConns.set(player.id, conn);
           this.connToPlayerId.set(conn.connectionId, player.id);
@@ -545,10 +611,11 @@ export class HostPeerManager {
         }
 
         case 'join_director': {
-          if (msg.pin.trim() !== this.directorPin) {
+          const auth = this.checkDirectorPinAuth(`rtc:${conn.peer || conn.connectionId}`, msg.pin);
+          if (!auth.ok) {
             this.send(conn, {
               type: 'auth_error',
-              reason: 'PIN Regia errato. Controlla il codice sullo schermo principale.',
+              reason: auth.reason || 'PIN Regia errato.',
             });
             return;
           }
@@ -563,7 +630,9 @@ export class HostPeerManager {
         }
 
         case 'buzz': {
-          const result = this.callbacks.onBuzz(msg.playerId);
+          const boundPid = this.connToPlayerId.get(conn.connectionId);
+          if (!boundPid) return;
+          const result = this.callbacks.onBuzz(boundPid);
           this.send(conn, {
             type: 'buzz_ack',
             accepted: result.accepted,
@@ -573,12 +642,16 @@ export class HostPeerManager {
         }
 
         case 'quiz_answer': {
-          this.callbacks.onQuizAnswer(msg.playerId, msg.choiceId);
+          const boundPid = this.connToPlayerId.get(conn.connectionId);
+          if (!boundPid || typeof msg.choiceId !== 'string') return;
+          this.callbacks.onQuizAnswer(boundPid, msg.choiceId.slice(0, 64));
           break;
         }
 
         case 'quiz_7x30_pass': {
-          this.callbacks.onQuiz7x30Pass(msg.playerId);
+          const boundPid = this.connToPlayerId.get(conn.connectionId);
+          if (!boundPid) return;
+          this.callbacks.onQuiz7x30Pass(boundPid);
           break;
         }
 

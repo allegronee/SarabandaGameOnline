@@ -190,6 +190,8 @@ export function AdminView({ onExitHome }: AdminViewProps) {
       } else {
         setAuthError('Password Admin errata.');
       }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Accesso temporaneamente bloccato.');
     } finally {
       setChecking(false);
     }

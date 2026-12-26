@@ -1,5 +1,15 @@
 import type { Track } from '../types/game';
 import { setPersistentPlayerId } from './session';
+import {
+  checkRateLimit,
+  clearRateLimit,
+  hashPasswordStrong,
+  isValidYouTubeId,
+  recordRateLimitFailure,
+  sanitizeAvatarInput,
+  sanitizeDisplayText,
+  verifyPasswordStrong,
+} from './cryptoSecurity';
 
 const ACCOUNTS_KEY = 'sarabanda_accounts_v1';
 const ACTIVE_ACCOUNT_KEY = 'sarabanda_active_account_v1';
@@ -158,33 +168,7 @@ export function computeUserBadges(profile: UserProfile): UserBadge[] {
   ];
 }
 
-// === CRYPTO / STORAGE HELPERS ===
-
-async function hashPassword(salt: string, password: string): Promise<string> {
-  const text = `${salt}::sarabanda::${password}`;
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const encoded = new TextEncoder().encode(text);
-      const digest = await crypto.subtle.digest('SHA-256', encoded);
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    }
-  } catch {
-    // fallback below for non-HTTPS local IP contexts
-  }
-  // Deterministic fallback hash when WebCrypto subtle is unavailable
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return `fb_${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
-}
+// === CRYPTO / STORAGE HELPERS (PBKDF2-SHA256 120k iterations) ===
 
 function readAccounts(): UserProfile[] {
   try {
@@ -242,15 +226,20 @@ function notifyAccountListeners() {
 
 function sanitizeTracksForStorage(tracks: Track[]): Track[] {
   return tracks
-    .filter((t) => t.source === 'youtube' && Boolean(t.youtubeId))
+    .filter((t) => t.source === 'youtube' && isValidYouTubeId(t.youtubeId))
+    .slice(0, 120)
     .map((t) => ({
-      id: t.id,
-      title: t.title,
-      artist: t.artist,
+      id: sanitizeDisplayText(t.id, 40, `tr_${Date.now().toString(36)}`),
+      title: sanitizeDisplayText(t.title, 120, 'Senza titolo'),
+      artist: sanitizeDisplayText(t.artist, 80, 'Artista'),
       source: 'youtube' as const,
       youtubeId: t.youtubeId,
-      youtubeUrl: t.youtubeUrl,
-      startTime: t.startTime || 0,
+      youtubeUrl: `https://www.youtube.com/watch?v=${t.youtubeId}`,
+      startTime: Math.max(0, Math.min(3600, Math.round(Number(t.startTime) || 0))),
+      playStyle:
+        t.playStyle === 'instrumental' || t.playStyle === 'reverse' ? t.playStyle : undefined,
+      pointsMultiplier:
+        t.pointsMultiplier === 2 || t.pointsMultiplier === 3 ? t.pointsMultiplier : undefined,
       embedStatus: t.embedStatus,
     }));
 }
@@ -293,12 +282,12 @@ export async function registerAccount(input: {
   displayName?: string;
   avatar?: string;
 }): Promise<UserProfile> {
-  const cleanUsername = input.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  const cleanUsername = input.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24);
   if (cleanUsername.length < 3) {
     throw new Error('Lo username deve avere almeno 3 caratteri (lettere, numeri, . _ -).');
   }
-  if (input.password.trim().length < 4) {
-    throw new Error('La password / PIN deve avere almeno 4 caratteri.');
+  if (input.password.trim().length < 6) {
+    throw new Error('La password deve avere almeno 6 caratteri per proteggere il tuo profilo.');
   }
 
   const accounts = readAccounts();
@@ -307,15 +296,15 @@ export async function registerAccount(input: {
   }
 
   const id = `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  const passwordHash = await hashPassword(id, input.password.trim());
+  const passwordHash = await hashPasswordStrong(input.password.trim());
   const now = Date.now();
-  const displayName = (input.displayName || input.username).trim().slice(0, 18) || cleanUsername;
+  const displayName = sanitizeDisplayText(input.displayName || input.username, 18, cleanUsername);
 
   const profile: UserProfile = {
     id,
     username: cleanUsername,
     displayName,
-    avatar: input.avatar || '🎤',
+    avatar: sanitizeAvatarInput(input.avatar, '🎤'),
     passwordHash,
     createdAt: now,
     lastLoginAt: now,
@@ -336,17 +325,36 @@ export async function registerAccount(input: {
 }
 
 export async function loginAccount(username: string, password: string): Promise<UserProfile> {
-  const cleanUsername = username.trim().toLowerCase().replace(/^@/, '');
+  const cleanUsername = username.trim().toLowerCase().replace(/^@/, '').replace(/[^a-z0-9._-]/g, '');
+  const rlScope = `login_${cleanUsername || 'anon'}`;
+  const rl = checkRateLimit(rlScope);
+  if (!rl.allowed) {
+    throw new Error(`Troppi tentativi falliti. Riprova tra ${rl.waitSec} secondi.`);
+  }
+
   const accounts = readAccounts();
   const found = accounts.find((u) => u.username.toLowerCase() === cleanUsername);
   if (!found) {
-    throw new Error('Account non trovato su questo dispositivo. Registrati o importa un backup profilo.');
+    recordRateLimitFailure(rlScope, 5, 45);
+    throw new Error('Credenziali non valide o account non presente su questo dispositivo.');
   }
-  const hash = await hashPassword(found.id, password.trim());
-  if (hash !== found.passwordHash) {
+  const { ok, needsUpgrade } = await verifyPasswordStrong(
+    password.trim(),
+    found.passwordHash,
+    `${found.id}::sarabanda::`
+  );
+  if (!ok) {
+    const { lockedSec } = recordRateLimitFailure(rlScope, 5, 45);
+    if (lockedSec > 0) {
+      throw new Error(`Troppi tentativi errati: accesso temporaneamente bloccato per ${lockedSec}s.`);
+    }
     throw new Error('Password / PIN errati.');
   }
 
+  clearRateLimit(rlScope);
+  if (needsUpgrade) {
+    found.passwordHash = await hashPasswordStrong(password.trim());
+  }
   found.lastLoginAt = Date.now();
   try {
     localStorage.setItem(ACTIVE_ACCOUNT_KEY, found.id);
@@ -356,6 +364,24 @@ export async function loginAccount(username: string, password: string): Promise<
   setPersistentPlayerId(found.id);
   writeAccounts(accounts);
   return found;
+}
+
+export async function changeActiveAccountPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const active = getActiveAccount();
+  if (!active) throw new Error('Nessun account attivo.');
+  if (newPassword.trim().length < 6) {
+    throw new Error('La nuova password deve avere almeno 6 caratteri.');
+  }
+  const { ok } = await verifyPasswordStrong(
+    currentPassword.trim(),
+    active.passwordHash,
+    `${active.id}::sarabanda::`
+  );
+  if (!ok) throw new Error('Password attuale errata.');
+  const nextHash = await hashPasswordStrong(newPassword.trim());
+  mutateActiveAccount((p) => {
+    p.passwordHash = nextHash;
+  });
 }
 
 export function logoutAccount(): void {
@@ -376,8 +402,10 @@ export function updateActiveAccountProfile(patch: { displayName?: string; avatar
 
   const next: UserProfile = {
     ...accounts[idx],
-    displayName: patch.displayName ? patch.displayName.trim().slice(0, 18) || accounts[idx].displayName : accounts[idx].displayName,
-    avatar: patch.avatar || accounts[idx].avatar,
+    displayName: patch.displayName
+      ? sanitizeDisplayText(patch.displayName, 18, accounts[idx].displayName)
+      : accounts[idx].displayName,
+    avatar: patch.avatar ? sanitizeAvatarInput(patch.avatar, accounts[idx].avatar) : accounts[idx].avatar,
   };
   accounts[idx] = next;
   writeAccounts(accounts);
@@ -595,15 +623,22 @@ export function importAccountBackup(jsonText: string): UserProfile {
   }
 
   const normalized: UserProfile = {
-    id: p.id,
-    username: p.username,
-    displayName: p.displayName || p.username,
-    avatar: p.avatar || '🎤',
-    passwordHash: p.passwordHash,
+    id: sanitizeDisplayText(p.id, 48, `usr_${Date.now().toString(36)}`),
+    username: p.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24) || 'giocatore',
+    displayName: sanitizeDisplayText(p.displayName || p.username, 18, 'Giocatore'),
+    avatar: sanitizeAvatarInput(p.avatar, '🎤'),
+    passwordHash: p.passwordHash.slice(0, 200),
     createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
     lastLoginAt: Date.now(),
     stats: { ...DEFAULT_STATS, ...(p.stats || {}) },
-    savedPlaylists: Array.isArray(p.savedPlaylists) ? p.savedPlaylists : [],
+    savedPlaylists: Array.isArray(p.savedPlaylists)
+      ? p.savedPlaylists.slice(0, 30).map((pl) => ({
+          id: sanitizeDisplayText(pl.id, 40, `upl_${Date.now().toString(36)}`),
+          name: sanitizeDisplayText(pl.name, 40, 'Scaletta'),
+          tracks: sanitizeTracksForStorage(Array.isArray(pl.tracks) ? pl.tracks : []),
+          updatedAt: typeof pl.updatedAt === 'number' ? pl.updatedAt : Date.now(),
+        }))
+      : [],
     history: Array.isArray(p.history) ? p.history.slice(0, MAX_HISTORY_ITEMS) : [],
   };
 

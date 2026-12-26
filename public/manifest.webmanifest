@@ -1,0 +1,21 @@
+{
+  "name": "SARABANDA ONLINE — Quiz Musicale TV",
+  "short_name": "Sarabanda",
+  "description": "Il quiz musicale live da salotto con buzzer smartphone, Reverse PCM, Strumentale DSP, playlist Community e gran finale 7x30.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07051a",
+  "theme_color": "#07051a",
+  "lang": "it-IT",
+  "categories": ["games", "music", "entertainment"],
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

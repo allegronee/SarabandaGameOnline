@@ -1,18 +1,26 @@
 import type { ControlMode, GamePhase } from '../types/game';
+import {
+  checkRateLimit,
+  clearRateLimit,
+  hashPasswordStrong,
+  recordRateLimitFailure,
+  verifyPasswordStrong,
+} from './cryptoSecurity';
 
 const TELEMETRY_KEY = 'sarabanda_admin_telemetry_v1';
 const ADMIN_HASH_KEY = 'sarabanda_admin_pass_hash_v1';
 const ADMIN_AUTH_SESSION_KEY = 'sarabanda_admin_unlocked_v1';
+const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000; // 30-minute idle session timeout
 const ADMIN_CLOSE_CMD_KEY = 'sarabanda_admin_close_cmd_v1';
 const STALE_ROOM_MS = 45 * 1000;
 const MAX_ROOMS_LOG = 150;
 const MAX_EVENTS_LOG = 400;
 
 /**
- * Default admin password hash (SHA-256 of "sarabanda-admin::sarabanda2026").
- * Can be changed anytime inside the Admin panel.
+ * Precomputed SHA-256 hash of the initial Admin password (never stored in plaintext in bundle).
+ * Auto-upgrades to PBKDF2-SHA256 (120k iterations) on first login or password change.
  */
-const DEFAULT_ADMIN_PASSWORD = 'sarabanda2026';
+const INITIAL_ADMIN_LEGACY_HASH = '84b24560ba3372add91ad9525d6a14f7b7f8ff22361f5269366a8856122f96c3';
 
 export type RoomLifecycleStatus = 'waiting' | 'playing' | 'closed';
 
@@ -608,31 +616,18 @@ export function resetTelemetryStore(): void {
   writeStore(structuredClone(DEFAULT_STORE));
 }
 
-// === ADMIN AUTH HELPERS ===
-
-async function hashAdminPassword(password: string): Promise<string> {
-  const text = `sarabanda-admin::${password.trim()}`;
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    }
-  } catch {
-    // fallback below
-  }
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return `adm_${(h >>> 0).toString(16)}`;
-}
+// === ADMIN AUTH HELPERS (PBKDF2-SHA256 + Rate Limit + Session TTL) ===
 
 export function isAdminSessionUnlocked(): boolean {
   try {
-    return sessionStorage.getItem(ADMIN_AUTH_SESSION_KEY) === '1';
+    const raw = sessionStorage.getItem(ADMIN_AUTH_SESSION_KEY);
+    if (!raw) return false;
+    const exp = Number(raw);
+    if (!Number.isFinite(exp) || exp < Date.now()) {
+      sessionStorage.removeItem(ADMIN_AUTH_SESSION_KEY);
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -647,32 +642,56 @@ export function lockAdminSession(): void {
 }
 
 export async function verifyAdminPassword(inputPassword: string): Promise<boolean> {
-  const candidateHash = await hashAdminPassword(inputPassword);
-  let expectedHash = '';
+  const rlScope = 'admin_console_auth';
+  const rl = checkRateLimit(rlScope);
+  if (!rl.allowed) {
+    throw new Error(`Troppi tentativi Admin falliti. Riprova tra ${rl.waitSec} secondi.`);
+  }
+
+  let storedHash = '';
   try {
-    expectedHash = localStorage.getItem(ADMIN_HASH_KEY) || '';
+    storedHash = localStorage.getItem(ADMIN_HASH_KEY) || '';
   } catch {
     // ignore
   }
-  if (!expectedHash) {
-    expectedHash = await hashAdminPassword(DEFAULT_ADMIN_PASSWORD);
+  const expectedHash = storedHash || INITIAL_ADMIN_LEGACY_HASH;
+  const { ok, needsUpgrade } = await verifyPasswordStrong(
+    inputPassword.trim(),
+    expectedHash,
+    'sarabanda-admin::'
+  );
+
+  if (!ok) {
+    const { lockedSec } = recordRateLimitFailure(rlScope, 5, 60);
+    if (lockedSec > 0) {
+      throw new Error(`Accesso Admin bloccato per ${lockedSec} secondi dopo troppi tentativi errati.`);
+    }
+    return false;
   }
-  const ok = candidateHash === expectedHash;
-  if (ok) {
+
+  clearRateLimit(rlScope);
+  if (needsUpgrade) {
     try {
-      sessionStorage.setItem(ADMIN_AUTH_SESSION_KEY, '1');
+      const upgraded = await hashPasswordStrong(inputPassword.trim());
+      localStorage.setItem(ADMIN_HASH_KEY, upgraded);
     } catch {
       // ignore
     }
   }
-  return ok;
+
+  try {
+    sessionStorage.setItem(ADMIN_AUTH_SESSION_KEY, String(Date.now() + ADMIN_SESSION_TTL_MS));
+  } catch {
+    // ignore
+  }
+  return true;
 }
 
 export async function updateAdminPassword(newPassword: string): Promise<void> {
-  if (newPassword.trim().length < 4) {
-    throw new Error('La nuova password Admin deve avere almeno 4 caratteri.');
+  if (newPassword.trim().length < 6) {
+    throw new Error('La nuova password Admin deve avere almeno 6 caratteri.');
   }
-  const hash = await hashAdminPassword(newPassword);
+  const hash = await hashPasswordStrong(newPassword.trim());
   try {
     localStorage.setItem(ADMIN_HASH_KEY, hash);
   } catch {
