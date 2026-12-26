@@ -4,6 +4,7 @@
   html {
     overflow-x: clip;
     font-size: 16px;
+    scroll-behavior: smooth;
   }
 
   /* Full HD desktop monitors (1920x1080) */
@@ -82,7 +83,11 @@
     0 22px 45px rgba(0, 0, 0, 0.55),
     inset 0 4px 14px rgba(255, 255, 255, 0.35),
     inset 0 -8px 20px rgba(0, 0, 0, 0.35);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.15s ease;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.22s ease;
+  will-change: transform;
 }
 
 .buzzer-3d:active:not(:disabled) {
@@ -95,38 +100,163 @@
 
 @keyframes pulseRing {
   0% {
-    transform: scale(0.95);
-    opacity: 0.75;
+    transform: scale(0.94);
+    opacity: 0.72;
   }
   100% {
-    transform: scale(1.22);
+    transform: scale(1.24);
     opacity: 0;
   }
 }
 
 .animate-pulse-ring {
-  animation: pulseRing 1.4s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+  animation: pulseRing 1.7s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
 }
 
+/* Butter-smooth 60fps/120fps GPU equalizer wave (zero React re-renders!) */
 @keyframes eqBounce {
-  0%, 100% { transform: scaleY(0.2); }
-  50% { transform: scaleY(1); }
+  0%, 100% { transform: scaleY(0.22); }
+  35% { transform: scaleY(0.95); }
+  65% { transform: scaleY(0.45); }
+  82% { transform: scaleY(0.84); }
 }
 
-/* Smooth GPU-accelerated UI entrances & subtle ambient motion */
+@keyframes eqWaveSmooth {
+  0%, 100% { transform: scaleY(0.24); }
+  25% { transform: scaleY(0.92); }
+  50% { transform: scaleY(0.44); }
+  75% { transform: scaleY(1); }
+}
+
+.eq-bar-smooth {
+  transform-origin: bottom;
+  will-change: transform;
+  animation-name: eqWaveSmooth;
+  animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  animation-iteration-count: infinite;
+}
+
+/* Pure GPU progress bar for auto-scrolling showcase */
+@keyframes progressFillScaleX {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.animate-progress-fill {
+  transform-origin: left center;
+  will-change: transform;
+  animation-name: progressFillScaleX;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+/* Smooth GPU-accelerated UI & Route / Tab / Modal transitions */
 @keyframes fadeUpIn {
   0% {
     opacity: 0;
-    transform: translateY(12px) scale(0.99);
+    transform: translate3d(0, 14px, 0) scale(0.988);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .animate-fade-up {
-  animation: fadeUpIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fadeUpIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tabGlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-tab-enter {
+  animation: tabGlideIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes screenSwapIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-screen-swap {
+  animation: screenSwapIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes modalBackdropIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes modalPanelIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-modal-panel {
+  animation: modalPanelIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes floatSlow {
@@ -134,12 +264,13 @@
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(0, -10px, 0);
+    transform: translate3d(0, -12px, 0);
   }
 }
 
 .animate-float-slow {
-  animation: floatSlow 6.5s ease-in-out infinite;
+  animation: floatSlow 8s ease-in-out infinite;
+  will-change: transform;
 }
 
 @keyframes shimmerSweep {
@@ -160,7 +291,7 @@
 @keyframes popupCleanIn {
   0% {
     opacity: 0;
-    transform: scale(0.92);
+    transform: scale(0.9);
   }
   100% {
     opacity: 1;
@@ -169,14 +300,22 @@
 }
 
 .animate-popup-clean {
-  animation: popupCleanIn 0.2s ease-out forwards;
+  animation: popupCleanIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-up,
+  .animate-view-enter,
+  .animate-tab-enter,
+  .animate-screen-swap,
+  .animate-modal-backdrop,
+  .animate-modal-panel,
+  .animate-pop-in,
   .animate-float-slow,
   .animate-shimmer,
-  .animate-pulse-ring {
+  .animate-pulse-ring,
+  .eq-bar-smooth,
+  .animate-progress-fill {
     animation: none !important;
   }
 }

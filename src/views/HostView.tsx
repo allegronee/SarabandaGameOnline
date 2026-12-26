@@ -3265,7 +3265,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
               {/* STEP 1: MODE & RULES STUDIO */}
               {lobbyStep === 'rules' && (
-                <div className="space-y-5">
+                <div key="step-rules" className="animate-tab-enter space-y-5">
                   {/* Quick Mode Presets Hero */}
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3651,7 +3651,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
               {/* STEP 2: ROUND / PLAYLIST BUILDER */}
               {lobbyStep === 'playlist' && (
-                <div className="space-y-4">
+                <div key="step-playlist" className="animate-tab-enter space-y-4">
                   <div className="stage-card rounded-3xl p-5 sm:p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -3706,7 +3706,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
 
               {/* STEP 3: LIVE WAITING ROOM (SALA D'ATTESA) */}
               {lobbyStep === 'waiting' && (
-                <div className="space-y-5">
+                <div key="step-waiting" className="animate-tab-enter space-y-5">
                   {/* Massive PIN + QR Join Banner */}
                   <div className="rounded-3xl border-2 border-cyan-400/45 bg-gradient-to-br from-[#1d0f52] via-[#2b1066] to-[#0f1d4d] p-5 sm:p-7 shadow-2xl">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">

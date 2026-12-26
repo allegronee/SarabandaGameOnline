@@ -67,7 +67,7 @@ export function PhoneMockup({
       {/* Fixed Uniform Chassis Box (256x524px everywhere!) */}
       <div
         onClick={onClick}
-        className={`relative w-[256px] h-[524px] shrink-0 transition-transform duration-300 ease-out ${tiltClasses} ${
+        className={`relative w-[256px] h-[524px] shrink-0 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${tiltClasses} ${
           onClick ? 'cursor-pointer' : ''
         }`}
       >
@@ -155,7 +155,6 @@ export function PhoneMockup({
 
 interface SonguessPhoneScreenProps {
   screen: SonguessPhoneScreenId;
-  eqTick: number;
   demoStyle: 'normal' | 'instrumental' | 'reverse';
   demoBuzzMs: number | null;
   demoQuizPick: string | null;
@@ -172,9 +171,26 @@ const QUIZ_OPTIONS = [
   { id: 'D', label: 'Take On Me', artist: 'a-ha', color: 'bg-emerald-500 border-emerald-200/70 text-slate-950' },
 ] as const;
 
+function SmoothEqBars({ count, gradientClass, heightClass }: { count: number; gradientClass: string; heightClass: string }) {
+  return (
+    <div className={`${heightClass} flex items-end justify-center gap-1 px-1`}>
+      {EQ_BASE.slice(0, count).map((baseH, idx) => (
+        <div
+          key={idx}
+          className={`flex-1 rounded-full bg-gradient-to-t ${gradientClass} eq-bar-smooth`}
+          style={{
+            height: `${baseH}%`,
+            animationDuration: `${1.15 + (idx % 5) * 0.22}s`,
+            animationDelay: `${-(idx * 0.14).toFixed(2)}s`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function SonguessPhoneScreen({
   screen,
-  eqTick,
   demoStyle,
   demoBuzzMs,
   demoQuizPick,
@@ -192,7 +208,7 @@ export function SonguessPhoneScreen({
 
   if (screen === 'buzzer') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col justify-between p-3 text-center">
+      <div key="scr-buzzer" className="animate-screen-swap flex-1 min-h-0 flex flex-col justify-between p-3 text-center">
         {/* Player Top Header */}
         <div className="flex items-center justify-between gap-1 border-b border-white/10 pb-2 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -277,7 +293,7 @@ export function SonguessPhoneScreen({
 
   if (screen === 'view') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2">
+      <div key="scr-view" className="animate-screen-swap flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2">
         {/* Top Bar with View Active */}
         <div className="flex items-center justify-between border-b border-white/10 pb-1.5 shrink-0">
           <div className="flex items-center gap-1.5">
@@ -311,18 +327,8 @@ export function SonguessPhoneScreen({
             <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[8px]">⚡ PUNTI x2</span>
           </div>
 
-          <div className="h-24 flex items-end justify-center gap-1 px-1 my-1">
-            {EQ_BASE.map((baseH, idx) => {
-              const wave = Math.sin((eqTick + idx * 1.4) * 0.65) * 24;
-              const h = Math.max(16, Math.min(96, baseH + wave));
-              return (
-                <div
-                  key={idx}
-                  style={{ height: `${h}%` }}
-                  className={`flex-1 rounded-full bg-gradient-to-t ${eqGrad} transition-all duration-200`}
-                />
-              );
-            })}
+          <div className="my-1">
+            <SmoothEqBars count={14} gradientClass={eqGrad} heightClass="h-24" />
           </div>
 
           <div className="text-center text-[9px] font-bold text-white/75 truncate">
@@ -368,7 +374,7 @@ export function SonguessPhoneScreen({
 
   if (screen === 'director') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2">
+      <div key="scr-director" className="animate-screen-swap flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2">
         {/* Regia Top Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-1.5 shrink-0">
           <div className="flex items-center gap-1.5">
@@ -462,7 +468,7 @@ export function SonguessPhoneScreen({
 
   if (screen === 'playlist') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2 text-left">
+      <div key="scr-playlist" className="animate-screen-swap flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2 text-left">
         {/* Section Switcher */}
         <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/50 p-1 border border-white/10 text-[9px] font-black shrink-0">
           <div className="rounded-lg bg-fuchsia-600 text-white py-1.5 text-center">✨ Crea tu (12)</div>
@@ -535,7 +541,7 @@ export function SonguessPhoneScreen({
 
   if (screen === 'quiz') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2">
+      <div key="scr-quiz" className="animate-screen-swap flex-1 min-h-0 flex flex-col justify-between p-2.5 gap-2">
         <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-[9px] shrink-0">
           <span className="font-extrabold text-cyan-300">🤖 QUIZ AUTO • 4/12</span>
           <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-black text-amber-300">650 pt</span>
@@ -546,18 +552,8 @@ export function SonguessPhoneScreen({
             RISPONDI DAL TELEFONO!
           </div>
           <div className="font-display text-2xl font-black text-cyan-300 tabular-nums leading-none">8.4s</div>
-          <div className="h-8 flex items-end justify-center gap-0.5 px-4 pt-1">
-            {EQ_BASE.slice(0, 12).map((baseH, idx) => {
-              const wave = Math.sin((eqTick + idx * 1.4) * 0.65) * 24;
-              const h = Math.max(18, Math.min(95, baseH + wave));
-              return (
-                <div
-                  key={idx}
-                  style={{ height: `${h}%` }}
-                  className={`flex-1 rounded-full bg-gradient-to-t ${eqGrad} transition-all duration-200`}
-                />
-              );
-            })}
+          <div className="px-3 pt-1">
+            <SmoothEqBars count={12} gradientClass={eqGrad} heightClass="h-8" />
           </div>
         </div>
 
@@ -604,7 +600,7 @@ export function SonguessPhoneScreen({
 
   // finale7x30
   return (
-    <div className="flex-1 min-h-0 flex flex-col justify-between p-3 text-center">
+    <div key="scr-7x30" className="animate-screen-swap flex-1 min-h-0 flex flex-col justify-between p-3 text-center">
       <div className="flex items-center justify-between text-[9px] border-b border-white/10 pb-1.5 shrink-0">
         <span className="inline-flex items-center gap-1 font-black text-amber-300">
           <Flame className="w-3 h-3" /> FINALE 7x30
@@ -642,18 +638,8 @@ export function SonguessPhoneScreen({
       </div>
 
       {/* Mini Live Equalizer */}
-      <div className="h-10 flex items-end justify-center gap-1 px-2 shrink-0">
-        {EQ_BASE.slice(0, 12).map((baseH, idx) => {
-          const wave = Math.sin((eqTick + idx * 1.6) * 0.7) * 26;
-          const h = Math.max(16, Math.min(95, baseH + wave));
-          return (
-            <div
-              key={idx}
-              style={{ height: `${h}%` }}
-              className="flex-1 rounded-full bg-gradient-to-t from-amber-500 to-rose-400 transition-all duration-200"
-            />
-          );
-        })}
+      <div className="px-1 shrink-0">
+        <SmoothEqBars count={12} gradientClass="from-amber-500 to-rose-400" heightClass="h-10" />
       </div>
 
       <button

@@ -274,11 +274,11 @@ export function LegalFooter() {
       {/* Interactive Legal Policy Reader Modal */}
       {activeDoc && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="animate-modal-backdrop fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setOpenDocId(null)}
         >
           <div
-            className="stage-card animate-fade-up rounded-3xl p-5 sm:p-6 max-w-2xl w-full max-h-[88dvh] flex flex-col gap-4 relative"
+            className="stage-card animate-modal-panel rounded-3xl p-5 sm:p-6 max-w-2xl w-full max-h-[88dvh] flex flex-col gap-4 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <button

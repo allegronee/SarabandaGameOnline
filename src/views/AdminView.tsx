@@ -680,7 +680,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
 
         {/* === TAB 1: ROOMS LIST === */}
         {tab === 'rooms' && (
-          <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-4">
+          <div key="adm-rooms" className="animate-tab-enter stage-card rounded-3xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="font-display text-lg font-bold text-white">Registro Stanze</h2>
@@ -896,7 +896,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
 
         {/* === TAB 2: ANALYTICS CHARTS === */}
         {tab === 'analytics' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div key="adm-analytics" className="animate-tab-enter grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-8 stage-card rounded-3xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-bold text-white">Attività Ultimi 7 Giorni</h2>
@@ -994,7 +994,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
           const standardCount = accounts.length - adminCount;
 
           return (
-            <div className="stage-card rounded-3xl p-4 sm:p-5 space-y-4">
+            <div key="adm-users" className="animate-tab-enter stage-card rounded-3xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div>
                   <h2 className="font-display text-lg font-bold text-white">
@@ -1321,7 +1321,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
 
         {/* === TAB 4: LIVE EVENT LOG === */}
         {tab === 'events' && (
-          <div className="stage-card rounded-3xl p-5 space-y-4">
+          <div key="adm-events" className="animate-tab-enter stage-card rounded-3xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="font-display text-lg font-bold text-white">

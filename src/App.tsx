@@ -73,50 +73,59 @@ export function App() {
 
   if (route.view === 'admin') {
     return (
-      <Suspense fallback={<ViewLoader label="Apertura Area Admin..." />}>
-        <AdminView onExitHome={() => navigate({ view: 'home' })} />
-      </Suspense>
+      <div key="view-admin" className="animate-view-enter">
+        <Suspense fallback={<ViewLoader label="Apertura Area Admin..." />}>
+          <AdminView onExitHome={() => navigate({ view: 'home' })} />
+        </Suspense>
+      </div>
     );
   }
 
   if (route.view === 'host') {
     return (
-      <Suspense fallback={<ViewLoader label="Caricamento Studio TV..." />}>
-        <HostView
-          resumeSavedSession={Boolean(route.resumeSession)}
-          onExitHome={() => navigate({ view: 'home' })}
-        />
-      </Suspense>
+      <div key="view-host" className="animate-view-enter">
+        <Suspense fallback={<ViewLoader label="Caricamento Studio..." />}>
+          <HostView
+            resumeSavedSession={Boolean(route.resumeSession)}
+            onExitHome={() => navigate({ view: 'home' })}
+          />
+        </Suspense>
+      </div>
     );
   }
 
   if (route.view === 'play') {
     return (
-      <Suspense fallback={<ViewLoader label="Caricamento Buzzer..." />}>
-        <PlayerView
-          initialRoomCode={route.room}
-          autoResume={Boolean(route.autoResume)}
-          onExitHome={() => navigate({ view: 'home' })}
-        />
-      </Suspense>
+      <div key="view-play" className="animate-view-enter">
+        <Suspense fallback={<ViewLoader label="Caricamento Buzzer..." />}>
+          <PlayerView
+            initialRoomCode={route.room}
+            autoResume={Boolean(route.autoResume)}
+            onExitHome={() => navigate({ view: 'home' })}
+          />
+        </Suspense>
+      </div>
     );
   }
 
   if (route.view === 'director') {
     return (
-      <Suspense fallback={<ViewLoader label="Caricamento Regia Mobile..." />}>
-        <DirectorView
-          initialRoomCode={route.room}
-          initialPin={route.pin}
-          autoResume={Boolean(route.autoResume)}
-          onExitHome={() => navigate({ view: 'home' })}
-        />
-      </Suspense>
+      <div key="view-director" className="animate-view-enter">
+        <Suspense fallback={<ViewLoader label="Caricamento Regia Mobile..." />}>
+          <DirectorView
+            initialRoomCode={route.room}
+            initialPin={route.pin}
+            autoResume={Boolean(route.autoResume)}
+            onExitHome={() => navigate({ view: 'home' })}
+          />
+        </Suspense>
+      </div>
     );
   }
 
   return (
-    <HomeView
+    <div key="view-home" className="animate-view-enter">
+      <HomeView
       onSelectMode={(mode) => {
         if (mode === 'host') {
           clearHostSession();
@@ -141,6 +150,7 @@ export function App() {
         }
       }}
     />
+    </div>
   );
 }
 

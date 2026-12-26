@@ -132,10 +132,10 @@ export function HomeView({
   // Quick PIN Join from Home
   const [quickPin, setQuickPin] = useState('');
 
-  // Interactive Showcase State + Auto-Scroll with Lock
+  // Interactive Showcase State + Silky Pure-GPU Auto-Scroll with Lock
   const [previewTab, setPreviewTab] = useState<PreviewTabId>('stage');
   const [showcaseLocked, setShowcaseLocked] = useState(false);
-  const [showcaseProgress, setShowcaseProgress] = useState(0);
+  const [showcaseCycleKey, setShowcaseCycleKey] = useState(0);
   const [demoStyle, setDemoStyle] = useState<'normal' | 'instrumental' | 'reverse'>('reverse');
   const [heroPairIndex, setHeroPairIndex] = useState(0);
   const [heroMobileScreen, setHeroMobileScreen] = useState<SonguessPhoneScreenId>('buzzer');
@@ -144,7 +144,6 @@ export function HomeView({
   const [demoTimelinePct, setDemoTimelinePct] = useState(42);
   const [demoQuizPick, setDemoQuizPick] = useState<string | null>(null);
   const [demoBuzzMs, setDemoBuzzMs] = useState<number | null>(null);
-  const [eqTick, setEqTick] = useState(0);
 
   const dbSongsCount = getAllDatabaseSongs().length;
   const customPresetsCount = loadCustomPresets().length;
@@ -154,35 +153,19 @@ export function HomeView({
     return subscribeAccountChanges(() => setAccount(getActiveAccount()));
   }, []);
 
-  // Gentle equalizer bar animation for the live stage preview
-  useEffect(() => {
-    const id = window.setInterval(() => setEqTick((t) => (t + 1) % 1000), 220);
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Auto-advance the "Esplora ogni schermata di SONGUESS" showcase unless locked
+  // Zero-re-render auto-advance timer paired with pure GPU CSS scaleX progress bar
   useEffect(() => {
     if (showcaseLocked) return;
-    const stepMs = 100;
-    let elapsed = 0;
-    setShowcaseProgress(0);
+    const timeoutId = window.setTimeout(() => {
+      setPreviewTab((cur) => {
+        const idx = PREVIEW_TAB_ORDER.indexOf(cur);
+        return PREVIEW_TAB_ORDER[(idx + 1) % PREVIEW_TAB_ORDER.length];
+      });
+      setShowcaseCycleKey((k) => k + 1);
+    }, SHOWCASE_AUTO_INTERVAL_MS);
 
-    const timer = window.setInterval(() => {
-      elapsed += stepMs;
-      const pct = Math.min(100, (elapsed / SHOWCASE_AUTO_INTERVAL_MS) * 100);
-      setShowcaseProgress(pct);
-      if (elapsed >= SHOWCASE_AUTO_INTERVAL_MS) {
-        elapsed = 0;
-        setShowcaseProgress(0);
-        setPreviewTab((cur) => {
-          const idx = PREVIEW_TAB_ORDER.indexOf(cur);
-          return PREVIEW_TAB_ORDER[(idx + 1) % PREVIEW_TAB_ORDER.length];
-        });
-      }
-    }, stepMs);
-
-    return () => window.clearInterval(timer);
-  }, [showcaseLocked, previewTab]);
+    return () => window.clearTimeout(timeoutId);
+  }, [showcaseLocked, previewTab, showcaseCycleKey]);
 
   const levelInfo = account ? computeLevelInfo(account.stats.xp) : null;
 
@@ -463,11 +446,10 @@ export function HomeView({
               />
 
               {/* Left Full Smartphone (Tilted Left) */}
-              <div className="relative z-10 -mr-10 lg:-mr-12 translate-y-3 hover:z-30 transition-all duration-300">
+              <div className="relative z-10 -mr-10 lg:-mr-12 translate-y-3 hover:z-30 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
                 <PhoneMockup tilt="left">
                   <SonguessPhoneScreen
                     screen={activeHeroPair.left}
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -480,11 +462,10 @@ export function HomeView({
               </div>
 
               {/* Right Full Smartphone (Tilted Right, Foreground) */}
-              <div className="relative z-20 -ml-2 -translate-y-2 hover:z-30 transition-all duration-300">
+              <div className="relative z-20 -ml-2 -translate-y-2 hover:z-30 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
                 <PhoneMockup tilt="right" active>
                   <SonguessPhoneScreen
                     screen={activeHeroPair.right}
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -567,7 +548,6 @@ export function HomeView({
               <PhoneMockup active>
                 <SonguessPhoneScreen
                   screen={heroMobileScreen}
-                  eqTick={eqTick}
                   demoStyle={demoStyle}
                   demoBuzzMs={demoBuzzMs}
                   demoQuizPick={demoQuizPick}
@@ -583,16 +563,17 @@ export function HomeView({
 
         {/* INTERACTIVE FULL-APP SHOWCASE (AUTO-SCROLL + LOCK CONTROL) */}
         <section className="stage-card rounded-3xl p-4 sm:p-7 space-y-5 relative overflow-hidden">
-          {/* Subtle Auto-Scroll Progress Bar */}
-          <div className="absolute top-0 inset-x-0 h-1 bg-white/5">
-            <div
-              className={`h-full transition-all duration-100 ${
-                showcaseLocked
-                  ? 'bg-amber-400/60 w-full'
-                  : 'bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-amber-400'
-              }`}
-              style={{ width: showcaseLocked ? '100%' : `${showcaseProgress}%` }}
-            />
+          {/* Pure-GPU 60fps Auto-Scroll Progress Bar */}
+          <div className="absolute top-0 inset-x-0 h-1 bg-white/5 overflow-hidden">
+            {showcaseLocked ? (
+              <div className="h-full w-full bg-amber-400/65 transition-opacity duration-300" />
+            ) : (
+              <div
+                key={`prog-${previewTab}-${showcaseCycleKey}`}
+                className="h-full w-full bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-amber-400 animate-progress-fill"
+                style={{ animationDuration: `${SHOWCASE_AUTO_INTERVAL_MS}ms` }}
+              />
+            )}
           </div>
 
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 pt-1">
@@ -643,7 +624,7 @@ export function HomeView({
                   type="button"
                   onClick={() => {
                     setPreviewTab(id);
-                    setShowcaseProgress(0);
+                    setShowcaseCycleKey((k) => k + 1);
                   }}
                   className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-b-2 px-3 py-2 text-xs font-extrabold cursor-pointer transition ${
                     previewTab === id
@@ -659,7 +640,7 @@ export function HomeView({
 
           {/* PREVIEW TAB 1: PALCO TV & 7x30 (uniform phone slot) */}
           {previewTab === 'stage' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div key="tab-stage" className="animate-tab-enter grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-extrabold text-amber-200">
@@ -669,7 +650,6 @@ export function HomeView({
                 <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen="finale7x30"
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -745,7 +725,7 @@ export function HomeView({
 
           {/* PREVIEW TAB 2: SMARTPHONE GIOCATORE (uniform phone slot) */}
           {previewTab === 'player' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div key="tab-player" className="animate-tab-enter grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
@@ -778,7 +758,6 @@ export function HomeView({
                 <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen={playerPreviewMode}
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -836,7 +815,7 @@ export function HomeView({
 
           {/* PREVIEW TAB 3: REGIA MOBILE (uniform phone slot) */}
           {previewTab === 'director' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div key="tab-director" className="animate-tab-enter grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <div className="inline-flex rounded-xl bg-black/45 border border-white/12 p-1 gap-1 text-xs font-extrabold">
@@ -874,7 +853,6 @@ export function HomeView({
                 <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen={directorPreviewScreen}
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -920,7 +898,7 @@ export function HomeView({
 
           {/* PREVIEW TAB 4: 10 MODALITÀ & PUNTEGGI (uniform phone slot) */}
           {previewTab === 'modes' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div key="tab-modes" className="animate-tab-enter grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-1.5 text-xs font-extrabold text-cyan-200">
@@ -930,7 +908,6 @@ export function HomeView({
                 <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen="quiz"
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -980,7 +957,7 @@ export function HomeView({
 
           {/* PREVIEW TAB 5: DATABASE BRANI, COMMUNITY & PLAYLIST (uniform phone slot) */}
           {previewTab === 'library' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div key="tab-library" className="animate-tab-enter grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-5 flex flex-col items-center gap-3 py-2">
                 <div className="h-9 flex items-center justify-center">
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/15 px-3.5 py-1.5 text-xs font-extrabold text-fuchsia-200">
@@ -990,7 +967,6 @@ export function HomeView({
                 <PhoneMockup active>
                   <SonguessPhoneScreen
                     screen="playlist"
-                    eqTick={eqTick}
                     demoStyle={demoStyle}
                     demoBuzzMs={demoBuzzMs}
                     demoQuizPick={demoQuizPick}
@@ -1062,7 +1038,7 @@ export function HomeView({
                 aria-label={`Vai alla schermata ${id}`}
                 onClick={() => {
                   setPreviewTab(id);
-                  setShowcaseProgress(0);
+                  setShowcaseCycleKey((k) => k + 1);
                 }}
                 className={`h-2 rounded-full transition-all cursor-pointer ${
                   previewTab === id ? 'w-8 bg-fuchsia-400' : 'w-2 bg-white/20 hover:bg-white/40'

@@ -314,16 +314,17 @@ export function PlayerStageMirror({
                       {EQ_BARS.map((scale, i) => (
                         <div
                           key={i}
-                          className={`flex-1 rounded-t-full transition-all duration-200 ${
+                          className={`flex-1 rounded-t-full origin-bottom will-change-transform transition-colors duration-300 ${
                             gameState.isAudioPlaying
-                              ? 'bg-gradient-to-t from-fuchsia-600 via-pink-400 to-cyan-300'
+                              ? 'bg-gradient-to-t from-fuchsia-600 via-pink-400 to-cyan-300 eq-bar-smooth'
                               : 'bg-white/15'
                           }`}
                           style={{
                             height: gameState.isAudioPlaying ? `${Math.round(scale * 100)}%` : '18%',
-                            animation: gameState.isAudioPlaying
-                              ? `eqBounce ${0.55 + (i % 5) * 0.14}s ease-in-out ${i * 0.06}s infinite`
-                              : 'none',
+                            animationDuration: gameState.isAudioPlaying
+                              ? `${1.05 + (i % 5) * 0.22}s`
+                              : undefined,
+                            animationDelay: gameState.isAudioPlaying ? `${-(i * 0.13).toFixed(2)}s` : undefined,
                           }}
                         />
                       ))}

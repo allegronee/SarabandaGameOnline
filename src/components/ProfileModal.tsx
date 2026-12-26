@@ -122,11 +122,11 @@ export function ProfileModal({ profile, onClose, onProfileChange, onLoadPlaylist
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="animate-modal-backdrop fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="stage-card rounded-3xl p-5 sm:p-6 max-w-xl w-full space-y-5 relative max-h-[90dvh] flex flex-col"
+        className="stage-card animate-modal-panel rounded-3xl p-5 sm:p-6 max-w-xl w-full space-y-5 relative max-h-[90dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <button

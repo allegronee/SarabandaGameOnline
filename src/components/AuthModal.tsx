@@ -105,11 +105,11 @@ export function AuthModal({ initialMode, onClose, onAuthenticated }: AuthModalPr
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="animate-modal-backdrop fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="stage-card animate-fade-up rounded-3xl p-5 sm:p-6 max-w-md w-full space-y-4 relative max-h-[92dvh] overflow-y-auto"
+        className="stage-card animate-modal-panel rounded-3xl p-5 sm:p-6 max-w-md w-full space-y-4 relative max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <button
