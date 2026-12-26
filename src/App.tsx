@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { HomeView } from './views/HomeView';
 import { clearHostSession } from './utils/session';
+import { useI18n } from './i18n/I18nContext';
 
 // Route-level code splitting so smartphones scanning QR for Buzzer only download the lightweight Player bundle!
 const HostView = lazy(() => import('./views/HostView').then((m) => ({ default: m.HostView })));
@@ -44,6 +45,7 @@ function ViewLoader({ label }: { label: string }) {
 }
 
 export function App() {
+  const { t } = useI18n();
   const [route, setRoute] = useState<AppRoute>(() => parseRouteFromLocation(true));
 
   useEffect(() => {
@@ -74,7 +76,7 @@ export function App() {
   if (route.view === 'admin') {
     return (
       <div key="view-admin" className="animate-view-enter">
-        <Suspense fallback={<ViewLoader label="Apertura Area Admin..." />}>
+        <Suspense fallback={<ViewLoader label={t('loader.admin')} />}>
           <AdminView onExitHome={() => navigate({ view: 'home' })} />
         </Suspense>
       </div>
@@ -84,7 +86,7 @@ export function App() {
   if (route.view === 'host') {
     return (
       <div key="view-host" className="animate-view-enter">
-        <Suspense fallback={<ViewLoader label="Caricamento Studio..." />}>
+        <Suspense fallback={<ViewLoader label={t('loader.host')} />}>
           <HostView
             resumeSavedSession={Boolean(route.resumeSession)}
             onExitHome={() => navigate({ view: 'home' })}
@@ -97,7 +99,7 @@ export function App() {
   if (route.view === 'play') {
     return (
       <div key="view-play" className="animate-view-enter">
-        <Suspense fallback={<ViewLoader label="Caricamento Buzzer..." />}>
+        <Suspense fallback={<ViewLoader label={t('loader.player')} />}>
           <PlayerView
             initialRoomCode={route.room}
             autoResume={Boolean(route.autoResume)}
@@ -111,7 +113,7 @@ export function App() {
   if (route.view === 'director') {
     return (
       <div key="view-director" className="animate-view-enter">
-        <Suspense fallback={<ViewLoader label="Caricamento Regia Mobile..." />}>
+        <Suspense fallback={<ViewLoader label={t('loader.director')} />}>
           <DirectorView
             initialRoomCode={route.room}
             initialPin={route.pin}

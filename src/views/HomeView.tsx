@@ -46,7 +46,9 @@ import {
   loadCustomPresets,
 } from '../utils/songDatabase';
 import { AuthModal } from '../components/AuthModal';
+import { LanguageSelector } from '../components/LanguageSelector';
 import { LegalFooter } from '../components/LegalFooter';
+import { useI18n } from '../i18n/I18nContext';
 import {
   PhoneMockup,
   SonguessPhoneScreen,
@@ -124,6 +126,7 @@ export function HomeView({
   onResumeSession,
   onOpenAdmin,
 }: HomeViewProps) {
+  const { t, formatNumber } = useI18n();
   const [resumable, setResumable] = useState<AnySavedSession[]>(() => getResumableSessions());
   const [account, setAccount] = useState<UserProfile | null>(() => getActiveAccount());
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -220,18 +223,20 @@ export function HomeView({
                 SONGUESS
               </div>
               <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/50 hidden sm:block">
-                Live Music Quiz Studio
+                {t('common.tagline')}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5">
+            <LanguageSelector compact />
+
             <button
               type="button"
               onClick={() => onSelectMode('host')}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-amber-500 hover:brightness-110 px-3.5 py-2 text-xs font-extrabold text-white shadow cursor-pointer transition"
             >
-              <Play className="w-3.5 h-3.5 fill-current" /> Crea Partita
+              <Play className="w-3.5 h-3.5 fill-current" /> {t('common.createMatch')}
             </button>
 
             {account && levelInfo ? (
@@ -253,7 +258,7 @@ export function HomeView({
                     </span>
                   </div>
                   <div className="text-[10px] text-white/55">
-                    {account.stats.totalScore.toLocaleString('it-IT')} pt
+                    {formatNumber(account.stats.totalScore)} {t('common.pointsShort')}
                   </div>
                 </div>
               </button>
@@ -263,7 +268,7 @@ export function HomeView({
                 onClick={() => setShowAuthModal(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3.5 py-2 text-xs font-extrabold text-cyan-100 transition cursor-pointer"
               >
-                <LogIn className="w-3.5 h-3.5 text-cyan-300" /> Accedi
+                <LogIn className="w-3.5 h-3.5 text-cyan-300" /> {t('common.login')}
               </button>
             )}
 
@@ -271,7 +276,7 @@ export function HomeView({
               type="button"
               onClick={onOpenAdmin}
               className="p-2 rounded-xl bg-white/5 hover:bg-white/12 text-white/40 hover:text-fuchsia-300 transition cursor-pointer"
-              title="Area riservata Admin"
+              title={t('common.adminArea')}
             >
               <Shield className="w-4 h-4" />
             </button>
@@ -369,20 +374,19 @@ export function HomeView({
         <section className="animate-fade-up grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-center">
           <div className="lg:col-span-6 space-y-5">
             <div className="inline-flex items-center gap-2 rounded-full border border-fuchsia-400/45 bg-fuchsia-500/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-[0.18em] text-fuchsia-200">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" /> Quiz Musicale Live • Zero App da Installare
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" /> {t('home.heroPill')}
             </div>
 
             <h1 className="font-display text-4xl sm:text-5xl xl:text-[3.4rem] font-black leading-[1.08] tracking-tight text-white">
-              Il palco di{' '}
+              {t('home.heroTitlePrefix')}{' '}
               <span className="bg-gradient-to-r from-amber-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
                 SONGUESS
               </span>
-              , con smartphone come buzzer!
+              {t('home.heroTitleSuffix')}
             </h1>
 
             <p className="text-sm sm:text-base text-white/75 leading-relaxed max-w-2xl">
-              Sfida gli amici dal vivo sul grande schermo usando lo smartphone come buzzer. Scegli tra 10 modalità
-              di gioco, brani al contrario, basi senza voce, playlist della Community e gran finale <strong>7x30</strong>!
+              {t('home.heroSubtitle')}
             </p>
 
             {/* Primary CTA + Inline Game PIN Entry */}
@@ -392,7 +396,7 @@ export function HomeView({
                 onClick={() => onSelectMode('host')}
                 className="inline-flex items-center justify-center gap-2.5 rounded-2xl border-b-4 border-fuchsia-900 bg-gradient-to-r from-amber-500 via-fuchsia-600 to-indigo-600 hover:brightness-110 active:translate-y-0.5 px-7 py-4 text-base font-black text-white shadow-xl shadow-fuchsia-500/30 cursor-pointer transition"
               >
-                <Tv className="w-5 h-5" /> CREA NUOVA PARTITA <ArrowRight className="w-5 h-5" />
+                <Tv className="w-5 h-5" /> {t('home.createNewMatch')} <ArrowRight className="w-5 h-5" />
               </button>
 
               <form
@@ -403,14 +407,14 @@ export function HomeView({
                   type="text"
                   value={quickPin}
                   onChange={(e) => setQuickPin(e.target.value.toUpperCase().slice(0, 6))}
-                  placeholder="GAME PIN"
+                  placeholder={t('home.gamePinPlaceholder')}
                   className="w-28 sm:w-32 bg-transparent px-3 py-2 font-display text-sm font-black tracking-[0.2em] text-cyan-200 placeholder:text-white/35 focus:outline-none text-center"
                 />
                 <button
                   type="submit"
                   className="rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs sm:text-sm px-4 py-2.5 cursor-pointer transition shrink-0"
                 >
-                  Entra!
+                  {t('home.joinNow')}
                 </button>
               </form>
             </div>
@@ -418,19 +422,19 @@ export function HomeView({
             {/* Instant Capability Badges */}
             <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-bold">
               <span className="rounded-full border border-violet-400/40 bg-violet-500/15 px-3 py-1 text-violet-200">
-                ⏪ Modalità Reverse
+                {t('home.badgeReverse')}
               </span>
               <span className="rounded-full border border-pink-400/40 bg-pink-500/15 px-3 py-1 text-pink-200">
-                🎹 Solo Strumentale
+                {t('home.badgeInstrumental')}
               </span>
               <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-emerald-200">
-                🔊 Volume Uniforme
+                {t('home.badgeVolume')}
               </span>
               <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-amber-200">
-                🎛️ {GAME_MODE_OPTIONS.length} Modalità & Bonus x2/x3
+                {t('home.badgeModes', { count: GAME_MODE_OPTIONS.length })}
               </span>
               <span className="rounded-full border border-cyan-400/40 bg-cyan-500/15 px-3 py-1 text-cyan-200">
-                🎵 {dbSongsCount} Brani Pronti
+                {t('home.badgeSongs', { count: dbSongsCount })}
               </span>
             </div>
           </div>
@@ -580,7 +584,7 @@ export function HomeView({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-cyan-300">
-                  Anteprima Live
+                  {t('home.showcaseKicker')}
                 </span>
                 <button
                   type="button"
@@ -590,21 +594,21 @@ export function HomeView({
                       ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                       : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                   }`}
-                  title={showcaseLocked ? 'Riprendi scorrimento automatico' : 'Blocca su questa schermata'}
+                  title={showcaseLocked ? t('home.showcaseUnlock') : t('home.showcaseLock')}
                 >
                   {showcaseLocked ? (
                     <>
-                      <Lock className="w-3 h-3" /> Bloccato • Riprendi
+                      <Lock className="w-3 h-3" /> {t('home.showcaseLockedResume')}
                     </>
                   ) : (
                     <>
-                      <Pause className="w-3 h-3" /> Auto • Blocca
+                      <Pause className="w-3 h-3" /> {t('home.showcaseAutoLock')}
                     </>
                   )}
                 </button>
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-black text-white mt-0.5">
-                Esplora ogni schermata di SONGUESS
+                {t('home.showcaseTitle')}
               </h2>
             </div>
 
@@ -612,11 +616,11 @@ export function HomeView({
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1 sm:flex-wrap sm:overflow-visible">
               {(
                 [
-                  { id: 'stage', label: 'Palco & 7x30', icon: Tv },
-                  { id: 'player', label: 'Buzzer & View', icon: Smartphone },
-                  { id: 'director', label: 'Regia Mobile', icon: Mic },
-                  { id: 'modes', label: `${GAME_MODE_OPTIONS.length} Modalità`, icon: Sliders },
-                  { id: 'library', label: 'Scaletta & Community', icon: Database },
+                  { id: 'stage', label: t('home.tabStage'), icon: Tv },
+                  { id: 'player', label: t('home.tabPlayer'), icon: Smartphone },
+                  { id: 'director', label: t('home.tabDirector'), icon: Mic },
+                  { id: 'modes', label: t('home.tabModes', { count: GAME_MODE_OPTIONS.length }), icon: Sliders },
+                  { id: 'library', label: t('home.tabLibrary'), icon: Database },
                 ] as const
               ).map(({ id, label, icon: Icon }) => (
                 <button
@@ -1068,14 +1072,12 @@ export function HomeView({
                 <Tv className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h3 className="font-display text-xl font-black text-white">Crea Stanza</h3>
-                <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Scegli modalità, componi la scaletta e apri la sala d'attesa con QR e PIN.
-                </p>
+                <h3 className="font-display text-xl font-black text-white">{t('home.cardHostTitle')}</h3>
+                <p className="text-xs text-white/70 mt-1 leading-relaxed">{t('home.cardHostDesc')}</p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black text-amber-300 uppercase tracking-wider">
-              Inizia <ArrowRight className="w-4 h-4" />
+              {t('home.cardHostCta')} <ArrowRight className="w-4 h-4" />
             </div>
           </button>
 
@@ -1089,14 +1091,12 @@ export function HomeView({
                 <Smartphone className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h3 className="font-display text-xl font-black text-white">Gioca col Telefono</h3>
-                <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Prenotati col buzzer o attiva la Modalità View per seguire la sfida dal tuo schermo.
-                </p>
+                <h3 className="font-display text-xl font-black text-white">{t('home.cardPlayerTitle')}</h3>
+                <p className="text-xs text-white/70 mt-1 leading-relaxed">{t('home.cardPlayerDesc')}</p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black text-cyan-300 uppercase tracking-wider">
-              Entra in Stanza <ArrowRight className="w-4 h-4" />
+              {t('home.cardPlayerCta')} <ArrowRight className="w-4 h-4" />
             </div>
           </button>
 
@@ -1110,14 +1110,12 @@ export function HomeView({
                 <Mic className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h3 className="font-display text-xl font-black text-white">Regia Mobile</h3>
-                <p className="text-xs text-white/70 mt-1 leading-relaxed">
-                  Leggi le soluzioni in segreto e comanda musica, punti e scaletta dal telefono.
-                </p>
+                <h3 className="font-display text-xl font-black text-white">{t('home.cardDirectorTitle')}</h3>
+                <p className="text-xs text-white/70 mt-1 leading-relaxed">{t('home.cardDirectorDesc')}</p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black text-amber-300 uppercase tracking-wider">
-              Apri Regia <ArrowRight className="w-4 h-4" />
+              {t('home.cardDirectorCta')} <ArrowRight className="w-4 h-4" />
             </div>
           </button>
         </section>

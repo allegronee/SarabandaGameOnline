@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
+import { LanguageSelector } from './LanguageSelector';
 
 type LegalDocId = 'terms' | 'privacy' | 'cookies' | 'api' | 'security' | 'copyright';
 
@@ -169,6 +171,7 @@ const LEGAL_DOCS: LegalDoc[] = [
 ];
 
 export function LegalFooter() {
+  const { t } = useI18n();
   const [openDocId, setOpenDocId] = useState<LegalDocId | null>(null);
   const activeDoc = openDocId ? LEGAL_DOCS.find((d) => d.id === openDocId) ?? null : null;
 
@@ -179,78 +182,84 @@ export function LegalFooter() {
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
             {/* Brand & Legal Summary */}
             <div className="md:col-span-5 space-y-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-400 via-fuchsia-500 to-indigo-600 flex items-center justify-center shadow">
-                  <Music2 className="w-4 h-4 text-white" />
+              <div className="flex items-center justify-between gap-2.5 max-w-md">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-400 via-fuchsia-500 to-indigo-600 flex items-center justify-center shadow">
+                    <Music2 className="w-4 h-4 text-white" />
+                  </div>
+                  <span className="font-display text-lg font-black tracking-wide bg-gradient-to-r from-amber-300 via-fuchsia-300 to-cyan-300 bg-clip-text text-transparent">
+                    SONGUESS
+                  </span>
                 </div>
-                <span className="font-display text-lg font-black tracking-wide bg-gradient-to-r from-amber-300 via-fuchsia-300 to-cyan-300 bg-clip-text text-transparent">
-                  SONGUESS
-                </span>
+                <LanguageSelector direction="up" compact />
               </div>
-              <p className="text-xs text-white/60 leading-relaxed max-w-md">
-                Piattaforma indipendente di quiz musicale multiplayer dal vivo. Tutti i brani, videoclip e marchi
-                musicali appartengono ai rispettivi proprietari ed aventi diritto.
-              </p>
+              <p className="text-xs text-white/60 leading-relaxed max-w-md">{t('footer.summary')}</p>
             </div>
 
             {/* Policy Navigation Columns */}
             <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
               <div className="space-y-2">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/80">Legale</div>
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/80">
+                  {t('footer.colLegal')}
+                </div>
                 <div className="flex flex-col items-start gap-1.5">
                   <button
                     type="button"
                     onClick={() => setOpenDocId('terms')}
                     className="text-white/60 hover:text-cyan-300 transition cursor-pointer"
                   >
-                    Termini di Servizio
+                    {t('footer.terms')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setOpenDocId('copyright')}
                     className="text-white/60 hover:text-cyan-300 transition cursor-pointer"
                   >
-                    Diritti & Copyright
+                    {t('footer.copyright')}
                   </button>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/80">Privacy & Dati</div>
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/80">
+                  {t('footer.colPrivacy')}
+                </div>
                 <div className="flex flex-col items-start gap-1.5">
                   <button
                     type="button"
                     onClick={() => setOpenDocId('privacy')}
                     className="text-white/60 hover:text-cyan-300 transition cursor-pointer"
                   >
-                    Privacy Policy (GDPR)
+                    {t('footer.privacy')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setOpenDocId('cookies')}
                     className="text-white/60 hover:text-cyan-300 transition cursor-pointer"
                   >
-                    Cookie & Storage Policy
+                    {t('footer.cookies')}
                   </button>
                 </div>
               </div>
 
               <div className="space-y-2 col-span-2 sm:col-span-1">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/80">Piattaforma</div>
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-white/80">
+                  {t('footer.colPlatform')}
+                </div>
                 <div className="flex flex-col items-start gap-1.5">
                   <button
                     type="button"
                     onClick={() => setOpenDocId('api')}
                     className="text-white/60 hover:text-cyan-300 transition cursor-pointer"
                   >
-                    API & Servizi Terzi
+                    {t('footer.api')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setOpenDocId('security')}
                     className="text-white/60 hover:text-cyan-300 transition cursor-pointer"
                   >
-                    Sicurezza & Account
+                    {t('footer.security')}
                   </button>
                 </div>
               </div>
@@ -259,13 +268,13 @@ export function LegalFooter() {
 
           {/* Bottom Copyright & Compliance Strip */}
           <div className="pt-4 border-t border-white/8 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-white/45">
-            <div>© {new Date().getFullYear()} SONGUESS. Tutti i diritti riservati.</div>
+            <div>{t('footer.allRightsReserved', { year: new Date().getFullYear() })}</div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>GDPR Compliant</span>
+              <span>{t('footer.gdprBadge')}</span>
               <span>•</span>
-              <span>Solo storage tecnico essenziale</span>
+              <span>{t('footer.storageBadge')}</span>
               <span>•</span>
-              <span>YouTube API Terms</span>
+              <span>{t('footer.youtubeBadge')}</span>
             </div>
           </div>
         </div>
