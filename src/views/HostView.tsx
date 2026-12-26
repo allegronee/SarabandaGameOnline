@@ -2393,9 +2393,9 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
           </div>
 
           {/* Right Quick Actions */}
-          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-between sm:justify-end">
             {/* Volume & SFX */}
-            <div className="flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+            <div className="order-last sm:order-none w-full sm:w-auto flex items-center justify-between sm:justify-start gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -3175,15 +3175,16 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
             <div className="space-y-5">
               {/* 3-Step Studio Navigation Bar */}
               <div className="rounded-3xl border border-white/15 bg-gradient-to-r from-[#1a0d47]/95 via-[#25115c]/95 to-[#161042]/95 p-3 sm:p-4 shadow-2xl">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
                   {/* 3 Interactive Steps */}
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1.5 sm:gap-2 flex-1 min-w-0">
                     {(
                       [
                         {
                           id: 'rules' as const,
                           num: 1,
                           title: 'Modalità & Regole',
+                          shortTitle: 'Regole',
                           sub: `${getGameModeMeta(gameMode).emoji} ${getGameModeMeta(gameMode).label}`,
                           activeBg: 'bg-fuchsia-600 border-fuchsia-300 border-b-fuchsia-800 text-white shadow-lg shadow-fuchsia-600/30',
                           done: true,
@@ -3192,6 +3193,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           id: 'playlist' as const,
                           num: 2,
                           title: 'Scaletta Brani',
+                          shortTitle: 'Scaletta',
                           sub: tracks.length > 0 ? `${tracks.length} brani pronti` : 'Aggiungi canzoni',
                           activeBg: 'bg-cyan-500 border-cyan-200 border-b-cyan-800 text-slate-950 shadow-lg shadow-cyan-500/30',
                           done: tracks.length > 0,
@@ -3200,6 +3202,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           id: 'waiting' as const,
                           num: 3,
                           title: "Sala d'Attesa",
+                          shortTitle: 'Attesa',
                           sub: `PIN ${roomCode} • ${players.filter((p) => p.connected).length} giocatori`,
                           activeBg: 'bg-emerald-500 border-emerald-200 border-b-emerald-800 text-slate-950 shadow-lg shadow-emerald-500/30',
                           done: players.length > 0,
@@ -3212,14 +3215,14 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                           key={step.id}
                           type="button"
                           onClick={() => setLobbyStep(step.id)}
-                          className={`flex-1 min-w-[165px] rounded-2xl border border-b-4 px-3.5 py-2.5 text-left transition cursor-pointer flex items-center gap-3 ${
+                          className={`sm:flex-1 sm:min-w-[165px] rounded-2xl border border-b-4 px-2 py-2 sm:px-3.5 sm:py-2.5 text-left transition cursor-pointer flex flex-col sm:flex-row items-center sm:items-center gap-1 sm:gap-3 ${
                             active
                               ? step.activeBg
                               : 'border-white/15 border-b-black/40 bg-white/[0.05] hover:bg-white/[0.1] text-white'
                           }`}
                         >
                           <span
-                            className={`w-8 h-8 rounded-xl font-display text-sm font-black flex items-center justify-center shrink-0 ${
+                            className={`w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl font-display text-xs sm:text-sm font-black flex items-center justify-center shrink-0 ${
                               active
                                 ? 'bg-black/25 text-current'
                                 : step.done
@@ -3227,14 +3230,15 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                                 : 'bg-white/10 text-white/75'
                             }`}
                           >
-                            {!active && step.done && step.num !== 1 ? <Check className="w-4 h-4" /> : step.num}
+                            {!active && step.done && step.num !== 1 ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : step.num}
                           </span>
-                          <div className="min-w-0">
-                            <div className="font-display text-xs sm:text-sm font-extrabold leading-tight truncate">
-                              {step.title}
+                          <div className="min-w-0 text-center sm:text-left">
+                            <div className="font-display text-[11px] sm:text-sm font-extrabold leading-tight truncate">
+                              <span className="sm:hidden">{step.shortTitle}</span>
+                              <span className="hidden sm:inline">{step.title}</span>
                             </div>
                             <div
-                              className={`text-[11px] font-semibold truncate mt-0.5 ${
+                              className={`hidden sm:block text-[11px] font-semibold truncate mt-0.5 ${
                                 active ? 'opacity-85' : 'text-white/60'
                               }`}
                             >
@@ -3251,7 +3255,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     type="button"
                     disabled={tracks.length === 0}
                     onClick={handleStartGame}
-                    className="inline-flex items-center gap-2 rounded-2xl border-b-4 border-emerald-800 bg-emerald-500 hover:bg-emerald-400 active:translate-y-0.5 disabled:opacity-40 text-slate-950 px-5 py-3 text-xs sm:text-sm font-black uppercase tracking-wider shadow-lg shadow-emerald-500/25 cursor-pointer transition shrink-0"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl border-b-4 border-emerald-800 bg-emerald-500 hover:bg-emerald-400 active:translate-y-0.5 disabled:opacity-40 text-slate-950 px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-black uppercase tracking-wider shadow-lg shadow-emerald-500/25 cursor-pointer transition shrink-0"
                     title={tracks.length === 0 ? 'Aggiungi almeno 1 brano nella scaletta' : 'Avvia subito la partita'}
                   >
                     <Play className="w-4 h-4 fill-current" /> AVVIA
@@ -3304,7 +3308,7 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                     </div>
 
                     {/* Vibrant Color-Blocked Mode Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
                       {GAME_MODE_OPTIONS.map((opt, idx) => {
                         const active = gameMode === opt.id;
                         const modePalettes = [
@@ -3713,12 +3717,12 @@ export function HostView({ resumeSavedSession = false, onExitHome }: HostViewPro
                         </div>
 
                         {/* Huge GAME PIN White Card */}
-                        <div className="inline-flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-5 rounded-3xl bg-white text-slate-950 px-6 py-4 shadow-2xl border-b-4 border-slate-300">
-                          <div>
-                            <div className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-500">
+                        <div className="w-full sm:w-auto inline-flex flex-col sm:flex-row items-center sm:items-center justify-between gap-3 sm:gap-5 rounded-3xl bg-white text-slate-950 px-5 sm:px-6 py-4 shadow-2xl border-b-4 border-slate-300">
+                          <div className="text-center sm:text-left">
+                            <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.2em] text-slate-500">
                               CODICE STANZA (GAME PIN)
                             </div>
-                            <div className="font-display text-5xl sm:text-6xl font-black tracking-[0.22em] text-indigo-950 leading-none mt-1 select-all">
+                            <div className="font-display text-4xl sm:text-6xl font-black tracking-[0.16em] sm:tracking-[0.22em] text-indigo-950 leading-none mt-1 select-all">
                               {roomCode}
                             </div>
                           </div>

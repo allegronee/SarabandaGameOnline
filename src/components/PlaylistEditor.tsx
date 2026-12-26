@@ -3,12 +3,14 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ArrowUpToLine,
   AudioLines,
   Bookmark,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Database,
   Dices,
   Download,
@@ -227,9 +229,10 @@ export function PlaylistEditor({
   const [genError, setGenError] = useState<string | null>(null);
   const genAbortRef = useRef<AbortController | null>(null);
 
-  // Drag & Drop Reorder state
+  // Drag & Drop Reorder + Quick Filter inside Playlist
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const [playlistFilter, setPlaylistFilter] = useState('');
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const liveDebounceRef = useRef<number | null>(null);
@@ -1341,8 +1344,8 @@ export function PlaylistEditor({
               </div>
             </div>
 
-            {/* Category Tag Strip */}
-            <div className="flex flex-wrap gap-1.5">
+            {/* Category Tag Strip (swipeable on mobile) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap">
               {COMMUNITY_CATEGORY_LABELS.map((cat) => {
                 const active = communityCategory === cat.id;
                 return (
@@ -1350,7 +1353,7 @@ export function PlaylistEditor({
                     key={cat.id}
                     type="button"
                     onClick={() => setCommunityCategory(cat.id)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-extrabold cursor-pointer transition ${
+                    className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-extrabold cursor-pointer transition ${
                       active
                         ? 'border-pink-400 bg-pink-500 text-white shadow shadow-pink-500/30'
                         : 'border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/10 hover:text-white'
@@ -1790,8 +1793,8 @@ export function PlaylistEditor({
       {/* Collapsible 5-Tab "Aggiungi Brani" Hub */}
       <div className="rounded-2xl border border-white/12 bg-black/25 overflow-hidden">
         {/* Hub Header & Tab Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-white/[0.03] border-b border-white/10">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-white/[0.03] border-b border-white/10">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap min-w-0 flex-1">
             {(
               [
                 { id: 'auto', label: 'Auto & Preset', icon: Sparkles, accent: 'bg-amber-500 text-slate-950' },
@@ -1814,7 +1817,7 @@ export function PlaylistEditor({
                       setAddPanelOpen(true);
                     }
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
                     active ? `${accent} shadow` : 'bg-white/6 text-white/75 hover:bg-white/12 hover:text-white'
                   }`}
                 >
@@ -2898,8 +2901,11 @@ export function PlaylistEditor({
             <button
               type="button"
               onClick={() => {
-                onChange([]);
-                flash('Scaletta svuotata.');
+                if (window.confirm(`Svuotare tutti i ${tracks.length} brani dalla scaletta?`)) {
+                  onChange([]);
+                  setPlaylistFilter('');
+                  flash('Scaletta svuotata.');
+                }
               }}
               className="inline-flex items-center gap-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 px-2.5 py-1.5 text-xs font-bold text-rose-200 cursor-pointer transition"
             >
@@ -3104,6 +3110,75 @@ export function PlaylistEditor({
         </div>
       )}
 
+      {/* Track List Filter & Quick Bulk Style Bar */}
+      {tracks.length > 0 && (
+        <div className="rounded-2xl border border-white/10 bg-black/30 p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={playlistFilter}
+              onChange={(e) => setPlaylistFilter(e.target.value)}
+              placeholder={`Cerca nei ${tracks.length} brani della scaletta...`}
+              className="w-full rounded-xl bg-black/45 border border-white/12 pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-fuchsia-400"
+            />
+            {playlistFilter && (
+              <button
+                type="button"
+                onClick={() => setPlaylistFilter('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[10px] font-extrabold shrink-0">
+            <span className="text-white/50 mr-0.5 hidden md:inline">Applica a tutti:</span>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(tracks.map((t) => ({ ...t, playStyle: 'normal' })));
+                flash('Tutti i brani impostati su 🎵 Normale.');
+              }}
+              className="shrink-0 rounded-lg border border-white/12 bg-white/6 hover:bg-white/15 px-2 py-1 text-white/80 cursor-pointer transition"
+            >
+              🎵 Tutti
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(tracks.map((t) => ({ ...t, playStyle: 'instrumental' })));
+                flash('Tutti i brani impostati su 🎹 Strumentale DSP!');
+              }}
+              className="shrink-0 rounded-lg border border-pink-400/35 bg-pink-500/15 hover:bg-pink-500/25 px-2 py-1 text-pink-200 cursor-pointer transition"
+            >
+              🎹 Tutti
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(tracks.map((t) => ({ ...t, playStyle: 'reverse' })));
+                flash('Tutti i brani impostati su ⏪ Reverse PCM!');
+              }}
+              className="shrink-0 rounded-lg border border-violet-400/35 bg-violet-500/15 hover:bg-violet-500/25 px-2 py-1 text-violet-200 cursor-pointer transition"
+            >
+              ⏪ Tutti
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(tracks.map((t) => ({ ...t, pointsMultiplier: 2 })));
+                flash('Moltiplicatore ⚡ x2 applicato a tutta la scaletta!');
+              }}
+              className="shrink-0 rounded-lg border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 px-2 py-1 text-amber-200 cursor-pointer transition"
+            >
+              ⚡ Tutti x2
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Track List */}
       {tracks.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center">
@@ -3115,8 +3190,19 @@ export function PlaylistEditor({
           </p>
         </div>
       ) : (
-        <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
-          {tracks.map((track, idx) => {
+        <div className="space-y-2 max-h-[65dvh] sm:max-h-[540px] overflow-y-auto pr-1">
+          {tracks
+            .map((track, idx) => ({ track, idx }))
+            .filter(({ track, idx }) => {
+              const q = playlistFilter.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                track.title.toLowerCase().includes(q) ||
+                track.artist.toLowerCase().includes(q) ||
+                String(idx + 1) === q
+              );
+            })
+            .map(({ track, idx }) => {
             const isActive = idx === currentTrackIndex;
             const missingLocal = track.source === 'local' && !track.localUrl;
             const isDragged = draggedIdx === idx;
@@ -3128,12 +3214,13 @@ export function PlaylistEditor({
             return (
               <div
                 key={track.id}
-                draggable={!isSpectrumOpen}
+                draggable={!isSpectrumOpen && !playlistFilter}
                 onDragStart={(e) => {
                   const targetEl = e.target as HTMLElement | null;
                   const activeTag = document.activeElement?.tagName;
                   if (
                     isSpectrumOpen ||
+                    playlistFilter ||
                     activeTag === 'INPUT' ||
                     activeTag === 'TEXTAREA' ||
                     targetEl?.closest('[data-no-drag="true"]')
@@ -3163,7 +3250,7 @@ export function PlaylistEditor({
                   setDraggedIdx(null);
                   setDropTargetIdx(null);
                 }}
-                className={`rounded-xl border p-2.5 sm:p-3 transition ${
+                className={`rounded-2xl border p-2.5 sm:p-3 transition space-y-2 ${
                   isDragged
                     ? 'opacity-45 border-fuchsia-400 ring-2 ring-fuchsia-400/50 bg-fuchsia-500/10'
                     : isDropTarget
@@ -3175,137 +3262,203 @@ export function PlaylistEditor({
                     : 'border-white/10 bg-white/[0.03] hover:border-white/20'
                 }`}
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Drag Handle */}
-                  <span
-                    className="p-1 -ml-1 rounded text-white/40 hover:text-white/85 cursor-grab active:cursor-grabbing shrink-0"
-                    title="Trascina per riordinare il brano"
-                  >
-                    <GripVertical className="w-4 h-4" />
-                  </span>
-
-                  {/* Index & Source Badge */}
-                  <button
-                    type="button"
-                    onClick={() => onSelectTrack?.(idx)}
-                    title="Seleziona questo brano"
-                    className={`w-7 h-7 rounded-lg font-display text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer ${
-                      isActive ? 'bg-fuchsia-500 text-white' : 'bg-white/10 text-white/70 hover:bg-white/20'
-                    }`}
-                  >
-                    {idx + 1}
-                  </button>
-
-                  {track.source === 'youtube' ? (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/20 text-rose-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
-                      <Youtube className="w-3 h-3" /> YT
+                {/* Row 1: Identity (Drag, Index, Title/Artist Inputs, Reorder/Duplicate/Delete) */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                    {/* Drag Handle (Desktop) */}
+                    <span
+                      className="hidden sm:inline-flex p-1 -ml-1 rounded text-white/40 hover:text-white/85 cursor-grab active:cursor-grabbing shrink-0"
+                      title="Trascina per riordinare il brano"
+                    >
+                      <GripVertical className="w-4 h-4" />
                     </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
-                      <FileAudio className="w-3 h-3" /> MP3
-                    </span>
-                  )}
 
-                  {/* Per-Track Play Style Toggle (Normal -> Instrumental -> Reverse) */}
-                  <button
-                    type="button"
-                    data-no-drag="true"
-                    onClick={() => updateTrack(track.id, { playStyle: cyclePlayStyle(track.playStyle) })}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold cursor-pointer transition shrink-0 ${
-                      style === 'reverse'
-                        ? 'border-violet-400/70 bg-violet-500/25 text-violet-100'
+                    {/* Index Button */}
+                    <button
+                      type="button"
+                      onClick={() => onSelectTrack?.(idx)}
+                      title="Seleziona questo brano"
+                      className={`w-7 h-7 rounded-lg font-display text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer ${
+                        isActive ? 'bg-fuchsia-500 text-white' : 'bg-white/10 text-white/75 hover:bg-white/20'
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+
+                    {track.source === 'youtube' ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/20 text-rose-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                        <Youtube className="w-3 h-3" /> YT
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                        <FileAudio className="w-3 h-3" /> MP3
+                      </span>
+                    )}
+
+                    {/* Editable Title & Artist (Stacked on mobile, inline on sm+) */}
+                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                      <input
+                        type="text"
+                        value={track.title}
+                        onChange={(e) =>
+                          updateTrack(track.id, {
+                            title: e.target.value,
+                            instrumentalYoutubeId: undefined,
+                            instrumentalStatus: undefined,
+                            reverseYoutubeId: undefined,
+                            reverseStatus: undefined,
+                          })
+                        }
+                        placeholder="Titolo canzone"
+                        className="sm:col-span-7 w-full rounded-lg bg-black/35 border border-white/10 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-fuchsia-400"
+                      />
+                      <input
+                        type="text"
+                        value={track.artist}
+                        onChange={(e) =>
+                          updateTrack(track.id, {
+                            artist: e.target.value,
+                            instrumentalYoutubeId: undefined,
+                            instrumentalStatus: undefined,
+                            reverseYoutubeId: undefined,
+                            reverseStatus: undefined,
+                          })
+                        }
+                        placeholder="Artista"
+                        className="sm:col-span-5 w-full rounded-lg bg-black/35 border border-white/10 px-2.5 py-1.5 text-xs sm:text-sm text-white/85 focus:outline-none focus:border-fuchsia-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 1 Right Actions: Top, Up, Down, Duplicate, Delete */}
+                  <div className="flex items-center justify-end gap-1 shrink-0" data-no-drag="true">
+                    {idx > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => reorderTracks(idx, 0)}
+                        className="p-1.5 rounded-lg bg-white/6 hover:bg-cyan-500/25 text-white/60 hover:text-cyan-200 cursor-pointer transition"
+                        title="Sposta in cima alla scaletta"
+                      >
+                        <ArrowUpToLine className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveTrack(idx, -1)}
+                      className="p-1.5 rounded-lg bg-white/6 hover:bg-white/15 disabled:opacity-25 cursor-pointer"
+                      title="Sposta su"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === tracks.length - 1}
+                      onClick={() => moveTrack(idx, 1)}
+                      className="p-1.5 rounded-lg bg-white/6 hover:bg-white/15 disabled:opacity-25 cursor-pointer"
+                      title="Sposta giù"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clone: Track = { ...track, id: createTrackId() };
+                        const next = [...tracks];
+                        next.splice(idx + 1, 0, clone);
+                        onChange(next);
+                        flash(`Brano "${track.title}" duplicato!`);
+                      }}
+                      className="p-1.5 rounded-lg bg-white/6 hover:bg-white/15 text-white/60 hover:text-white cursor-pointer"
+                      title="Duplica brano"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeTrack(track.id)}
+                      className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                      title="Elimina brano"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Row 2: Modifiers, Start Time Cue, Spectrum & Test */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-white/8"
+                  data-no-drag="true"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Per-Track Play Style Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => updateTrack(track.id, { playStyle: cyclePlayStyle(track.playStyle) })}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold cursor-pointer transition shrink-0 ${
+                        style === 'reverse'
+                          ? 'border-violet-400/70 bg-violet-500/25 text-violet-100'
+                          : style === 'instrumental'
+                          ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
+                          : 'border-white/12 bg-white/5 text-white/65 hover:text-white hover:border-white/25'
+                      }`}
+                      title="Clicca per cambiare stile del brano: Normale → Strumentale → Reverse"
+                    >
+                      {style === 'reverse'
+                        ? '⏪ Reverse'
                         : style === 'instrumental'
-                        ? 'border-pink-400/70 bg-pink-500/25 text-pink-100'
-                        : 'border-white/12 bg-white/5 text-white/65 hover:text-white hover:border-white/25'
-                    }`}
-                    title="Clicca per cambiare stile del brano: Normale → Strumentale → Reverse"
-                  >
-                    {style === 'reverse'
-                      ? '⏪ Reverse'
-                      : style === 'instrumental'
-                      ? '🎹 Strum.'
-                      : '🎵 Norm.'}
-                  </button>
+                        ? '🎹 Strum.'
+                        : '🎵 Norm.'}
+                    </button>
 
-                  {/* Per-Track Points Multiplier Toggle (1x -> x2 -> x3) */}
-                  <button
-                    type="button"
-                    data-no-drag="true"
-                    onClick={() => updateTrack(track.id, { pointsMultiplier: cycleMultiplier(track.pointsMultiplier) })}
-                    className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[10px] font-black cursor-pointer transition shrink-0 ${
-                      mult === 3
-                        ? 'border-rose-400/75 bg-rose-500/30 text-rose-100 shadow-sm'
-                        : mult === 2
-                        ? 'border-amber-400/75 bg-amber-500/25 text-amber-200 shadow-sm'
-                        : 'border-white/12 bg-white/5 text-white/55 hover:text-white hover:border-white/25'
-                    }`}
-                    title="Clicca per cambiare moltiplicatore punti: 1x → x2 → x3"
-                  >
-                    {mult === 3 ? '🔥 x3' : mult === 2 ? '⚡ x2' : '1x'}
-                  </button>
-
-                  {/* Extraction Status Pills */}
-                  {track.instrumentalStatus === 'searching' && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 border border-amber-400/35 text-amber-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
-                      <Loader2 className="w-2.5 h-2.5 animate-spin" /> 🎹
-                    </span>
-                  )}
-                  {track.reverseStatus === 'searching' && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/20 border border-violet-400/35 text-violet-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
-                      <Loader2 className="w-2.5 h-2.5 animate-spin" /> ⏪
-                    </span>
-                  )}
-                  {(track.instrumentalStatus === 'dsp' || track.instrumentalStatus === 'ready') && style === 'instrumental' && (
-                    <span
-                      className="inline-flex items-center rounded-md bg-pink-500/15 border border-pink-400/30 text-pink-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
-                      title="Base strumentale DSP pronta"
+                    {/* Per-Track Points Multiplier Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => updateTrack(track.id, { pointsMultiplier: cycleMultiplier(track.pointsMultiplier) })}
+                      className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[10px] font-black cursor-pointer transition shrink-0 ${
+                        mult === 3
+                          ? 'border-rose-400/75 bg-rose-500/30 text-rose-100 shadow-sm'
+                          : mult === 2
+                          ? 'border-amber-400/75 bg-amber-500/25 text-amber-200 shadow-sm'
+                          : 'border-white/12 bg-white/5 text-white/55 hover:text-white hover:border-white/25'
+                      }`}
+                      title="Clicca per cambiare moltiplicatore punti: 1x → x2 → x3"
                     >
-                      ✓ DSP
-                    </span>
-                  )}
-                  {track.reverseStatus === 'pcm' && style === 'reverse' && (
-                    <span
-                      className="inline-flex items-center rounded-md bg-violet-500/15 border border-violet-400/30 text-violet-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
-                      title="Traccia reverse PCM pronta"
-                    >
-                      ✓ PCM
-                    </span>
-                  )}
+                      {mult === 3 ? '🔥 x3' : mult === 2 ? '⚡ x2' : '1x'}
+                    </button>
 
-                  {/* Editable Title & Artist */}
-                  <input
-                    type="text"
-                    value={track.title}
-                    onChange={(e) =>
-                      updateTrack(track.id, {
-                        title: e.target.value,
-                        instrumentalYoutubeId: undefined,
-                        instrumentalStatus: undefined,
-                        reverseYoutubeId: undefined,
-                        reverseStatus: undefined,
-                      })
-                    }
-                    placeholder="Titolo canzone"
-                    className="flex-1 min-w-[140px] rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-fuchsia-400"
-                  />
-                  <input
-                    type="text"
-                    value={track.artist}
-                    onChange={(e) =>
-                      updateTrack(track.id, {
-                        artist: e.target.value,
-                        instrumentalYoutubeId: undefined,
-                        instrumentalStatus: undefined,
-                        reverseYoutubeId: undefined,
-                        reverseStatus: undefined,
-                      })
-                    }
-                    placeholder="Artista"
-                    className="w-32 sm:w-40 rounded-lg bg-black/35 border border-white/10 px-2.5 py-1 text-xs sm:text-sm text-white/85 focus:outline-none focus:border-fuchsia-400"
-                  />
+                    {/* Extraction Status Pills */}
+                    {track.instrumentalStatus === 'searching' && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 border border-amber-400/35 text-amber-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                        <Loader2 className="w-2.5 h-2.5 animate-spin" /> 🎹
+                      </span>
+                    )}
+                    {track.reverseStatus === 'searching' && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/20 border border-violet-400/35 text-violet-200 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                        <Loader2 className="w-2.5 h-2.5 animate-spin" /> ⏪
+                      </span>
+                    )}
+                    {(track.instrumentalStatus === 'dsp' || track.instrumentalStatus === 'ready') &&
+                      style === 'instrumental' && (
+                        <span
+                          className="inline-flex items-center rounded-md bg-pink-500/15 border border-pink-400/30 text-pink-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
+                          title="Base strumentale DSP pronta"
+                        >
+                          ✓ DSP
+                        </span>
+                      )}
+                    {track.reverseStatus === 'pcm' && style === 'reverse' && (
+                      <span
+                        className="inline-flex items-center rounded-md bg-violet-500/15 border border-violet-400/30 text-violet-200 px-1.5 py-0.5 text-[9px] font-bold shrink-0"
+                        title="Traccia reverse PCM pronta"
+                      >
+                        ✓ PCM
+                      </span>
+                    )}
+                  </div>
 
-                  {/* Start Time + Smart Auto-Cue Buttons */}
-                  <div className="inline-flex items-center gap-1 shrink-0">
+                  {/* Start Time + Auto-Cue + Spectrum + Preview/Test */}
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <label
                       className="inline-flex items-center gap-1 text-[11px] text-white/60"
                       title="Secondo di partenza del brano"
@@ -3322,11 +3475,12 @@ export function PlaylistEditor({
                       />
                       <span>s</span>
                     </label>
+
                     <button
                       type="button"
                       disabled={autoCueBusyId === track.id}
                       onClick={() => void handleAutoStartSingle(track, 'chorus')}
-                      className="inline-flex items-center gap-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 px-1.5 py-1 text-[10px] font-extrabold text-amber-200 cursor-pointer transition"
+                      className="inline-flex items-center gap-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 px-2 py-1 text-[10px] font-extrabold text-amber-200 cursor-pointer transition"
                       title="Auto-Inizio intelligente (ritornello/picco)"
                     >
                       {autoCueBusyId === track.id ? (
@@ -3336,6 +3490,7 @@ export function PlaylistEditor({
                       )}
                       Auto
                     </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -3352,81 +3507,49 @@ export function PlaylistEditor({
                     >
                       <AudioLines className="w-3 h-3" /> Spettro
                     </button>
-                  </div>
 
-                  {/* Local Audio Preview & Cue */}
-                  {track.source === 'local' && track.localUrl && (
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => toggleLocalPreview(track)}
-                        className="p-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 cursor-pointer"
-                        title={previewId === track.id ? 'Ferma anteprima' : 'Ascolta anteprima locale'}
-                      >
-                        {previewId === track.id ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      </button>
-                      {previewId === track.id && (
+                    {track.source === 'local' && track.localUrl && (
+                      <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => captureCurrentPreviewTime(track.id)}
-                          className="px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 text-[10px] font-bold text-amber-200 cursor-pointer"
+                          onClick={() => toggleLocalPreview(track)}
+                          className="p-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 cursor-pointer"
+                          title={previewId === track.id ? 'Ferma anteprima' : 'Ascolta anteprima locale'}
                         >
-                          Qui
+                          {previewId === track.id ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                         </button>
-                      )}
-                    </div>
-                  )}
+                        {previewId === track.id && (
+                          <button
+                            type="button"
+                            onClick={() => captureCurrentPreviewTime(track.id)}
+                            className="px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 text-[10px] font-bold text-amber-200 cursor-pointer"
+                          >
+                            Qui
+                          </button>
+                        )}
+                      </div>
+                    )}
 
-                  {/* YouTube Embed Status */}
-                  {track.source === 'youtube' && (
-                    <button
-                      type="button"
-                      onClick={() => handleVerifySingle(track.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 px-2 py-1 text-[11px] cursor-pointer"
-                      title={track.embedError || 'Verifica embed YouTube'}
-                    >
-                      {track.embedStatus === 'testing' && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />}
-                      {track.embedStatus === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
-                      {track.embedStatus === 'error' && <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />}
-                      {(!track.embedStatus || track.embedStatus === 'untested') && (
-                        <span className="text-white/55">Test</span>
-                      )}
-                    </button>
-                  )}
-
-                  {/* Reorder & Remove */}
-                  <div className="flex items-center gap-0.5 ml-auto">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveTrack(idx, -1)}
-                      className="p-1 rounded hover:bg-white/15 disabled:opacity-25 cursor-pointer"
-                      title="Sposta su"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === tracks.length - 1}
-                      onClick={() => moveTrack(idx, 1)}
-                      className="p-1 rounded hover:bg-white/15 disabled:opacity-25 cursor-pointer"
-                      title="Sposta giù"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeTrack(track.id)}
-                      className="p-1 rounded hover:bg-rose-500/30 text-white/50 hover:text-rose-200 cursor-pointer"
-                      title="Elimina brano"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {track.source === 'youtube' && (
+                      <button
+                        type="button"
+                        onClick={() => handleVerifySingle(track.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 px-2 py-1 text-[11px] cursor-pointer"
+                        title={track.embedError || 'Verifica embed YouTube'}
+                      >
+                        {track.embedStatus === 'testing' && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />}
+                        {track.embedStatus === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                        {track.embedStatus === 'error' && <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />}
+                        {(!track.embedStatus || track.embedStatus === 'untested') && (
+                          <span className="text-white/55">Test</span>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 {expandedSpectrumId === track.id && (
-                  <div className="mt-2.5">
+                  <div className="mt-2">
                     <TrackWaveformCue
                       track={track}
                       onChangeStartTime={(sec) => updateTrack(track.id, { startTime: sec })}

@@ -386,7 +386,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => {
@@ -394,23 +394,26 @@ export function AdminView({ onExitHome }: AdminViewProps) {
                 setAccounts(listAccountSummaries());
                 flashNotice('Statistiche aggiornate!');
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-1.5 text-xs font-bold cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-2.5 sm:px-3 py-1.5 text-xs font-bold cursor-pointer transition"
+              title="Aggiorna statistiche"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Aggiorna
+              <RefreshCw className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Aggiorna</span>
             </button>
             <button
               type="button"
               onClick={handleExportReport}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-3 py-1.5 text-xs font-bold text-cyan-200 cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-cyan-200 cursor-pointer transition"
+              title="Scarica Report JSON"
             >
-              <Download className="w-3.5 h-3.5" /> Report JSON
+              <Download className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Report JSON</span>
             </button>
             <button
               type="button"
               onClick={() => setShowPassChange((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-1.5 text-xs font-bold cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-2.5 sm:px-3 py-1.5 text-xs font-bold cursor-pointer transition"
+              title="Cambia Password Admin"
             >
-              <KeyRound className="w-3.5 h-3.5 text-amber-300" /> Password
+              <KeyRound className="w-3.5 h-3.5 text-amber-300" /> <span className="hidden sm:inline">Password</span>
             </button>
             <button
               type="button"
@@ -418,9 +421,10 @@ export function AdminView({ onExitHome }: AdminViewProps) {
                 lockAdminSession();
                 setUnlocked(false);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 px-3 py-1.5 text-xs font-bold text-rose-200 cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-rose-200 cursor-pointer transition"
+              title="Blocca console Admin"
             >
-              <Lock className="w-3.5 h-3.5" /> Blocca
+              <Lock className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Blocca</span>
             </button>
           </div>
         </div>
@@ -473,49 +477,49 @@ export function AdminView({ onExitHome }: AdminViewProps) {
         )}
 
         {/* Primary KPI Grid */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="stage-card rounded-2xl p-4 border-amber-400/35">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-400" /> Stanze in Attesa
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          <div className="stage-card rounded-2xl p-3 sm:p-4 border-amber-400/35">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" /> <span className="truncate">In Attesa</span>
             </div>
-            <div className="font-display text-3xl sm:text-4xl font-extrabold text-amber-300 tabular-nums mt-1">
+            <div className="font-display text-2xl sm:text-4xl font-extrabold text-amber-300 tabular-nums mt-1">
               {computed.waitingRooms.length}
             </div>
-            <div className="text-[11px] text-white/55 mt-0.5">In Lobby pronte ad avviare</div>
+            <div className="text-[10px] sm:text-[11px] text-white/55 mt-0.5">In Lobby pronte ad avviare</div>
           </div>
 
-          <div className="stage-card rounded-2xl p-4 border-emerald-400/35">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-200/80 flex items-center gap-1.5">
-              <Radio className="w-3.5 h-3.5 text-emerald-400" /> Stanze in Partita
+          <div className="stage-card rounded-2xl p-3 sm:p-4 border-emerald-400/35">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-200/80 flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> <span className="truncate">In Partita</span>
             </div>
-            <div className="font-display text-3xl sm:text-4xl font-extrabold text-emerald-300 tabular-nums mt-1">
+            <div className="font-display text-2xl sm:text-4xl font-extrabold text-emerald-300 tabular-nums mt-1">
               {computed.playingRooms.length}
             </div>
-            <div className="text-[11px] text-white/55 mt-0.5">
+            <div className="text-[10px] sm:text-[11px] text-white/55 mt-0.5">
               {computed.livePlayersNow} giocatori online ora
             </div>
           </div>
 
-          <div className="stage-card rounded-2xl p-4 border-fuchsia-400/35">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-fuchsia-200/80 flex items-center gap-1.5">
-              <Tv className="w-3.5 h-3.5 text-fuchsia-400" /> Stanze Totali Create
+          <div className="stage-card rounded-2xl p-3 sm:p-4 border-fuchsia-400/35">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-fuchsia-200/80 flex items-center gap-1.5">
+              <Tv className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" /> <span className="truncate">Stanze Create</span>
             </div>
-            <div className="font-display text-3xl sm:text-4xl font-extrabold text-white tabular-nums mt-1">
+            <div className="font-display text-2xl sm:text-4xl font-extrabold text-white tabular-nums mt-1">
               {store.totals.roomsCreated}
             </div>
-            <div className="text-[11px] text-white/55 mt-0.5">
-              +{computed.roomsToday} oggi • {store.totals.roomsClosedInactivity} chiuse per inattività
+            <div className="text-[10px] sm:text-[11px] text-white/55 mt-0.5">
+              +{computed.roomsToday} oggi • {store.totals.roomsClosedInactivity} timeout
             </div>
           </div>
 
-          <div className="stage-card rounded-2xl p-4 border-cyan-400/35">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-200/80 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-cyan-400" /> Utenti & Ingressi
+          <div className="stage-card rounded-2xl p-3 sm:p-4 border-cyan-400/35">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-cyan-200/80 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> <span className="truncate">Ingressi</span>
             </div>
-            <div className="font-display text-3xl sm:text-4xl font-extrabold text-cyan-200 tabular-nums mt-1">
+            <div className="font-display text-2xl sm:text-4xl font-extrabold text-cyan-200 tabular-nums mt-1">
               {store.totals.totalPlayerJoins}
             </div>
-            <div className="text-[11px] text-white/55 mt-0.5">
+            <div className="text-[10px] sm:text-[11px] text-white/55 mt-0.5">
               {accounts.length} account registrati
             </div>
           </div>
@@ -567,8 +571,8 @@ export function AdminView({ onExitHome }: AdminViewProps) {
           </div>
         </section>
 
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2">
+        {/* Navigation Tabs (swipeable on mobile) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap">
           {[
             { id: 'rooms', label: `Stanze (${store.rooms.length})`, icon: Tv },
             { id: 'analytics', label: 'Grafici & Andamento', icon: BarChart3 },
@@ -579,7 +583,7 @@ export function AdminView({ onExitHome }: AdminViewProps) {
               key={id}
               type="button"
               onClick={() => setTab(id as typeof tab)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer transition ${
+              className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 sm:px-4 py-2 text-xs font-extrabold cursor-pointer transition ${
                 tab === id
                   ? 'bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-white shadow'
                   : 'bg-white/8 text-white/70 hover:bg-white/15'

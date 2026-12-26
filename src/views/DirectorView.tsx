@@ -361,35 +361,8 @@ export function DirectorView({
         </div>
       )}
 
-      {/* Mobile Tab Switcher (hidden on desktop/tablet landscape where Live + Side Panel sit side-by-side) */}
-      <div className="grid grid-cols-4 gap-1.5 p-3 pb-0 lg:hidden">
-        {[
-          { id: 'controls', label: 'Live', icon: Mic },
-          { id: 'tracks', label: `Brani (${secret.upcomingTracks.length})`, icon: ListMusic },
-          { id: 'players', label: `Punti (${gameState.players.length})`, icon: Users },
-          { id: 'match', label: 'Partita', icon: Sliders },
-        ].map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => {
-              const next = id as typeof tab;
-              setTab(next);
-              if (next !== 'controls') setDesktopSideTab(next);
-            }}
-            className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 px-1 text-[11px] font-bold transition cursor-pointer ${
-              tab === id
-                ? 'bg-amber-500 text-slate-950 shadow'
-                : 'bg-white/8 text-white/70 hover:bg-white/15'
-            }`}
-          >
-            <Icon className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Responsive Content Grid: 1-column tabs on mobile, 2-column Pro Dashboard on Desktop/Tablet Landscape */}
-      <main className="flex-1 p-3 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+      {/* Responsive Content Grid: 1-column with bottom nav on mobile, 2-column Pro Dashboard on Desktop/Tablet Landscape */}
+      <main className="flex-1 p-3 pb-24 lg:p-6 lg:pb-6 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
         {/* Left Main Column: Live Controls (always visible on lg+) */}
         <section
           className={`space-y-3.5 lg:col-span-7 ${tab === 'controls' ? 'block' : 'hidden lg:block'}`}
@@ -1192,6 +1165,51 @@ export function DirectorView({
           </div>
         </aside>
       </main>
+
+      {/* Native-Style Fixed Bottom Navigation Bar on Mobile */}
+      <nav
+        aria-label="Navigazione Regia Mobile"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-white/15 bg-[#08051f]/95 backdrop-blur-lg px-2 pt-2 pb-safe shadow-[0_-10px_30px_rgba(0,0,0,0.6)]"
+      >
+        <div className="max-w-lg mx-auto grid grid-cols-4 gap-1.5">
+          {[
+            { id: 'controls', label: 'Live', icon: Mic, badge: null as number | null },
+            { id: 'tracks', label: 'Brani', icon: ListMusic, badge: secret.upcomingTracks.length },
+            { id: 'players', label: 'Punti', icon: Users, badge: gameState.players.length },
+            { id: 'match', label: 'Partita', icon: Sliders, badge: null as number | null },
+          ].map(({ id, label, icon: Icon, badge }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  const next = id as typeof tab;
+                  setTab(next);
+                  if (next !== 'controls') setDesktopSideTab(next);
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-2xl py-2 px-1 text-[10px] font-extrabold transition cursor-pointer ${
+                  active
+                    ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/25'
+                    : 'bg-white/5 text-white/70 active:bg-white/15'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full">{label}</span>
+                {badge !== null && (
+                  <span
+                    className={`absolute top-1 right-2 rounded-full px-1.5 text-[9px] font-black leading-tight ${
+                      active ? 'bg-slate-950/20 text-slate-950' : 'bg-white/15 text-white/90'
+                    }`}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

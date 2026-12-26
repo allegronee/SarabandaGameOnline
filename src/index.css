@@ -196,3 +196,17 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(236, 72, 153, 0.65);
 }
+
+/* Hide scrollbars cleanly for horizontal pill strips on mobile */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Safe-area bottom padding helper for sticky mobile nav bars */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

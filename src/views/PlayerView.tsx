@@ -737,7 +737,7 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
             className="w-8 h-8 sm:w-9 sm:h-9 text-lg sm:text-xl border-2"
           />
           <div className="min-w-0">
-            <div className="font-bold text-xs sm:text-sm leading-tight break-words">{me?.name || name}</div>
+            <div className="font-bold text-xs sm:text-sm leading-tight truncate max-w-[115px] sm:max-w-none">{me?.name || name}</div>
             <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-white/55">
               {status === 'connected' ? (
                 <Wifi className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -864,11 +864,11 @@ export function PlayerView({ initialRoomCode = '', autoResume = false, onExitHom
             </div>
 
             {/* 7 Mini Slot Indicators */}
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex items-center justify-center gap-1.5 sm:gap-2">
               {gameState.state7x30.slots.map((s, i) => (
                 <div
                   key={i}
-                  className={`w-9 h-9 rounded-xl font-display font-bold text-sm flex items-center justify-center border-2 ${
+                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl font-display font-bold text-xs sm:text-sm flex items-center justify-center border-2 ${
                     s.status === 'guessed'
                       ? 'border-emerald-400 bg-emerald-500/30 text-emerald-200'
                       : i === gameState.state7x30?.currentSlotIndex && gameState.phase === '7x30_active'
